@@ -22,7 +22,7 @@ foreach ($name in @('TermLume.Shared','TermLume.DesktopBackend')) {
 $desktopMetadata = Get-Content -LiteralPath (Join-Path $repository 'desktop/package.json') -Raw | ConvertFrom-Json
 if ($desktopMetadata.version -ne $version) { throw 'Electron package version must match the Windows installer.' }
 $runtimeVersion = [version]$project.Project.PropertyGroup.RuntimeFrameworkVersion
-if ($runtimeVersion -lt [version]'10.0.15') { throw 'The self-contained runtime must meet the .NET 10.0.15 security baseline.' }
+if ($runtimeVersion -lt [version]'11.0.0') { throw 'The self-contained runtime must meet the .NET 11.0.0 security baseline.' }
 
 if (-not $IsccPath) {
     $compiler = Get-Command ISCC.exe -ErrorAction SilentlyContinue

@@ -1,6 +1,6 @@
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /source
-COPY NuGet.config ./
+COPY global.json NuGet.config ./
 COPY vendor/packages/ vendor/packages/
 COPY TermLume.Api/TermLume.Api.csproj TermLume.Api/
 COPY TermLume.Shared/TermLume.Shared.csproj TermLume.Shared/
@@ -10,7 +10,7 @@ COPY TermLume.Shared/ TermLume.Shared/
 RUN dotnet publish TermLume.Api/TermLume.Api.csproj -c Release --no-restore --self-contained false -o /out
 
 # Keep this patch aligned with RuntimeFrameworkVersion; refresh OS layers when rebuilding.
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.15
+FROM mcr.microsoft.com/dotnet/aspnet:11.0.0
 WORKDIR /app
 LABEL org.opencontainers.image.title="TermLume Workspace API" \
       org.opencontainers.image.version="0.9.0" \

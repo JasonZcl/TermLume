@@ -5,7 +5,7 @@
 复用上一级 Aegis-IAM 的 Docker PostgreSQL；先备份已有 termlume 业务库，
 再准备受限配置、构建镜像并检查迁移，最后等待常驻服务健康。
 .NOTES
-需要 Docker Desktop、.NET 10 SDK 和正在运行的 Aegis-IAM 测试容器。
+需要 Docker Desktop、.NET 11 SDK 和正在运行的 Aegis-IAM 测试容器。
 凭据保存在被 Git 忽略的 .local 目录中，仅 API 地址和公共客户端配置可随源码分发。
 #>
 [CmdletBinding()]

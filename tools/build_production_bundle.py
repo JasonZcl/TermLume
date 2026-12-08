@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parent.parent
 DIRECTORIES = ('TermLume.Api', 'TermLume.Shared', 'vendor/packages')
-FILES = ('.dockerignore', 'NuGet.config', 'docker/compose.production.yml',
+FILES = ('.dockerignore', 'global.json', 'NuGet.config', 'docker/compose.production.yml',
          'docker/production/init-database.sql', 'docker/production/nginx.conf.example',
          'tools/prepare_production.py', 'docs/production.md', 'docs/aegis-client.json')
 EXCLUDED_DIRECTORIES = {'bin', 'obj', '__pycache__', '.local', '.git', 'node_modules'}

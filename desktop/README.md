@@ -6,7 +6,7 @@ Windows 正式入口仍为 `TermLume.Windows/TermLume.Windows.csproj`，原有�
 
 当前发布配置使用正式 IAM `https://iam.leisora.icu` 与 API `https://termlume.leisora.icu`；服务器上线及本机测试覆盖方法见 [正式部署](../docs/production.md)。从 Finder 启动的已打包应用读取随包 JSON。
 
-需要 macOS 14+、Node.js 24、.NET 10 SDK、Xcode Command Line Tools。应用构建自带固定版本的 .NET 运行时；开发者不需要修改全局运行时配置。两个架构必须分别构建，暂不提供 Universal 合并包。
+开发与打包需要 macOS 15+、Node.js 24、.NET 11 SDK 和 Xcode Command Line Tools。安装包自带 .NET 11.0.0 运行时。Apple Silicon 和 Intel 分别构建。
 
 ```bash
 cd desktop

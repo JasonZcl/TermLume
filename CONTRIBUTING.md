@@ -4,7 +4,7 @@
 
 共享业务逻辑位于 `TermLume.Shared`，WPF 和 Electron 入口通过平台接口使用它。工作区后端位于 `TermLume.Api`，使用 ABP Framework；桌面版本与 API 版本独立维护，更新时同时核对健康接口、能力接口、镜像标签和发布说明。
 
-Windows 本地开发需要 .NET 10 SDK、Node.js 24、Docker Desktop，以及同级 Aegis-IAM 项目的 Docker 测试环境。服务器配置由工具生成到 `.local/`，默认只使用 `termlume` 业务库。具体步骤见 [PostgreSQL 工作区](docs/postgresql.md) 和 [代码架构](docs/architecture.md)。
+Windows 本地开发需要 .NET 11 SDK、Node.js 24、Docker Desktop，以及同级 Aegis-IAM 项目的 Docker 测试环境。服务器配置由工具生成到 `.local/`，默认只使用 `termlume` 业务库。具体步骤见 [PostgreSQL 工作区](docs/postgresql.md) 和 [代码架构](docs/architecture.md)。
 
 发布配置默认连接正式 HTTPS 域名，本机开发通过环境变量覆盖。Linux 正式环境采用独立配置目录和 Compose，见 [正式部署](docs/production.md)。生产准备工具回归可运行 `python -m unittest discover -s tests -p test_production.py -v`；设置 `TERMLUME_PRODUCTION_DOCKER_TEST=1` 后增加隔离 PostgreSQL 和生产 Compose 验证，使用自己的临时容器与网络。
 
@@ -17,7 +17,7 @@ Windows 本地开发需要 .NET 10 SDK、Node.js 24、Docker Desktop，以及同
 - API 身份只能来自 Aegis 校验结果。客户端传入的用户、设备和工作区标识不能直接成为授权依据。
 - 仓储使用参数化 SQL 和事务内 RLS 上下文，保持连接池隔离。已有迁移 SQL 连同注释均不可修改，新增结构变化使用下一份迁移。
 - 注释说明权限、生命周期和兼容性约束；协议或部署行为改变时同步更新文档和有实际覆盖价值的回归测试。
-- 自包含运行时基线当前为 10.0.15；更新时同步各宿主与测试项目、安装脚本、Dockerfile 和说明。NuGet / npm 审计之外，单独检查运行时及容器基础镜像公告。
+- 自包含运行时基线为 11.0.0。更新时同步各宿主与测试项目、安装脚本、Dockerfile 和说明。NuGet / npm 审计之外，单独检查运行时及容器基础镜像公告。
 
 ## 验证
 

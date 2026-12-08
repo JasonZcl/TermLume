@@ -32,7 +32,7 @@
     ],
     "artifactName": "TermLume-${version}-macOS-${arch}.${ext}",
     "mac": {
-      "minimumSystemVersion": "14.0.0",
+      "minimumSystemVersion": "15.0.0",
       "category": "public.app-category.developer-tools",
       "icon": "../TermLume.Windows/Assets/TermLume-mac.png",
       "target": ["dmg", "zip"],

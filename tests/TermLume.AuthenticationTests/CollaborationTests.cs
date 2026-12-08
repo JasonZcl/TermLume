@@ -47,11 +47,13 @@ internal static class CollaborationTests
             check(!api.Personal.Workspace.Groups.Contains("Discard me") && api.Personal.Workspace.Groups.Contains("Keep remote") && (await State()).GetProperty("pending").GetInt32() == 0,
                 "Explicit discard removes only pending changes and retains remote edits");
             var portable = WorkspaceChanges.Portable(api.Personal.Workspace);
+            var macOS = OperatingSystem.IsMacOS();
             var favoritePayload = JsonSerializer.SerializeToElement(new { id, favorite = true });
-            var repeatedFavorite = WorkspaceChanges.Apply(WorkspaceChanges.Apply(portable, "favorite", favoritePayload, false), "favorite", favoritePayload, false);
+            var firstFavorite = WorkspaceChanges.Apply(portable, "favorite", favoritePayload, macOS);
+            var repeatedFavorite = WorkspaceChanges.Apply(firstFavorite, "favorite", favoritePayload, macOS);
             check(repeatedFavorite.Hosts.Single().Favorite, "Favorite intent survives rebase without inverting a newer remote state");
             var connectedAt = DateTimeOffset.UtcNow.AddMinutes(-2);
-            var recent = WorkspaceChanges.Apply(portable, "connected", JsonSerializer.SerializeToElement(new { id, at = connectedAt }), false);
+            var recent = WorkspaceChanges.Apply(portable, "connected", JsonSerializer.SerializeToElement(new { id, at = connectedAt }), macOS);
             check(recent.Hosts.Single().LastConnectedAt == connectedAt, "Queued recent connections preserve the time of the actual connection");
             var before = (await State()).GetProperty("dataDirectory").GetString();
             var selected = await Call("selectWorkspace", new { id = api.Team.Context!.Id });

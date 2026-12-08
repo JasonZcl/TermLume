@@ -1,11 +1,11 @@
 # TermLume
 
-TermLume 是一款支持 Windows 与 macOS 的 SSH / SFTP 桌面客户端，提供主机管理、多标签终端、双栏文件传输及按账号同步的工作空间。Windows 使用 WPF / WebView2；macOS 使用 Electron 桌面入口，两者复用 .NET 10、SSH.NET、xterm.js 和同一套工作台界面。macOS 构建与验收说明见下方「macOS 版本」。
+TermLume 是一款支持 Windows 与 macOS 的 SSH / SFTP 桌面客户端，提供主机管理、多标签终端、双栏文件传输及按账号同步的工作空间。Windows 使用 WPF / WebView2，macOS 使用 Electron，两端复用 .NET 11、SSH.NET、xterm.js 和同一套工作台界面。macOS 构建与验收说明见下方「macOS 版本」。
 
 | 组件 | 版本 / 技术 | 职责 |
 | --- | --- | --- |
 | 桌面客户端 | 0.8.1；Windows WPF / macOS Electron | SSH / SFTP、本机凭据与信任、工作区界面和离线草稿 |
-| 工作区 API | 0.9.0；ABP Framework 10.7.1 / .NET 10 | 业务权限、配置同步、团队协作和服务端审计 |
+| 工作区 API | 0.9.0；ABP Framework 10.7.1 / .NET 11 | 业务权限、配置同步、团队协作和服务端审计 |
 | PostgreSQL | 独立 `termlume` 业务库 | 保存所有账号和工作区的业务数据，通过 RLS 隔离 |
 | Aegis-IAM | 同级目录中的独立项目 | 登录、会话、令牌签发与撤销 |
 
@@ -29,7 +29,7 @@ SSH / SFTP 由桌面端直接连接目标服务器；工作区 API 负责业务�
 
 工作区 API 使用 ABP Framework 10.7.1，通过 Aegis-IAM 认证，连接其 Docker 环境中独立的 `termlume` 业务库，地址为 `http://127.0.0.1:18741`。在 Docker / IAM 就绪后，一键构建、备份并部署常驻 API：
 
-以下脚本面向 Windows 本地测试，需要 Docker Desktop、.NET 10 SDK，以及位于 `../Aegis-IAM`、已启动 Docker 测试容器的 IAM 项目。桌面安装包本身已内置 .NET 运行时；SDK 用于从源码构建服务。
+以下脚本面向 Windows 本地测试，需要 Docker Desktop、.NET 11 SDK，以及位于 `../Aegis-IAM`、已启动 Docker 测试容器的 IAM 项目。桌面安装包内置 .NET 运行时。SDK 用于从源码构建服务。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Publish-WorkspaceDocker.ps1
@@ -103,7 +103,7 @@ Get-FileHash -LiteralPath ./TermLume-0.8.1-win-x64-Setup.exe -Algorithm SHA256
 
 ## macOS 版本
 
-源码提供 Apple Silicon（`arm64`）和 Intel（`x64`）两个独立构建目标，最低系统设为 **macOS 14**。macOS 安装包需要在 Mac 或仓库的 **Actions → macOS desktop → Run workflow** 中构建；不会把 Windows EXE 改名成 DMG，也不会在 Windows 上假装完成 macOS 原生验收。尚未执行的 Actions、真机测试及未上传的 Release 附件不视为已经发布。
+源码提供 Apple Silicon（`arm64`）和 Intel（`x64`）两个独立构建目标，最低支持 **macOS 15**。在 Mac 或仓库的 **Actions → macOS desktop → Run workflow** 中构建 macOS 安装包。正式发布状态以 GitHub Release 附件为准。 [Microsoft .NET 系统要求](https://learn.microsoft.com/dotnet/core/install/macos#supported-versions)
 
 | 设备 | 构建命令（在 `desktop` 目录中） | 生成文件 |
 | --- | --- | --- |
@@ -120,7 +120,7 @@ Get-FileHash -LiteralPath ./TermLume-0.8.1-win-x64-Setup.exe -Algorithm SHA256
 
 ### macOS 开发与打包
 
-开发机需要 .NET 10 SDK、Node.js 24 和 Xcode Command Line Tools；不要在 Mac 上构建包含 WPF 的整个 `.sln`，使用桌面入口脚本：
+开发机需要 .NET 11 SDK、Node.js 24 和 Xcode Command Line Tools。使用 Electron 桌面入口构建和运行 macOS 版。
 
 ```bash
 cd desktop
@@ -135,7 +135,7 @@ npm run dist:mac:arm64
 
 ## Windows 开发运行
 
-需要 Windows 10/11、.NET 10 SDK 及 Microsoft Edge WebView2 Evergreen Runtime；开发运行所需的 .NET Desktop Runtime 至少为 10.0.15，建议使用含该安全补丁或更新补丁的 SDK。首次还原 NuGet 包需要网络；终端前端依赖已打包在仓库，无需 Node.js、npm 或 CDN。SSH.NET 使用仓库 `vendor/packages` 中的本地安全修订包，来源及重建方法见该目录 README，不要替换成未设接收限额的上游版本。
+需要受 .NET 11 支持的 Windows 10/11 版本、.NET 11 SDK 及 Microsoft Edge WebView2 Evergreen Runtime。运行框架依赖版还需要 .NET 11 Desktop Runtime。首次还原 NuGet 包需要网络。终端前端依赖已打包在仓库。SSH.NET 使用 `vendor/packages` 中带接收缓冲区限额的安全修订包，来源及重建方法见该目录 README。 [Microsoft .NET 系统要求](https://learn.microsoft.com/dotnet/core/install/windows#supported-releases)
 
 ```powershell
 dotnet restore TermLume.sln
@@ -143,7 +143,7 @@ dotnet build TermLume.sln
 dotnet run --project TermLume.Windows
 ```
 
-发布框架依赖版（目标设备需要 .NET 10.0.15 或更新安全补丁的 Desktop Runtime，以及 WebView2 Runtime）：
+发布框架依赖版。目标设备需要 .NET 11 Desktop Runtime（11.0.0 或更新补丁）和 WebView2 Runtime。
 
 ```powershell
 dotnet publish TermLume.Windows/TermLume.Windows.csproj -c Release -r win-x64 --self-contained false -o "$env:TEMP/TermLume-framework-dependent-v0.7.1"
@@ -161,7 +161,7 @@ dotnet publish TermLume.Windows/TermLume.Windows.csproj -c Release -r win-x64 --
 - **安全边界**：清理不会跟随符号链接、目录联接或其他重解析点；遇到链接、文件占用或权限问题会保留无法清理的部分并提示。安装目录中非安装器创建的文件不会被笼统递归删除。保留个人数据不等同于自动备份，重要配置仍建议另行备份。
 - **静默部署**：安装可用 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`。卸载同样使用这些参数时默认保留数据；只有显式增加 `/DELETEUSERDATA` 才删除当前账号的 TermLume 数据，静默模式没有二次确认，请谨慎使用。正常交互式卸载始终默认勾选保留数据。 内部自动卸载使用 `/KEEPUSERDATA`，该参数优先于 `/DELETEUSERDATA`，不弹出数据清理选项。
 
-在 Windows 上安装 .NET 10 SDK、Inno Setup 6.5 或更新版本后，可重复构建：
+在 Windows 上安装 .NET 11 SDK 和 Inno Setup 6.5 或更新版本后即可构建。
 
 ```powershell
 ./tools/Build-Installer.ps1
@@ -169,7 +169,7 @@ dotnet publish TermLume.Windows/TermLume.Windows.csproj -c Release -r win-x64 --
 
 安装包统一按 `TermLume-<版本>-win-x64-Setup.exe` 命名，并在同目录生成 `.sha256` 校验文件。发布目录中的 `aegis-iam.json` 会与仓库配置逐字节核对。
 
-脚本在系统临时目录生成自包含 win-x64 发布文件，校验 WebView2 引导程序的 Microsoft 签名，并校验内置 .NET / WPF 运行时与项目固定的 10.0.15 安全基线一致；`artifacts` 只输出 EXE 安装包，SHA-256 输出到控制台。应用与安装包当前未使用商业代码签名证书，Windows SmartScreen 可能提示发布者未知；分发时请同时提供 SHA-256 校验值。构建工具只需要 Inno Setup 编译器，不会自动安装到开发者的个人软件目录。自包含运行时不会随系统 .NET 自动升级，需要定期更新项目安全基线并重新打包。
+脚本在系统临时目录生成自包含 win-x64 发布文件，校验 WebView2 引导程序的 Microsoft 签名，并核对内置 .NET / WPF 运行时是否与 11.0.0 基线一致。`artifacts` 存放 EXE 安装包和 SHA-256 校验文件。应用与安装包当前未使用商业代码签名证书，Windows SmartScreen 可能提示发布者未知。分发时请同时提供 SHA-256 校验值。更新自包含运行时需要重新打包。
 
 安装器源码为 `tools/installer/TermLume.iss`；简体中文语言文件来自 Inno Setup 官方源码仓库的 `Files/Languages/ChineseSimplified.isl`，保留原维护者信息。安装及 WebView2 分发逻辑参考 Inno Setup 官方帮助与 Microsoft WebView2 Distribution 文档。隔离验证脚本为 `tools/Test-Installer.ps1`，只在构建临时目录下使用独立的安装标识、安装目录和模拟数据，不安装或卸载真实用户版本：
 
@@ -193,7 +193,7 @@ $env:TERMLUME_TEST_PYTHON = "$venv/Scripts/python.exe"
 dotnet run --project tests/TermLume.SecurityTests -c Release -p:SelfContained=true
 ```
 
-覆盖密钥与算法变更、旧信任记录兼容、写盘失败回滚、无前端 ACK 的输出洪泛与确认超时、PTY 建立阶段洪泛、正常 UTF-8 输出与窗口调整、密码和加密 / 未加密 RSA 私钥认证、会话隔离，以及 SFTP 上传下载与拒绝覆盖。同时覆盖共享控制器的旧工作区兼容、主机 / 分组 / 片段操作、凭据取消、偏好写盘失败回滚、本地文件范围、日志导出保护及退出状态。测试使用自包含的 .NET 10.0.15 运行时。
+覆盖密钥与算法变更、旧信任记录兼容、写盘失败回滚、无前端 ACK 的输出洪泛与确认超时、PTY 建立阶段洪泛、正常 UTF-8 输出与窗口调整、密码和加密 / 未加密 RSA 私钥认证、会话隔离，以及 SFTP 上传下载与拒绝覆盖。同时覆盖共享控制器的旧工作区兼容、主机 / 分组 / 片段操作、凭据取消、偏好写盘失败回滚、本地文件范围、日志导出保护及退出状态。测试使用自包含的 .NET 11.0.0 运行时。
 
 片段前端回归测试只依赖 Node.js，使用模拟终端与桥接，不连接真实主机：
 

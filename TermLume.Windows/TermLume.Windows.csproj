@@ -5,12 +5,12 @@
         <AssemblyName>TermLume</AssemblyName>
         <RootNamespace>TermLume.Windows</RootNamespace>
         <Product>TermLume</Product>
-        <TargetFramework>net10.0-windows</TargetFramework>
+        <TargetFramework>net11.0-windows</TargetFramework>
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
         <UseWPF>true</UseWPF>
         <Version>0.8.1</Version>
-        <RuntimeFrameworkVersion>10.0.15</RuntimeFrameworkVersion>
+        <RuntimeFrameworkVersion>11.0.0</RuntimeFrameworkVersion>
         <NuGetAudit>true</NuGetAudit>
         <NuGetAuditMode>all</NuGetAuditMode>
         <WarningsAsErrors>$(WarningsAsErrors);NU1903;NU1904</WarningsAsErrors>

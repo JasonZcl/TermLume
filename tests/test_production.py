@@ -93,7 +93,7 @@ class BundleTests(unittest.TestCase):
             with tarfile.open(package, 'r:gz') as archive:
                 names = set(archive.getnames())
                 self.assertTrue({'TermLume.Api/Dockerfile', 'TermLume.Shared/TermLume.Shared.csproj',
-                                 'NuGet.config', 'docker/compose.production.yml',
+                                 'global.json', 'NuGet.config', 'docker/compose.production.yml',
                                  'tools/prepare_production.py', 'docs/production.md',
                                  'TermLume.Api/Migrations/004_log_retention.sql',
                                  'vendor/packages/SSH.NET.2026.0.0.2.nupkg'} <= names)

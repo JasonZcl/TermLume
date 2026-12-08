@@ -2,6 +2,11 @@
 
 桌面客户端和工作区 API 分别维护版本。源码中的当前基线为桌面端 **0.8.1**、服务端 **0.9.0**；GitHub Releases 是否已有对应安装包，以实际附件为准。
 
+## 未发布
+
+- 桌面端、工作区 API 和测试迁移至 .NET 11，运行时基线为 11.0.0。
+- macOS 安装包要求 macOS 15 或更高版本。
+
 ## 工作区 API 0.9.0
 
 - 新增 Linux 正式部署 Compose、已有 Docker PostgreSQL 初始化工具和 HTTPS 入口模板；桌面默认连接 `iam.leisora.icu` 与 `termlume.leisora.icu`。
