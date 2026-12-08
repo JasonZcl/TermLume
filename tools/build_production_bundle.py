@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Build the API-only production source bundle and its SHA-256 manifest."""
+
+import argparse
+import gzip
+import hashlib
+import io
+from pathlib import Path
+import re
+import tarfile
+import xml.etree.ElementTree as ET
+
+
+ROOT = Path(__file__).resolve().parent.parent
+DIRECTORIES = ('TermLume.Api', 'TermLume.Shared', 'vendor/packages')
+FILES = ('.dockerignore', 'NuGet.config', 'docker/compose.production.yml',
+         'docker/production/init-database.sql', 'docker/production/nginx.conf.example',
+         'tools/prepare_production.py', 'docs/production.md', 'docs/aegis-client.json')
+EXCLUDED_DIRECTORIES = {'bin', 'obj', '__pycache__', '.local', '.git', 'node_modules'}
+README = '''# TermLume 工作区 API 正式部署包
+
+完整部署步骤见 [正式环境部署文档](docs/production.md)。
+
+- 生产入口：`docker/compose.production.yml`。
+- 首次初始化：`tools/prepare_production.py`，需要显式填写 `--issuer`。
+- 数据库：复用服务器已有 PostgreSQL 容器，新建一个 `termlume` 业务库。
+- 服务器私密配置生成到 `/etc/termlume`，不包含在源码包中。
+
+本包包含 API 构建所需的共享核心及固定来源依赖。桌面程序的源码、配置、
+安装器和本机测试工具在完整 Git 仓库中维护。
+'''
+
+
+def source_files(root):
+    selected = set(FILES)
+    for directory in DIRECTORIES:
+        for path in (root / directory).rglob('*'):
+            relative = path.relative_to(root)
+            if any(part in EXCLUDED_DIRECTORIES for part in relative.parts):
+                continue
+            if path.is_symlink():
+                raise ValueError('Source bundle cannot contain symbolic links: ' + relative.as_posix())
+            if path.is_file():
+                selected.add(relative.as_posix())
+    for name in sorted(selected):
+        path = root / name
+        if not path.is_file() or path.is_symlink():
+            raise ValueError('Required production source file is missing or invalid: ' + name)
+        if (name.endswith(('.local.json', '.dump', '.log', '.pem', '.key', '.pfx', '.p12', '.pyc'))
+                or any(part.startswith('.env') for part in Path(name).parts)):
+            raise ValueError('Private or generated file inside production sources: ' + name)
+        yield name
+
+
+def add_file(archive, name, content):
+    info = tarfile.TarInfo(name)
+    info.size = len(content)
+    info.mode = 0o644
+    # No local account names, paths or timestamps in release metadata.
+    archive.addfile(info, io.BytesIO(content))
+
+
+def build_bundle(root, destination):
+    version = ET.parse(root / 'TermLume.Api/TermLume.Api.csproj').findtext('./PropertyGroup/Version')
+    if not version or not re.fullmatch(r'\d+\.\d+\.\d+', version):
+        raise ValueError('The API version must have three numeric components')
+    files = list(source_files(root))
+    destination.mkdir(parents=True, exist_ok=True)
+    package = destination / f'TermLume-{version}-api-production.tar.gz'
+    with package.open('wb') as output:
+        with gzip.GzipFile(fileobj=output, mode='wb', filename='', mtime=0) as compressed:
+            with tarfile.open(fileobj=compressed, mode='w', format=tarfile.PAX_FORMAT) as archive:
+                add_file(archive, 'README.md', README.encode('utf-8'))
+                for name in files:
+                    add_file(archive, name, (root / name).read_bytes())
+    digest = hashlib.sha256(package.read_bytes()).hexdigest()
+    with Path(str(package) + '.sha256').open('w', encoding='utf-8', newline='\n') as manifest:
+        manifest.write(digest + '  ' + package.name + '\n')
+    return package, digest, len(files) + 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output-dir', type=Path, default=ROOT / 'artifacts')
+    args = parser.parse_args()
+    try:
+        package, digest, count = build_bundle(ROOT, args.output_dir.absolute())
+    except (OSError, ValueError, ET.ParseError) as error:
+        parser.exit(1, 'Production bundle failed: ' + str(error) + '\n')
+    print(f'Production bundle: {package}\nSource files: {count}\nSHA256: {digest}')
+
+
+if __name__ == '__main__':
+    main()

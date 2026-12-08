@@ -25,3 +25,5 @@
 id_rsa
 id_ed25519
 *.log
+**/__pycache__/
+*.pyc

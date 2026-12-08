@@ -13,7 +13,7 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $repository = Split-Path -Parent $PSScriptRoot
-$compose = Join-Path $repository 'docker/compose.workspace.yml'
+$compose = Join-Path $repository 'docker/compose.development.yml'
 Push-Location $repository
 try {
     # Reuse the single termlume database and keep an upgrade backup outside the image.

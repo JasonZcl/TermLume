@@ -2,9 +2,11 @@
 
 TermLume 启动后必须先登录 Aegis-IAM，才能读取工作空间、管理主机、查看日志或建立 SSH / SFTP 连接。共享核心校验每个工作区请求，Windows 和 macOS 使用同一份认证实现。
 
+当前桌面分发默认连接 `https://iam.leisora.icu`，工作区 API 为 `https://termlume.leisora.icu`。正式 IAM 的公共客户端登记、服务器部署及数据库接入见 [正式部署指南](production.md)。下文同时保留本机测试方法。
+
 ## 首次配置
 
-1. 启动上一级目录中的 `Aegis-IAM`。当前 TermLume 测试配置使用独立 Docker 测试环境 `http://localhost:18080`（`aegis-iam-test`）；原 Docker 环境默认入口是 `http://localhost:8080`，开发脚本入口默认是 `http://localhost:5173`。访问 `/.well-known/openid-configuration` 检查实际 issuer；TermLume 的地址必须与返回的 `issuer` 完全一致。
+1. 确认正式 `https://iam.leisora.icu` 可访问。使用上一级目录中 `Aegis-IAM` 的本机测试环境时，入口是 `http://localhost:18080`（`aegis-iam-test`）；通过下方环境变量覆盖当前桌面的正式默认值。访问 `/.well-known/openid-configuration` 检查实际 issuer；TermLume 的地址必须与返回的 `issuer` 完全一致。
 2. 用有接入应用管理权限的管理员登录 Aegis-IAM，进入「接入应用」，登记以下公共客户端。修改应用时按 IAM 要求完成二次验证。
 
 | 项目 | 值 |
@@ -17,7 +19,7 @@ TermLume 启动后必须先登录 Aegis-IAM，才能读取工作空间、管理�
 
 回调地址包括末尾 `/`，必须逐字一致；不能用 `localhost` 替换 `127.0.0.1`。IAM 当前不支持动态端口或自定义 scheme 回调。端口被占用时，选择另一个大于 1023 的固定端口，并同步修改 IAM 登记和 TermLume 配置。Windows 和 macOS 可登记为同一个公共客户端。
 
-本机 Docker 测试环境和当前测试包统一使用公共客户端 `termlume-desktop`，不配置 client secret。其他机器或重建为空的数据卷仍需登记以上客户端。
+本机 Docker 测试和正式环境均使用公共客户端 `termlume-desktop`，不配置 client secret。两套 IAM 各自登记客户端；重建为空的数据卷仍需登记以上客户端。
 
 通过管理 API 自动登记时，`POST /api/auth/clients` 的请求体已提供为 [aegis-client.json](aegis-client.json)。该接口需要管理员会话访问令牌及近期身份验证，不能用 TermLume 的 OAuth 令牌调用。项目不会读取 IAM 的 `.env` 密码、改写 IAM 配置或自动修改已有应用。
 
@@ -25,7 +27,7 @@ TermLume 启动后必须先登录 Aegis-IAM，才能读取工作空间、管理�
 
 ```json
 {
-  "issuer": "http://localhost:18080",
+  "issuer": "https://iam.leisora.icu",
   "clientId": "termlume-desktop",
   "redirectUri": "http://127.0.0.1:47831/callback/"
 }
@@ -34,15 +36,16 @@ TermLume 启动后必须先登录 Aegis-IAM，才能读取工作空间、管理�
 开发时修改仓库根目录的同名文件后重新构建。也可以用环境变量覆盖，优先级高于 JSON：
 
 ```powershell
-# 使用 Aegis-IAM 的开发入口
-$env:TERMLUME_IAM_ISSUER = 'http://localhost:5173'
+# 使用独立 Docker 测试环境；正式分发 JSON 仍保持 HTTPS 地址
+$env:TERMLUME_IAM_ISSUER = 'http://localhost:18080'
+$env:TERMLUME_WORKSPACE_API_URL = 'http://127.0.0.1:18741'
 # 以下两项通常不必修改
 $env:TERMLUME_IAM_CLIENT_ID = 'termlume-desktop'
 $env:TERMLUME_IAM_REDIRECT_URI = 'http://127.0.0.1:47831/callback/'
 dotnet run --project TermLume.Windows
 ```
 
-macOS 开发时在 `desktop` 目录运行 `TERMLUME_IAM_ISSUER=http://localhost:5173 npm start`。正式分发前请将配置中的 issuer 改为实际 HTTPS 地址并重新打包；从 Finder 启动的应用通常不会继承终端环境变量。普通远程 HTTP 地址、带路径的 issuer 和非 IPv4 回环的回调会被拒绝。不存在关闭登录要求的配置开关。
+macOS 本机开发时在 `desktop` 目录运行 `TERMLUME_IAM_ISSUER=http://localhost:18080 TERMLUME_WORKSPACE_API_URL=http://127.0.0.1:18741 npm start`。正式分发使用源码中的 HTTPS 地址重新打包；从 Finder 启动的应用通常不会继承终端环境变量。普通远程 HTTP 地址、带路径的 issuer 和非 IPv4 回环的回调会被拒绝。不存在关闭登录要求的配置开关。
 
 4. 启动 TermLume，点击「使用浏览器登录」，在系统浏览器完成登录、MFA 和授权，然后返回桌面应用。登录等待最多五分钟，可取消并重试。所有四项 scope 都需允许。
 

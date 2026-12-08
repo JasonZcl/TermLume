@@ -6,6 +6,10 @@
 
 Windows 本地开发需要 .NET 10 SDK、Node.js 24、Docker Desktop，以及同级 Aegis-IAM 项目的 Docker 测试环境。服务器配置由工具生成到 `.local/`，默认只使用 `termlume` 业务库。具体步骤见 [PostgreSQL 工作区](docs/postgresql.md) 和 [代码架构](docs/architecture.md)。
 
+发布配置默认连接正式 HTTPS 域名，本机开发通过环境变量覆盖。Linux 正式环境采用独立配置目录和 Compose，见 [正式部署](docs/production.md)。生产准备工具回归可运行 `python -m unittest discover -s tests -p test_production.py -v`；设置 `TERMLUME_PRODUCTION_DOCKER_TEST=1` 后增加隔离 PostgreSQL 和生产 Compose 验证，使用自己的临时容器与网络。
+
+正式服务器包由 `python tools/build_production_bundle.py` 按白名单生成；生产 Compose 为 `docker/compose.production.yml`，本机开发为 `docker/compose.development.yml`。桌面地址配置仅由 WPF / Electron 后端宿主复制，共享库和 API 不复制这两份文件。初始化必须显式传入 `--issuer`。
+
 ## 修改代码
 
 - 跨平台校验和认证边界放在共享核心；平台工程只处理系统交互。

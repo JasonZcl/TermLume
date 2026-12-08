@@ -9,7 +9,7 @@ namespace TermLume.Shared.Services;
 
 public sealed class WorkspaceApiOptions
 {
-    public string BaseUrl { get; set; } = "http://127.0.0.1:18741";
+    public string BaseUrl { get; set; } = "";
 
     public static WorkspaceApiOptions Load()
     {

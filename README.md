@@ -11,15 +11,21 @@ TermLume 是一款支持 Windows 与 macOS 的 SSH / SFTP 桌面客户端，提�
 
 SSH / SFTP 由桌面端直接连接目标服务器；工作区 API 负责业务数据同步。使用软件需要可达的 IAM 和工作区 API，本机回环地址用于当前电脑联调。变更记录见 [CHANGELOG](CHANGELOG.md)，安全边界见 [SECURITY](SECURITY.md)，开发与提交约定见 [CONTRIBUTING](CONTRIBUTING.md)。
 
-本次提交的检查范围、已修复问题及验证结果见 [2026-11-20 安全检查](docs/security-review-2026-11-20.md)，建议提交描述见 [提交说明](docs/commit-message.md)。
+历史修复及验证结果见 [2026-11-20 安全检查](docs/security-review-2026-11-20.md)，本次正式部署准备的验证结果见 [正式部署指南](docs/production.md)，建议提交描述见 [提交说明](docs/commit-message.md)。
 
 ## Aegis-IAM 登录
 
-启动后必须先通过 Aegis-IAM 登录，才能使用工作空间。当前测试配置使用本地 Docker 环境 `http://localhost:18080` 和公共客户端 `termlume-desktop`，回调地址为 `http://127.0.0.1:47831/callback/`，允许 `openid profile email offline_access`。其他环境可在根目录 `aegis-iam.json` 中修改；正式分发前需配置实际 HTTPS 服务地址。配置、应用登记、会话与测试说明见 [Aegis-IAM 对接](docs/aegis-iam.md)。
+启动后必须先通过 Aegis-IAM 登录，才能使用工作空间。当前分发配置使用正式 IAM `https://iam.leisora.icu`、工作区 API `https://termlume.leisora.icu` 和公共客户端 `termlume-desktop`，回调地址为 `http://127.0.0.1:47831/callback/`，允许 `openid profile email offline_access`。正式服务器的 DNS、HTTPS、IAM 客户端登记和已有 Docker 数据库接入步骤见 [正式部署](docs/production.md)；协议与会话说明见 [Aegis-IAM 对接](docs/aegis-iam.md)。
 
 桌面端当前版本为 **0.8.1**，本地安装包为 `artifacts/TermLume-0.8.1-win-x64-Setup.exe`，校验值见同目录 `.sha256` 文件。完整变更与验证记录见 [0.8.1 更新说明](docs/releases/0.8.1.md)。工作区服务端已迁移至 **ABP Framework，版本 0.9.0**，兼容此桌面端，见 [服务端更新说明](docs/releases/0.9.0.md)。本地构建尚未上传 GitHub Releases。
 
-## PostgreSQL 工作区
+## 正式环境部署
+
+服务器部署独立工作区 API，桌面程序安装在用户电脑。正式环境统一使用 [生产 Compose](docker/compose.production.yml)、[Linux 初始化工具](tools/prepare_production.py) 和 [Nginx 模板](docker/production/nginx.conf.example)，复用已有 PostgreSQL，仅新增一个 `termlume` 业务库。配置清单、首次上线、更新与排障统一见 [正式部署指南](docs/production.md)。
+
+运行 `python tools/build_production_bundle.py` 生成精简服务器源码包；包内只包含 API 构建和生产部署所需文件。桌面端地址只在根目录两份 JSON 中维护，API 镜像不携带它们。
+
+## PostgreSQL 工作区与本机联调
 
 工作区 API 使用 ABP Framework 10.7.1，通过 Aegis-IAM 认证，连接其 Docker 环境中独立的 `termlume` 业务库，地址为 `http://127.0.0.1:18741`。在 Docker / IAM 就绪后，一键构建、备份并部署常驻 API：
 
@@ -38,7 +44,7 @@ Invoke-RestMethod http://127.0.0.1:18741/healthz
 
 ### 下载安装包（Windows）
 
-v0.8.1 包含账号切换与页面回调的安全修复，保留 0.8.0 的 PostgreSQL 工作区与协作功能，支持从旧版升级并保留个人数据。测试包使用本机 Docker IAM 和 PostgreSQL，启动前先运行工作区 API。
+v0.8.1 包含账号切换与页面回调的安全修复，保留 0.8.0 的 PostgreSQL 工作区与协作功能，支持从旧版升级并保留个人数据。当前源码构建使用正式 IAM 和工作区 API 地址；正式 API 上线并完成客户端登记后即可使用。本机测试的地址覆盖方法见 [开发联调](docs/postgresql.md)。
 
 | 项目 | 说明 |
 | --- | --- |

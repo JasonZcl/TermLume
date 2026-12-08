@@ -7,7 +7,6 @@ COPY TermLume.Shared/TermLume.Shared.csproj TermLume.Shared/
 RUN dotnet restore TermLume.Api/TermLume.Api.csproj
 COPY TermLume.Api/ TermLume.Api/
 COPY TermLume.Shared/ TermLume.Shared/
-COPY aegis-iam.json workspace-api.json ./
 RUN dotnet publish TermLume.Api/TermLume.Api.csproj -c Release --no-restore --self-contained false -o /out
 
 # Keep this patch aligned with RuntimeFrameworkVersion; refresh OS layers when rebuilding.

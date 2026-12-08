@@ -1,0 +1,44 @@
+# Linux production: reuse the PostgreSQL network already maintained by Aegis-IAM.
+name: termlume-production
+
+x-api: &api
+  image: termlume-workspace-api:0.9.0
+  build:
+    context: ..
+    dockerfile: TermLume.Api/Dockerfile
+  read_only: true
+  tmpfs:
+    - /tmp:size=16m,mode=1777
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 128
+  networks: [default, database]
+  logging:
+    driver: json-file
+    options:
+      max-size: '10m'
+      max-file: '5'
+
+services:
+  workspace-api:
+    <<: *api
+    ports:
+      - "127.0.0.1:${TERMLUME_API_PORT:-18741}:8080"
+    volumes:
+      - ${TERMLUME_SETTINGS_DIR:-/etc/termlume}/api-settings.local.json:/run/secrets/settings.json:ro,Z
+    restart: unless-stopped
+  migrate:
+    <<: *api
+    profiles: [migration]
+    command: ["--migrate", "--settings", "/run/secrets/settings.json"]
+    volumes:
+      - ${TERMLUME_SETTINGS_DIR:-/etc/termlume}/migration-settings.local.json:/run/secrets/settings.json:ro,Z
+    healthcheck:
+      disable: true
+
+networks:
+  # Keep outbound HTTPS to IAM available even if the existing DB network is internal.
+  default: {}
+  database:
+    external: true
+    name: ${TERMLUME_DATABASE_NETWORK:-aegis-iam-database}

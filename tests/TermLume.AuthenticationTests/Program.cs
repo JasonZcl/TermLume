@@ -65,8 +65,8 @@ try
     }
 
     foreach (var options in new[] {
-        new AegisOptions { Issuer = "http://remote.example.test" }, new AegisOptions { RedirectUri = "http://0.0.0.0:47831/callback/" },
-        new AegisOptions { RedirectUri = "https://example.test/callback/" }, new AegisOptions { RedirectUri = "http://127.0.0.1:47831/callback/?code=forged" } })
+        new AegisOptions { Issuer = "http://remote.example.test" }, new AegisOptions { Issuer = issuer, RedirectUri = "http://0.0.0.0:47831/callback/" },
+        new AegisOptions { Issuer = issuer, RedirectUri = "https://example.test/callback/" }, new AegisOptions { Issuer = issuer, RedirectUri = "http://127.0.0.1:47831/callback/?code=forged" } })
         await Reject(() => { options.Validate(); return Task.CompletedTask; }, "Unsafe issuer or callback configuration is rejected");
 
     using var auth = Create();

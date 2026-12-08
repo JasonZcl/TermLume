@@ -2,6 +2,8 @@
 
 桌面程序通过基于 ABP Framework 10.7.1 的 `TermLume.Api` 访问 PostgreSQL，必须先通过 Aegis-IAM 登录。安装包只携带 API 地址和公共客户端配置；数据库密码只在服务端保存。所有账号和工作区共用一套 API 及 `termlume` 业务库。
 
+正式环境使用 `https://iam.leisora.icu` 和 `https://termlume.leisora.icu`，复用服务器已有 Docker PostgreSQL 的步骤见 [正式部署](production.md)。下文的 Windows 工具、回环端口和 `.env.test` 配置用于本机联调。
+
 ## 已接入的数据与功能
 
 | 数据 / 功能 | 保存位置与行为 |
@@ -27,6 +29,14 @@
 服务端业务日志按连续 7 × 24 小时保留：活动日志以服务端 `received_at` 为准，审计以 `created_at` 为准。过期记录立即从查询结果排除；API 启动时及每小时执行物理清理，包括不再登录或上传的账号。停机期间暂停清理，恢复服务后补做。数据库提供无参数、固定期限的清理函数，运行角色仍没有审计表的 UPDATE / DELETE 权限。本机活动日志维持最多 2,000 条；数据库备份和容器运行输出由各自运维策略管理。
 
 ## 启动本机测试 API
+
+本机 Docker 使用 `docker/compose.development.yml`，由下面的 Windows 工具准备测试配置。桌面端默认是正式地址；需要联调本机 API 时，在启动桌面的同一终端设置：
+
+```powershell
+$env:TERMLUME_IAM_ISSUER = 'http://localhost:18080'
+$env:TERMLUME_WORKSPACE_API_URL = 'http://127.0.0.1:18741'
+dotnet run --project TermLume.Windows
+```
 
 先启动上一级 `Aegis-IAM` 项目的 Docker 测试环境，然后在本仓库运行：
 
@@ -128,7 +138,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Restore-WorkspaceDat
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Publish-WorkspaceDocker.ps1
 Invoke-RestMethod http://127.0.0.1:18741/healthz
-docker compose -f docker/compose.workspace.yml ps
+docker compose -f docker/compose.development.yml ps
 ```
 
 镜像为 `termlume-workspace-api:0.9.0`。健康响应包含 `status: ok`、`version: 0.9.0` 和 `framework: ABP`；当前 0.8.1 桌面包可直接连接。需要分步执行时：
@@ -136,14 +146,14 @@ docker compose -f docker/compose.workspace.yml ps
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Start-WorkspaceApi.ps1 -PrepareOnly
 powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Prepare-WorkspaceDocker.ps1
-docker compose -f docker/compose.workspace.yml build workspace-api
-docker compose -f docker/compose.workspace.yml --profile migration run --rm migrate
+docker compose -f docker/compose.development.yml build workspace-api
+docker compose -f docker/compose.development.yml --profile migration run --rm migrate
 powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Stop-WorkspaceApi.ps1
-docker compose -f docker/compose.workspace.yml up -d workspace-api
+docker compose -f docker/compose.development.yml up -d workspace-api
 Invoke-RestMethod http://127.0.0.1:18741/healthz
 ```
 
-容器默认绑定本机 18741，使用非 root 用户、只读文件系统、临时目录、无额外 capabilities，重启策略为 `unless-stopped`。镜像内置健康探针，检查 API 与实际数据库连接。此服务仅使用 Bearer 认证，数据保护提供器明确使用内存密钥；登录凭据仍由桌面系统凭据库和 IAM 管理。数据库设置通过 `.local/` 的只读文件挂载，不进入镜像；迁移容器只在显式调用时使用 owner 配置。停止容器可运行 `docker compose -f docker/compose.workspace.yml down`，不会删除数据库。
+容器默认绑定本机 18741，使用非 root 用户、只读文件系统、临时目录、无额外 capabilities，重启策略为 `unless-stopped`。镜像内置健康探针，检查 API 与实际数据库连接。此服务仅使用 Bearer 认证，数据保护提供器明确使用内存密钥；登录凭据仍由桌面系统凭据库和 IAM 管理。数据库设置通过 `.local/` 的只读文件挂载，不进入镜像；迁移容器只在显式调用时使用 owner 配置。停止容器可运行 `docker compose -f docker/compose.development.yml down`，不会删除数据库。
 
 本地 Docker 下，签名校验仍使用原 issuer；只有服务端回源改为 `host.docker.internal`。明文 Docker 回源必须显式启用 `Aegis:AllowLocalDockerBackchannel`，仅允许该宿主别名；正式部署使用 HTTPS。浏览器授权和桌面端不接受这个内部回源地址。
 

@@ -4,6 +4,8 @@
 
 ## 工作区 API 0.9.0
 
+- 新增 Linux 正式部署 Compose、已有 Docker PostgreSQL 初始化工具和 HTTPS 入口模板；桌面默认连接 `iam.leisora.icu` 与 `termlume.leisora.icu`。
+- 精简 API 镜像与生产源码包，移除桌面配置、测试地址和开发部署文件；统一生产文档与配置清单，开发 Compose 明确命名。
 - 工作区后端迁移至 ABP Framework 10.7.1，使用模块、应用服务、MVC 控制器及 Autofac；保持 `/v1/workspace` 桌面接口兼容。
 - 支持一键部署 `termlume-workspace-api:0.9.0` 到本机 Docker，包含升级前备份、迁移校验、健康探针和自动重启。
 - 沿用 Aegis-IAM 实时授权、已有 `termlume` 数据库、PostgreSQL RLS 及业务审计。

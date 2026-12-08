@@ -20,6 +20,8 @@
     <ItemGroup>
         <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
         <ProjectReference Include="../TermLume.Shared/TermLume.Shared.csproj" />
+        <Content Include="../aegis-iam.json" Link="aegis-iam.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        <Content Include="../workspace-api.json" Link="workspace-api.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Resource Include="Assets\TermLume.ico" />
         <Content Include="Web\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>

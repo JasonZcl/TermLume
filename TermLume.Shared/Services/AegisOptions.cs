@@ -5,7 +5,8 @@ namespace TermLume.Shared.Services;
 
 public sealed class AegisOptions
 {
-    public string Issuer { get; set; } = "http://localhost:18080";
+    // Deployment addresses come from the host's JSON or environment, never a second fallback.
+    public string Issuer { get; set; } = "";
     public string ClientId { get; set; } = "termlume-desktop";
     public string RedirectUri { get; set; } = "http://127.0.0.1:47831/callback/";
 
