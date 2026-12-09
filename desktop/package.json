@@ -14,11 +14,14 @@
     "dist:mac:x64": "node scripts/package-mac.cjs x64"
   },
   "devDependencies": {
-    "electron": "45.0.0",
-    "electron-builder": "26.18.0"
+    "electron": "45.6.2",
+    "electron-builder": "26.18.1"
   },
   "overrides": {
-    "minimatch@>=7.0.0 <11.0.1": "11.0.1"
+    "@electron/asar": "4.3.4",
+    "@electron/universal": "3.0.6",
+    "minimatch@>=7.0.0 <11.0.12": "11.0.12",
+    "tar@^7": "8.1.5"
   },
   "build": {
     "appId": "io.termlume.desktop",

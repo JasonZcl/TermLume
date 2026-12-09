@@ -369,6 +369,9 @@ test('PostgreSQL workspace: real persistence, JWT authorization, isolation and c
       assert.equal((await action(beta, 'workspace.rename', { name: 'Renamed by admin' }, team)).status, 200);
       assert.equal((await action(beta, 'workspace.transfer', { id: betaMember }, team)).status, 403);
       const ownId = (await action(alpha, 'workspace.members', {}, team)).data.find(item => item.role === 'owner').id;
+      const withoutIdentity = sql(`BEGIN; SET LOCAL ROLE termlume_app;
+        SELECT termlume.transfer_workspace(${literal(team)},${literal(betaMember)}); ROLLBACK;`);
+      assert.equal(withoutIdentity, 'f', 'The database must deny ownership transfer without a transaction identity');
       assert.equal((await action(alpha, 'workspace.transfer', { id: betaMember }, team)).status, 200);
       assert.equal((await action(alpha, 'workspace.delete', {}, team)).status, 403);
       assert.equal((await action(beta, 'workspace.removeMember', { id: ownId }, team)).status, 200);

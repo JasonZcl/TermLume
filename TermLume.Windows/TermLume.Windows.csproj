@@ -10,7 +10,7 @@
         <ImplicitUsings>enable</ImplicitUsings>
         <UseWPF>true</UseWPF>
         <Version>0.8.1</Version>
-        <RuntimeFrameworkVersion>11.0.0</RuntimeFrameworkVersion>
+        <RuntimeFrameworkVersion>11.0.1</RuntimeFrameworkVersion>
         <NuGetAudit>true</NuGetAudit>
         <NuGetAuditMode>all</NuGetAuditMode>
         <WarningsAsErrors>$(WarningsAsErrors);NU1903;NU1904</WarningsAsErrors>

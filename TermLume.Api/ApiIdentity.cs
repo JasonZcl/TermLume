@@ -29,9 +29,11 @@ public sealed class AegisAccessTokenValidator : IDisposable
         issuer = options.Issuer;
         clientId = options.ClientId;
         backchannel = configuration["Aegis:BackchannelUrl"] ?? issuer;
+        // A production issuer must never forward access tokens over a local HTTP override.
+        var localIssuer = new Uri(issuer).Scheme == Uri.UriSchemeHttp;
         if (!Uri.TryCreate(backchannel, UriKind.Absolute, out var address) || address.UserInfo.Length != 0 || address.AbsolutePath != "/" ||
             address.Query.Length != 0 || address.Fragment.Length != 0 || backchannel.Contains('\\') || backchannel.Any(char.IsControl) ||
-            address.Scheme != "https" && !(address.Scheme == "http" && (address.IsLoopback ||
+            address.Scheme != "https" && !(localIssuer && address.Scheme == "http" && (address.IsLoopback ||
                 address.Host == "host.docker.internal" && configuration.GetValue<bool>("Aegis:AllowLocalDockerBackchannel"))))
             throw new InvalidDataException("IAM backchannel must use HTTPS; local Docker access requires explicit configuration.");
         backchannel = backchannel.TrimEnd('/');

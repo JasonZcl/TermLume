@@ -6,7 +6,7 @@ Windows 正式入口仍为 `TermLume.Windows/TermLume.Windows.csproj`，原有�
 
 当前发布配置使用正式 IAM `https://iam.leisora.icu` 与 API `https://termlume.leisora.icu`；服务器上线及本机测试覆盖方法见 [正式部署](../docs/production.md)。从 Finder 启动的已打包应用读取随包 JSON。
 
-开发与打包需要 macOS 15+、Node.js 24、.NET 11 SDK 和 Xcode Command Line Tools。安装包自带 .NET 11.0.0 运行时。Apple Silicon 和 Intel 分别构建。
+开发与打包需要 macOS 15+、Node.js 24、.NET 11 SDK 和 Xcode Command Line Tools。安装包自带 .NET 11.0.1 运行时。Apple Silicon 和 Intel 分别构建。
 
 ```bash
 cd desktop
@@ -59,6 +59,6 @@ Windows 上可执行上述隔离测试，并交叉发布 `osx-arm64` / `osx-x64`
 3. 在每种架构上验证 `codesign --verify --deep --strict TermLume.app`、`spctl --assess --type execute --verbose TermLume.app` 和公证票据，随后使用带下载隔离标记的 DMG 在干净 Mac 安装验收。
 4. 退出旧版本、升级并核对主机 / 分组 / 指纹 / 快捷键 / 日志保留；测试中文与英文、密码与加密私钥、指纹变化拦截、磁盘 / 外接卷浏览、Finder 上传、双栏下载 / 取消、缩放和退出确认。
 
-构建依赖通过 `package.json` 的 override 将受 GHSA-g3hv-75wg-m249 影响的 minimatch 7–10 升级到 11.0.1；较早的不受影响版本保持兼容。更新依赖时请同时执行完整 `npm audit` 和打包筛选验证，详见 [安全检查](../docs/security-review-2026-11-19.md)。
+Electron 使用 45.6.2，electron-builder 使用 26.18.1。构建依赖通过 override 固定 `tar` 8.1.5、`minimatch` 11.0.12、`@electron/asar` 4.3.4 和 `@electron/universal` 3.0.6。Windows Squirrel 构建依赖仍间接使用 `glob` 7.2.3，`npm audit` 将这一个中危公告及相关依赖链计为 8 项。TermLume 的目标为 macOS DMG / ZIP，Windows 安装包使用 Inno Setup。[glob 公告](https://github.com/isaacs/node-glob/security/advisories/GHSA-c6wh-w8c3-cv3g)
 
 目前不包含自动更新、SSH 密码的系统钥匙串保存或自动发布 Release；Windows 安装器仍负责 Windows 的卸载数据保留选项。Aegis-IAM 刷新凭据使用系统凭据存储。

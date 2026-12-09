@@ -138,7 +138,7 @@ sudo test -f /etc/termlume/migration-settings.local.json
 curl -fsS http://127.0.0.1:18741/healthz
 ```
 
-预期返回 `status=ok`、`version=0.9.0`、`framework=ABP`。迁移任务应用四份内嵌 SQL，并验证已应用文件的校验值。API 以受限角色使用 16 张 RLS 业务表。
+预期返回 `status=ok`、`version=0.9.0`、`framework=ABP`。迁移任务验证已有校验值并应用待执行的 SQL。已有实例更新时也需运行迁移任务，使 `005_transfer_owner_guard.sql` 的所有权校验生效。API 以受限角色使用 16 张 RLS 业务表。
 
 ## 6. 配置 HTTPS 入口
 

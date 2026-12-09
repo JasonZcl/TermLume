@@ -69,6 +69,8 @@ public sealed class TermLumeApiModule : AbpModule
 
     public override void OnApplicationInitialization(ApplicationInitializationContext context)
     {
+        // Validate issuer and backchannel configuration before accepting any request.
+        _ = context.ServiceProvider.GetRequiredService<AegisAccessTokenValidator>();
         var app = context.GetApplicationBuilder();
         app.UseMiddleware<WorkspaceApiBoundaryMiddleware>();
         app.UseRouting();

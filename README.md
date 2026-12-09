@@ -143,7 +143,7 @@ dotnet build TermLume.sln
 dotnet run --project TermLume.Windows
 ```
 
-发布框架依赖版。目标设备需要 .NET 11 Desktop Runtime（11.0.0 或更新补丁）和 WebView2 Runtime。
+发布框架依赖版。目标设备需要 .NET 11 Desktop Runtime（11.0.1 或更新补丁）和 WebView2 Runtime。
 
 ```powershell
 dotnet publish TermLume.Windows/TermLume.Windows.csproj -c Release -r win-x64 --self-contained false -o "$env:TEMP/TermLume-framework-dependent-v0.7.1"
@@ -169,7 +169,7 @@ dotnet publish TermLume.Windows/TermLume.Windows.csproj -c Release -r win-x64 --
 
 安装包统一按 `TermLume-<版本>-win-x64-Setup.exe` 命名，并在同目录生成 `.sha256` 校验文件。发布目录中的 `aegis-iam.json` 会与仓库配置逐字节核对。
 
-脚本在系统临时目录生成自包含 win-x64 发布文件，校验 WebView2 引导程序的 Microsoft 签名，并核对内置 .NET / WPF 运行时是否与 11.0.0 基线一致。`artifacts` 存放 EXE 安装包和 SHA-256 校验文件。应用与安装包当前未使用商业代码签名证书，Windows SmartScreen 可能提示发布者未知。分发时请同时提供 SHA-256 校验值。更新自包含运行时需要重新打包。
+脚本在系统临时目录生成自包含 win-x64 发布文件，校验 WebView2 引导程序的 Microsoft 签名，并核对内置 .NET / WPF 运行时是否与 11.0.1 基线一致。`artifacts` 存放 EXE 安装包和 SHA-256 校验文件。应用与安装包当前未使用商业代码签名证书，Windows SmartScreen 可能提示发布者未知。分发时请同时提供 SHA-256 校验值。更新自包含运行时需要重新打包。
 
 安装器源码为 `tools/installer/TermLume.iss`；简体中文语言文件来自 Inno Setup 官方源码仓库的 `Files/Languages/ChineseSimplified.isl`，保留原维护者信息。安装及 WebView2 分发逻辑参考 Inno Setup 官方帮助与 Microsoft WebView2 Distribution 文档。隔离验证脚本为 `tools/Test-Installer.ps1`，只在构建临时目录下使用独立的安装标识、安装目录和模拟数据，不安装或卸载真实用户版本：
 
@@ -193,7 +193,7 @@ $env:TERMLUME_TEST_PYTHON = "$venv/Scripts/python.exe"
 dotnet run --project tests/TermLume.SecurityTests -c Release -p:SelfContained=true
 ```
 
-覆盖密钥与算法变更、旧信任记录兼容、写盘失败回滚、无前端 ACK 的输出洪泛与确认超时、PTY 建立阶段洪泛、正常 UTF-8 输出与窗口调整、密码和加密 / 未加密 RSA 私钥认证、会话隔离，以及 SFTP 上传下载与拒绝覆盖。同时覆盖共享控制器的旧工作区兼容、主机 / 分组 / 片段操作、凭据取消、偏好写盘失败回滚、本地文件范围、日志导出保护及退出状态。测试使用自包含的 .NET 11.0.0 运行时。
+覆盖密钥与算法变更、旧信任记录兼容、写盘失败回滚、无前端 ACK 的输出洪泛与确认超时、PTY 建立阶段洪泛、正常 UTF-8 输出与窗口调整、密码和加密 / 未加密 RSA 私钥认证、会话隔离，以及 SFTP 上传下载与拒绝覆盖。同时覆盖共享控制器的旧工作区兼容、主机 / 分组 / 片段操作、凭据取消、偏好写盘失败回滚、本地文件范围、日志导出保护及退出状态。测试使用自包含的 .NET 11.0.1 运行时。
 
 片段前端回归测试只依赖 Node.js，使用模拟终端与桥接，不连接真实主机：
 

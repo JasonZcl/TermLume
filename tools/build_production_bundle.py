@@ -12,11 +12,14 @@ import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parent.parent
-DIRECTORIES = ('TermLume.Api', 'TermLume.Shared', 'vendor/packages')
 FILES = ('.dockerignore', 'global.json', 'NuGet.config', 'docker/compose.production.yml',
          'docker/production/init-database.sql', 'docker/production/nginx.conf.example',
-         'tools/prepare_production.py', 'docs/production.md', 'docs/aegis-client.json')
-EXCLUDED_DIRECTORIES = {'bin', 'obj', '__pycache__', '.local', '.git', 'node_modules'}
+         'tools/prepare_production.py', 'docs/production.md', 'docs/aegis-client.json',
+         'TermLume.Api/Dockerfile', 'TermLume.Api/TermLume.Api.csproj', 'TermLume.Api/appsettings.json',
+         'TermLume.Shared/TermLume.Shared.csproj', 'TermLume.Shared/Resources/LoginCallback.html',
+         'TermLume.Shared/Resources/LoginCallback.css', 'TermLume.Shared/Resources/LoginCallback.js',
+         'vendor/packages/README.md')
+EXCLUDED_DIRECTORIES = {'bin', 'obj', '__pycache__', 'node_modules'}
 README = '''# TermLume 工作区 API 正式部署包
 
 完整部署步骤见 [正式环境部署文档](docs/production.md)。
@@ -33,22 +36,24 @@ README = '''# TermLume 工作区 API 正式部署包
 
 def source_files(root):
     selected = set(FILES)
-    for directory in DIRECTORIES:
-        for path in (root / directory).rglob('*'):
+    # A directory named after a project can still contain a local dump or a scratch config.
+    for directory in ('TermLume.Api', 'TermLume.Shared'):
+        for path in (root / directory).rglob('*.cs'):
             relative = path.relative_to(root)
-            if any(part in EXCLUDED_DIRECTORIES for part in relative.parts):
+            if any(part.startswith('.') or part in EXCLUDED_DIRECTORIES for part in relative.parts):
                 continue
-            if path.is_symlink():
-                raise ValueError('Source bundle cannot contain symbolic links: ' + relative.as_posix())
-            if path.is_file():
-                selected.add(relative.as_posix())
+            selected.add(relative.as_posix())
+    selected.update(path.relative_to(root).as_posix() for path in (root / 'TermLume.Api/Migrations').glob('*.sql'))
+    ssh_version = ET.parse(root / 'TermLume.Shared/TermLume.Shared.csproj').find(
+        './ItemGroup/PackageReference[@Include="SSH.NET"]')
+    version = ssh_version.get('Version', '') if ssh_version is not None else ''
+    if not re.fullmatch(r'[0-9]+(?:\.[0-9]+){2,3}', version):
+        raise ValueError('Expected a pinned SSH.NET package version')
+    selected.add(f'vendor/packages/SSH.NET.{version}.nupkg')
     for name in sorted(selected):
         path = root / name
-        if not path.is_file() or path.is_symlink():
+        if not path.is_file() or path.resolve() != path.absolute():
             raise ValueError('Required production source file is missing or invalid: ' + name)
-        if (name.endswith(('.local.json', '.dump', '.log', '.pem', '.key', '.pfx', '.p12', '.pyc'))
-                or any(part.startswith('.env') for part in Path(name).parts)):
-            raise ValueError('Private or generated file inside production sources: ' + name)
         yield name
 
 

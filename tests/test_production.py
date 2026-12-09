@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import socket
 import subprocess
 import tarfile
@@ -103,6 +104,20 @@ class BundleTests(unittest.TestCase):
                 self.assertNotIn('Aegis', settings)
                 self.assertNotIn('Urls', settings)
 
+    def test_bundle_excludes_operator_files_inside_project_directories(self):
+        with tempfile.TemporaryDirectory(prefix='TermLume-production-inputs-') as directory:
+            root = Path(directory)
+            for name in bundle.source_files(ROOT):
+                target = root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / name, target)
+            scratch = ('TermLume.Api/appsettings.Production.json', 'TermLume.Shared/workspace-export.json')
+            for name in scratch:
+                (root / name).write_text('{}', encoding='utf-8')
+            package, _, _ = bundle.build_bundle(root, root / 'artifacts')
+            with tarfile.open(package, 'r:gz') as archive:
+                self.assertTrue(set(scratch).isdisjoint(archive.getnames()))
+
 
 @unittest.skipUnless(os.environ.get('TERMLUME_PRODUCTION_DOCKER_TEST') == '1', 'Opt-in isolated Docker check')
 class DockerTests(unittest.TestCase):
@@ -138,6 +153,11 @@ class DockerTests(unittest.TestCase):
             environment.write_text('POSTGRES_PASSWORD=' + postgres_password + '\n', encoding='utf-8')
             compose = ['docker', 'compose', '-p', prefix, '--env-file', str(temporary / 'settings/compose.env'),
                        '-f', str(ROOT / 'docker/compose.production.yml')]
+            if image := os.environ.get('TERMLUME_PRODUCTION_TEST_IMAGE'):
+                override = temporary / 'image.yml'
+                override.write_text(json.dumps({'services': {name: {'image': image}
+                    for name in ('workspace-api', 'migrate')}}), encoding='utf-8')
+                compose.extend(('-f', str(override)))
             network_created = container_created = False
             try:
                 run('docker', 'network', 'create', '--internal', network)
@@ -163,7 +183,7 @@ class DockerTests(unittest.TestCase):
                 self.assertEqual(sql("SELECT rolsuper,rolcreatedb,rolcreaterole,rolbypassrls FROM pg_roles WHERE rolname='termlume_app'"), 'f|f|f|f')
                 run(*compose, 'config', '--quiet')
                 run(*compose, '--profile', 'migration', 'run', '--rm', 'migrate')
-                self.assertEqual(sql('SELECT count(*) FROM public.termlume_migrations'), '4')
+                self.assertEqual(sql('SELECT count(*) FROM public.termlume_migrations'), '5')
                 self.assertEqual(sql("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='termlume' AND c.relkind='r' AND c.relrowsecurity"), '16')
                 run(*compose, 'up', '-d', '--no-build', '--wait', '--wait-timeout', '60', 'workspace-api')
                 run(*compose, 'exec', '-T', 'workspace-api', 'sh', '-c',
@@ -174,6 +194,12 @@ class DockerTests(unittest.TestCase):
                     urllib.request.urlopen(f'http://127.0.0.1:{port}/v1/workspace', timeout=5)
                 self.assertEqual(denied.exception.code, 401)
                 self.assertEqual(denied.exception.headers.get('WWW-Authenticate'), 'Bearer')
+                invalid = subprocess.run([*compose, 'run', '--rm', '--no-deps',
+                    '-e', 'TERMLUME_Aegis__BackchannelUrl=http://host.docker.internal:18080',
+                    '-e', 'TERMLUME_Aegis__AllowLocalDockerBackchannel=true', 'workspace-api'],
+                    capture_output=True, timeout=30)
+                self.assertNotEqual(invalid.returncode, 0, 'A production issuer requires a TLS backchannel')
+                self.assertIn(b'IAM backchannel must use HTTPS', invalid.stderr + invalid.stdout)
             finally:
                 subprocess.run([*compose, 'down', '--remove-orphans'], capture_output=True)
                 if container_created:

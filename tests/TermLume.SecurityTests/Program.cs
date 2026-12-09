@@ -29,7 +29,7 @@ async Task RejectAsync(Func<Task> action, string description)
     catch (IOException) { Check(true, description); return; }
     throw new InvalidOperationException("FAILED: " + description);
 }
-Check(Environment.Version == new Version(11, 0, 0), "Regressions execute on the pinned .NET 11.0.0 runtime");
+Check(Environment.Version == new Version(11, 0, 1), "Regressions execute on the pinned .NET 11.0.1 runtime");
 
 var freshPreferences = PreferenceSettings.Normalize(new Preferences());
 Check(freshPreferences.Shortcuts["snippets"] == PreferenceSettings.DefaultShortcuts["snippets"], "New profiles receive the platform snippets shortcut");
