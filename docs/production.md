@@ -1,191 +1,268 @@
-# TermLume 正式环境部署指南
+# TermLume 正式部署指南
 
-适用环境：Linux、Docker Engine、Docker Compose v2、Python 3.9+。IAM、TermLume API 和现有 PostgreSQL 位于同一台服务器。桌面程序安装在用户电脑，服务器运行工作区 API。
+这份指南以**同一台 CentOS 服务器已运行 Aegis-IAM、PostgreSQL 和 Nginx**为例。你要在服务器上新增 TermLume 工作区服务，再在自己的电脑上打开 TermLume 桌面端。
 
-| 服务 | 正式地址 |
+| 你现在的情况 | 从这里开始 |
 | --- | --- |
-| Aegis-IAM | `https://iam.leisora.icu` |
-| TermLume API | `https://termlume.leisora.icu` |
-| API 反向代理上游 | `http://127.0.0.1:18741` |
-| PostgreSQL | Docker 网络中的 `aegis-postgres:5432`，以实际别名为准 |
+| 第一次部署 TermLume | [首次部署](#首次部署) |
+| 已有 TermLume 数据库，要发布新版 | [升级](#升级) |
+| 服务器上已经返回 `status=ok`，桌面端打不开 | [验收](#验收) |
 
-## 配置清单：每份文件的用途
+标为**服务器**的命令在 SSH 终端的 Bash 中执行。标为**你的电脑**的命令在本机执行。
 
-| 文件 | 使用者 | 配置内容 |
-| --- | --- | --- |
-| 根目录 `aegis-iam.json` | Windows / macOS 桌面端 | IAM issuer、公共客户端 ID、本机回调 |
-| 根目录 `workspace-api.json` | Windows / macOS 桌面端 | 工作区 API 的 HTTPS 地址 |
-| `docker/compose.production.yml` | 正式服务器 | API 和一次性迁移任务、网络、挂载、宿主机端口 |
-| `docker/production/nginx.conf.example` | HTTPS 入口 | 正式域名、证书路径、代理上游 |
-| `TermLume.Api/appsettings.json` | API | 通用日志级别 |
-| `/etc/termlume/api-settings.local.json` | 常驻 API 容器 | 正式 IAM 与 `termlume_app` 运行连接 |
-| `/etc/termlume/migration-settings.local.json` | 一次性迁移容器 | `termlume_owner` 迁移连接 |
-| `/etc/termlume/compose.env` | Compose | 配置目录、已有数据库网络名、宿主机端口 |
+## 首次部署
 
-桌面端两份 JSON 只随桌面宿主打包，不进入 API 镜像和服务器源码包。API 从挂载的服务器配置读取 IAM 和数据库连接；监听容器内 8080 由镜像设置，生成的生产 JSON 不重复设置监听地址。迁移与运行凭据分别挂载，常驻 API 只获得运行权限。
+### 1. 在腾讯云确认域名可以对外访问
 
-`docker/compose.development.yml` 和 Windows 本地准备脚本用于开发联调，不包含在正式服务器部署包中。本机开发详见完整源码中的 `docs/postgresql.md`。
+查看云服务器的实例地域。**中国内地实例须先完成 `leisora.icu` 的 ICP 备案和腾讯云接入，才能开通域名公网访问。** 等待备案生效时，可以先安装服务并验证服务器本机。 [腾讯云 ICP 备案说明](https://cloud.tencent.com/document/product/1207/45756)
 
-## 1. 准备域名与 IAM 客户端
+在 DNS 控制台，把 `termlume.leisora.icu` 的 A 记录指向运行 IAM 的服务器公网 IPv4。IAM 和 TermLume 共用原来的 Nginx 和公网 `80/443` 端口。Nginx 按域名选择证书和后端。API 的 `18741` 只在服务器本机监听，数据库的 `5432` 走 Docker 私有网络。 [Nginx 多域名 HTTPS](https://nginx.org/en/docs/http/configuring_https_servers.html#sni)
 
-将 `termlume.leisora.icu` 解析到服务器，申请该域名的 HTTPS 证书。只有实际支持 IPv6 时才添加 AAAA 记录。
+### 2. 在 IAM 后台登记 TermLume
 
-在正式 IAM 的「接入应用」确认以下公共客户端；已存在时核对其登记，不重复创建：
+**你的电脑**打开 `https://iam.leisora.icu`，进入 **接入应用 → 登记应用**。已有 `termlume-desktop` 时，打开该记录核对。域名暂时打不开时，可以先做第 3 至 5 步，公网可访问后再回来登记。
 
-| 项目 | 值 |
+| 表单字段 | 填写值 |
 | --- | --- |
-| Client ID | `termlume-desktop` |
-| 类型 | 公共客户端；授权码 + S256 PKCE |
-| Scope | `openid profile email offline_access` |
-| 回调地址 | `http://127.0.0.1:47831/callback/`，含末尾 `/` |
+| 应用标识 | `termlume-desktop` |
+| 应用名称 | `TermLume Desktop` |
+| 客户端类型 | 公共客户端（浏览器 / 移动应用） |
+| 回调地址 | `http://127.0.0.1:47831/callback/` |
+| 允许的授权范围 | `openid`、`profile`、`email`、`offline_access` |
 
-回调指向用户电脑上的桌面程序，保持此回环地址。登记样例见 [aegis-client.json](aegis-client.json)。公共桌面客户端不保存 client secret。
+回调地址照填，保留最后的 `/`。`offline_access` 用于重开桌面端时恢复登录。修改已有应用并保存会撤销现有授权。 [IAM 登记示例](aegis-client.json)
 
-```bash
-curl -fsS https://iam.leisora.icu/.well-known/openid-configuration
-```
+### 3. 把部署包放到服务器
 
-返回的 `issuer` 应为 `https://iam.leisora.icu`。API 会通过该 HTTPS 域名获取 JWKS 和校验 UserInfo。
+**你的电脑**在完整仓库根目录运行下方命令。已有现成的部署包和校验文件时，直接上传即可。
 
-## 2. 上传并解压服务器源码包
-
-在完整源码的开发机生成发布包：
-
-```bash
+```powershell
 python tools/build_production_bundle.py
 ```
 
-输出 `artifacts/TermLume-0.9.0-api-production.tar.gz` 和 `.sha256`。包内只包含 API、共享核心、固定来源 NuGet 包、生产部署文件及本文，不含桌面工程、开发配置、测试、密码或编译输出。
-
-上传这两个文件，在服务器新建的空目录解压，例如：
+用 SFTP 把 `artifacts/TermLume-0.9.0-api-production.tar.gz` 和同名的 `.tar.gz.sha256` 上传到 SSH 用户的主目录。**服务器**执行下方命令。示例解压目录已存在时，把第一行改成一个新目录。
 
 ```bash
-sha256sum -c TermLume-0.9.0-api-production.tar.gz.sha256
-mkdir termlume-release
-tar -xzf TermLume-0.9.0-api-production.tar.gz -C termlume-release
-cd termlume-release
+release_dir="$HOME/termlume-release-0.9.0"
+cd "$HOME" &&
+sha256sum -c TermLume-0.9.0-api-production.tar.gz.sha256 &&
+mkdir "$release_dir" &&
+tar -xzf TermLume-0.9.0-api-production.tar.gz -C "$release_dir" &&
+cd "$release_dir"
 ```
 
-目录已存在时另选空目录。使用完整 Git 仓库部署时，在项目根目录继续以下步骤。下列命令逐条确认成功后再继续。
+校验成功会显示 `OK`。后续服务器命令从解压目录运行，重新 SSH 登录时先进入该目录。用 Git 部署时，从要发布的版本的仓库根目录继续。
 
-## 3. 核对已有 PostgreSQL 和网络
+### 4. 在现有 PostgreSQL 中创建 TermLume 数据库
 
-按实际环境填写以下四项；默认值与 Aegis-IAM 生产模板一致。后续参数统一使用这些变量：
+**服务器**需要 Docker Compose v2 和 Python 3.9+。先确认现有 PostgreSQL 容器名，核对 IAM 正在使用的数据库网络、地址和端口。IAM 使用其他环境文件时，把第二行的文件路径换成实际路径。
 
 ```bash
-pg_container=postgres
-pg_admin=postgres
-db_network=aegis-iam-database
-db_host=aegis-postgres
-
-sudo docker ps --format 'table {{.Names}}\t{{.Ports}}'
-sudo docker network inspect "$db_network"
+sudo docker ps --format 'table {{.Names}}\t{{.Image}}'
+sudo grep -E '^EXISTING_POSTGRES_(NETWORK|HOST|PORT)=' /etc/aegis-iam/production.env
 ```
 
-PostgreSQL 容器需要已加入这个网络，并提供 `db_host` 对应的别名。尚未加入时，核对名称后执行一次：
+这三项未写入环境文件时，IAM 使用下表的默认网络、地址和端口。下方建库命令已填好示例，实际值不同时改对应参数。
+
+| 参数 | 示例 | 从哪里找 |
+| --- | --- | --- |
+| `--container` | `postgres` | 上一步列出的 PostgreSQL 容器名 |
+| `--admin-user` | `postgres` | 现有数据库的管理员账号 |
+| `--database-network` | `aegis-iam-database` | `EXISTING_POSTGRES_NETWORK` |
+| `--database-host` | `aegis-postgres` | `EXISTING_POSTGRES_HOST` |
+| `--database-port` | `5432` | `EXISTING_POSTGRES_PORT`，用容器内端口 |
+
+备份数据库后，首次部署运行下方命令。按提示输入现有 PostgreSQL 管理员密码并回车，终端会隐藏输入。已有 TermLume 库和配套配置的实例从升级步骤继续。 [升级](#升级)
 
 ```bash
-sudo docker network connect --alias "$db_host" "$db_network" "$pg_container"
+sudo python3 tools/prepare_production.py \
+  --issuer https://iam.leisora.icu \
+  --initialize-database --container postgres --admin-user postgres \
+  --database-network aegis-iam-database --database-host aegis-postgres \
+  --database-port 5432 --ask-admin-password
 ```
 
-将网络与别名写入原数据库 Compose，保证数据库容器重建后仍保留连接。网络由已有数据库部署维护，TermLume 复用此网络；API 同时具有自己的出站网络以访问 HTTPS IAM。[Docker 外部网络说明](https://docs.docker.com/compose/how-tos/networking/#use-an-existing-network)
+看到 `Created termlume database and dedicated roles in the existing PostgreSQL.` 即建库成功。脚本创建一个 `termlume` 数据库和两个专用账号，连接配置保存在 `/etc/termlume`。Docker 网络或数据库权限报错时，按实际错误处理。 [排障](#排障)
 
-数据库连接使用 Docker 别名和容器内端口 5432，无需开放公网数据库端口。如果 `pg_hba.conf` 限制来源，允许两个 TermLume 角色从实际数据库网段访问 `termlume`。示例网段须以 `docker network inspect` 为准：
+### 5. 构建、迁移并启动工作区服务
+
+**服务器**在解压目录整段粘贴。第一段定义本次 SSH 会话使用的 Compose 命令，重连后重新运行这段定义。构建需要访问 Microsoft 容器镜像源和 NuGet。
+
+```bash
+termlume_compose() {
+  sudo docker compose -p termlume-production \
+    --env-file /etc/termlume/compose.env \
+    -f docker/compose.production.yml "$@"
+}
+
+termlume_compose config --quiet &&
+termlume_compose build --pull workspace-api &&
+termlume_compose --profile migration run --rm migrate &&
+termlume_compose up -d --no-build --wait --wait-timeout 90 workspace-api &&
+termlume_compose ps
+```
+
+看到 `Workspace database migrations applied.` 和 `workspace-api` 的 `healthy` 后，检查 API 能否访问 PostgreSQL。使用自定义 API 端口时，按 `/etc/termlume/compose.env` 的 `TERMLUME_API_PORT` 替换 `18741`。
+
+```bash
+curl -fsS http://127.0.0.1:18741/healthz
+```
+
+成功时服务器本机会返回 `{"status":"ok","version":"0.9.0","framework":"ABP"}`。
+
+### 6. 把 TermLume 接到现有 Nginx
+
+使用站点面板或容器代理的实例，按对应的入口配置操作。 [面板或容器中的 Nginx](#面板或容器中的-nginx)
+
+#### 安装 HTTPS 证书
+
+服务器已有可用证书时，可以直接到下一小节填写实际路径。
+
+在腾讯云 **SSL 证书 → 我的证书** 下载覆盖 `termlume.leisora.icu` 的 Nginx 格式证书。解压后，用 SFTP 把 `*_bundle.crt` 和 `*.key` 上传到同一个 SSH 用户的 `~/.termlume-tls/`。可以先在服务器运行 `install -d -m 0700 "$HOME/.termlume-tls"` 创建目录。 [腾讯云 Nginx 证书指南](https://cloud.tencent.com/document/product/1207/47027)
+
+**服务器**运行下方命令。下载文件名不同时，只修改命令中的两个上传路径。
+
+```bash
+sudo install -D -v -o root -g root -m 0644 \
+  "$HOME/.termlume-tls/termlume.leisora.icu_bundle.crt" \
+  /etc/pki/tls/certs/termlume-bundle.crt &&
+sudo install -D -v -o root -g root -m 0600 \
+  "$HOME/.termlume-tls/termlume.leisora.icu.key" \
+  /etc/pki/tls/private/termlume.key
+```
+
+#### 添加 TermLume 站点
+
+在解压目录执行下方命令。首次添加站点时会复制模板。已有站点时，用 `sudoedit /etc/nginx/conf.d/termlume.conf` 核对相应内容。
+
+```bash
+sudo test -e /etc/nginx/conf.d/termlume.conf ||
+  sudo install -m 0644 docker/production/nginx.conf.example /etc/nginx/conf.d/termlume.conf
+```
+
+模板默认使用域名 `termlume.leisora.icu`、上面安装的证书路径和 `proxy_pass http://127.0.0.1:18741;`。如果 API 端口改过，或正在用 Let's Encrypt 等其他目录的证书，在站点配置中填实际端口、证书链路径和私钥路径。
+
+#### 检查并重载 Nginx
+
+启用 SELinux 的 CentOS 先恢复相关文件的标签。 [SELinux 标签命令](#selinux-和配置文件权限)
+
+```bash
+sudo nginx -t &&
+sudo systemctl reload nginx
+```
+
+配置检查显示 `test is successful` 且重载成功后，继续验证服务器本机和实际使用的电脑。 [验收](#验收)
+
+## 验收
+
+### 先在服务器检查 Nginx 和证书
+
+这些命令连接服务器本机的 `443`，且会检查对应域名的 HTTPS 证书。TermLume 应返回 `status=ok`，IAM 两行应返回 `HTTP 200`。
+
+```bash
+curl --noproxy '*' --resolve termlume.leisora.icu:443:127.0.0.1 \
+  -fsS -w '\n' https://termlume.leisora.icu/healthz
+
+for path in /.well-known/openid-configuration /.well-known/jwks.json; do
+  curl --noproxy '*' --resolve iam.leisora.icu:443:127.0.0.1 \
+    -sS -o /dev/null -w "$path HTTP %{http_code}\n" "https://iam.leisora.icu$path"
+done
+```
+
+### 再在你的电脑检查公网
+
+在 **Windows 的 PowerShell 或命令提示符**执行下方命令。IAM 两项应返回 `200`，TermLume 应返回 `status=ok`。macOS 或 Linux 用 `curl`，把 `NUL` 换成 `/dev/null`。
+
+```powershell
+curl.exe -fsS -m 10 -o NUL -w "IAM discovery HTTP %{http_code}\n" https://iam.leisora.icu/.well-known/openid-configuration
+curl.exe -fsS -m 10 -o NUL -w "IAM keys HTTP %{http_code}\n" https://iam.leisora.icu/.well-known/jwks.json
+curl.exe -fsS -m 10 https://termlume.leisora.icu/healthz
+```
+
+服务器本机通过而电脑访问失败时，先查域名解析、备案接入和公网 HTTPS。 [公网排障](#排障)
+
+### 最后在桌面端登录
+
+首次使用 Windows 桌面端时，在你的电脑运行 `artifacts/TermLume-0.9.0-win-x64-Setup.exe` 安装。打开 TermLume，点击 **使用浏览器登录**，完成 IAM 授权。进入工作区后保存一条测试配置，退出程序并重开，确认可以恢复登录且能看到该配置。团队工作区另用管理员和只读成员验证权限。
+
+## 升级
+
+1. 备份 `termlume` 数据库及相关角色信息和 `/etc/termlume`。保留旧发布目录和旧 API 镜像。新版沿用同一镜像标签时，先给旧镜像加独立标签。
+2. 按第 3 步将新包解压到新目录，沿用原数据库、`/etc/termlume` 配置和 `termlume-production` 项目名。从第 5 步构建、迁移和启动，迁移程序会应用尚未执行的迁移。
+3. 重新验收。续期证书时执行 `sudo nginx -t && sudo systemctl reload nginx`，再检查 HTTPS。
+
+回退前确认旧镜像兼容当前数据库结构。需要恢复数据库时，先在隔离环境用对应版本验证备份。
+
+## 排障
+
+| 看到的现象 | 下一步 |
+| --- | --- |
+| `127.0.0.1:18741/healthz` 失败 | 回到第 5 步看 `termlume_compose ps` 和 `termlume_compose logs --tail=100 workspace-api`。先检查容器和数据库，再检查 Nginx。 |
+| `nginx -t` 提示证书或私钥不存在 | 核对站点的 `ssl_certificate` 和 `ssl_certificate_key` 路径，然后按第 6 步安装对应文件。 |
+| 本机 API 正常，HTTPS 返回 `502` | 核对 Nginx 的 `proxy_pass` 端口和 `/var/log/nginx/termlume-error.log`。容器代理检查是否能访问 `workspace-api:8080`。 |
+| 服务器本机 HTTPS 正常，电脑访问被重置或超时 | 在电脑上用 `nslookup termlume.leisora.icu` 核对服务器地址，检查公网 `443`。用下方 HTTP 命令检查是否遇到了备案拦截。 |
+| HTTP 返回 `302` 并跳到 `dnspod.qcloud.com/static/webblock.html` | 核对腾讯云侧的 ICP 备案和接入状态。生效后，在电脑上重跑公网验收。 [腾讯云域名拦截说明](https://cloud.tencent.com/document/product/243/73180) |
+| 桌面端提示无法读取发现文档或签名公钥 | 对照验收中的服务器和电脑结果。两侧可访问时，再看 IAM 的 `issuer` 是否为 `https://iam.leisora.icu`，并核对第 2 步的应用登记。 |
+| 桌面端显示 **重新打开工作区**，提示工作区 HTTPS 失败 | 此时已进入读取工作区阶段。先在同一台电脑上验证 TermLume 的 `/healthz`。HTTPS 恢复后再点 **重新打开工作区**。 |
+| 手动请求 `/v1/workspace` 返回 `401` 和 `WWW-Authenticate: Bearer` | 这是未带登录令牌的预期结果，说明请求已到工作区 API。接下来用桌面端登录。 |
+
+在 **Windows** 检查 HTTP 跳转时，执行 GET 请求并查看 `Location`。正常应返回 `301`，跳到 `https://termlume.leisora.icu/healthz`。
+
+```powershell
+curl.exe -sS -m 10 -D - -o NUL http://termlume.leisora.icu/healthz
+```
+
+### 数据库网络或权限
+
+如遇 `network not found` 或数据库名解析失败，在服务器运行下方命令。把 `postgres` 换成实际容器名。默认部署的第二条命令会列出 `aegis-iam-database [aegis-postgres]`。
+
+```bash
+sudo docker network ls
+sudo docker inspect postgres \
+  --format '{{range $name, $network := .NetworkSettings.Networks}}{{println $name $network.Aliases}}{{end}}'
+```
+
+如果容器尚未加入现有数据库网络，用 `sudo docker network connect --alias aegis-postgres aegis-iam-database postgres` 连接一次，再把网络和别名写回数据库原有的 Compose 配置，供容器重建时使用。 [Docker 外部网络](https://docs.docker.com/compose/how-tos/networking/#use-an-existing-external-network)
+
+- `pg_hba.conf` 拒绝连接时，用 `sudo docker network inspect aegis-iam-database` 查 `IPAM.Config.Subnet`。将下面示例网段换成实际网段，把规则加在会先命中的通用规则之前。在 PostgreSQL 执行 `SELECT pg_reload_conf();` 后，重试第 5 步失败的命令。示例用于同一主机的私有 Docker 网络。 [PostgreSQL 访问规则](https://www.postgresql.org/docs/17/auth-pg-hba-conf.html)
+- `database or role already exists` 时，核对原数据库与配套的 `/etc/termlume`。已有可用配置时按升级执行迁移。首次初始化中断时，先检查库和两个账号是否只创建了一部分。
 
 ```text
 host  termlume  termlume_owner  172.30.240.0/24  scram-sha-256
 host  termlume  termlume_app    172.30.240.0/24  scram-sha-256
 ```
 
-规则放在匹配的拒绝规则之前，更改后由管理员执行 `SELECT pg_reload_conf();`。本方案数据库连接限于同机私有 Docker 网络；跨主机接入需另行配置数据库 TLS。
+### SELinux 和配置文件权限
 
-## 4. 首次生成私密配置并建库
-
-先按现有数据库运维流程确认备份。保留上一步变量，在项目根目录执行：
+启用 SELinux 的 CentOS，使用实际站点、证书和私钥路径恢复标签，再执行 `nginx -t`。
 
 ```bash
-sudo python3 tools/prepare_production.py \
-  --issuer https://iam.leisora.icu \
-  --settings-dir /etc/termlume \
-  --database-network "$db_network" \
-  --database-host "$db_host" \
-  --initialize-database --container "$pg_container" \
-  --admin-user "$pg_admin" --ask-admin-password
+sudo restorecon -v /etc/nginx/conf.d/termlume.conf \
+  /etc/pki/tls/certs/termlume-bundle.crt /etc/pki/tls/private/termlume.key
 ```
 
-工具通过终端读取管理员密码，只创建一个 `termlume` 业务库和两个专属角色，不将管理员密码保存在配置或命令参数中。容器本地 socket 允许管理员免密码认证时，可省略 `--ask-admin-password`。初始化要求显式填写 `--issuer`。
+API 报无法读取配置时，检查 `/etc/termlume` 由 root 持有、权限 `0700`，两份 JSON 为 `1654:1654`、权限 `0400`，以及 Compose 原有的 `:ro,Z` 挂载。`compose.env` 为 root 所有、权限 `0600`。
 
-配置目录为 root / 0700；两份 JSON 为 UID / GID 1654、0400，以供非 root 容器读取；`compose.env` 为 root / 0600。两个业务密码随机且不同，常驻服务只挂载运行 JSON。
+## 其他配置和日常维护
 
-已有配置会校验后保留，不轮换凭据。同名数据库或角色已经存在时，首次建库会在改动对象之前退出；已有正式数据应沿用匹配的配置，直接执行下一步迁移。中途失败时先检查是否已创建部分对象，再处理，不重复生成密码或删除旧库。[PostgreSQL 建库约束](https://www.postgresql.org/docs/17/sql-createdatabase.html)
+### 面板或容器中的 Nginx
 
-## 5. 构建、迁移与启动
+面板管理宿主机 Nginx 时，在面板添加 `termlume.leisora.icu`，绑定证书，并把 `/` 转发到 `http://127.0.0.1:18741` 或实际回环端口。另一个容器运行代理时，在代理的 Compose 中加入 TermLume 的应用网络，默认是 `termlume-production_default`，上游使用 `http://workspace-api:8080`。两种入口都保留 `Authorization` 请求头和 3 MiB 请求体上限。 [跨 Compose 项目联网](https://docs.docker.com/compose/how-tos/networking/#connecting-multiple-compose-projects)
 
-在 Bash 中定义唯一的生产入口；新终端重新定义此数组即可：
+### 自定义端口或重打包桌面端
 
-```bash
-production_compose=(sudo docker compose \
-  --env-file /etc/termlume/compose.env \
-  -f docker/compose.production.yml)
+- 默认回环端口 `18741` 已被占用时，首次初始化加上 `--api-port` 和空闲端口，并在 Nginx 上游和本机健康检查中使用同一个端口。已部署的实例同步修改 `/etc/termlume/compose.env` 的 `TERMLUME_API_PORT` 与 Nginx 上游，再启动 API 并重载 Nginx。
+- 使用自有域名时，更新 IAM 的 issuer、TermLume 初始化命令和 Nginx 站点，并在完整仓库的 `aegis-iam.json`、`workspace-api.json` 填写对应的正式 HTTPS 地址。Windows 用 `powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Build-Installer.ps1` 生成 `artifacts/TermLume-0.9.0-win-x64-Setup.exe`，macOS 按完整仓库的 `desktop/README.md` 分架构构建。
 
-sudo test -f /etc/termlume/api-settings.local.json
-sudo test -f /etc/termlume/migration-settings.local.json
-"${production_compose[@]}" config --quiet
-"${production_compose[@]}" build --pull workspace-api
-"${production_compose[@]}" --profile migration run --rm migrate
-"${production_compose[@]}" up -d --wait --wait-timeout 90 workspace-api
-"${production_compose[@]}" ps
-curl -fsS http://127.0.0.1:18741/healthz
-```
+### 文件和运维命令
 
-预期返回 `status=ok`、`version=0.9.0`、`framework=ABP`。迁移任务验证已有校验值并应用待执行的 SQL。已有实例更新时也需运行迁移任务，使 `005_transfer_owner_guard.sql` 的所有权校验生效。API 以受限角色使用 16 张 RLS 业务表。
-
-## 6. 配置 HTTPS 入口
-
-沿用现有 IAM 的宿主机 Nginx 或站点面板，为 `termlume.leisora.icu` 新增 HTTPS 站点，上游为 `http://127.0.0.1:18741`。模板已经填写正式域名，安装真实证书后修改证书路径：
-
-```bash
-sudo install -m 644 docker/production/nginx.conf.example /etc/nginx/conf.d/termlume.conf
-# 编辑 /etc/nginx/conf.d/termlume.conf 中的证书路径。
-sudo nginx -t
-sudo systemctl reload nginx
-curl -fsS https://termlume.leisora.icu/healthz
-```
-
-使用已有面板时通过其站点和证书管理操作，避免重复创建同域名配置。模板透传 Authorization，请求体限制为 3 MiB。[Nginx 代理说明](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_pass)
-
-如果反向代理运行在容器中，在它原有的 Compose 中接入 API 网络，通过 `workspace-api:8080` 访问；代理容器自己的 `127.0.0.1` 不指向 API。此 API 使用独立域名来源，不支持 `/termlume` 路径前缀。验收入口为 `/healthz`。
-
-## 7. 桌面客户端发布与验收
-
-桌面端在**开发机的完整源码仓库**中构建。根目录 `aegis-iam.json` 配置正式 IAM，`workspace-api.json` 配置正式 API，环境变量可覆盖各自 JSON；配置缺失会报错，不使用代码中的第二套地址。
-
-Windows 构建命令：
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Build-Installer.ps1
-```
-
-发布 `artifacts/TermLume-0.8.1-win-x64-Setup.exe` 和 `.sha256`。macOS 按完整仓库中的 `desktop/README.md` 分架构构建。服务器源码包只用于 API 部署。
-
-验收正式 IAM 登录、工作区读取与保存、关闭重开、注销和授权撤销。旧本机测试数据需要先导出，再在正式账号中确认导入；不同 issuer / subject 的缓存及会话相互隔离，不直接替换数据库账号映射。
-
-## 更新、备份与日常运维
-
-更新前备份 `termlume` 业务库与 `/etc/termlume`，记录可回退的镜像。解压新源码包后重复第 5 节构建、迁移和启动，保留原配置，不重复首次建库。旧版生成的 JSON 中如含默认 `Urls` 字段仍可使用，无需为清理配置重置凭据。已应用 SQL 不修改内容。
-
-```bash
-"${production_compose[@]}" logs --tail 100 workspace-api
-"${production_compose[@]}" stop workspace-api
-```
-
-停止 API 保留数据库。业务日志和审计保留七天；容器运行日志按每文件 10 MiB、最多 5 份轮转，备份与 Nginx 日志由现有运维策略管理。
-
-| 现象 | 检查项 |
+| 文件 | 用途 |
 | --- | --- |
-| 域名无法解析 / HTTPS 失败 | DNS、证书与现有站点入口 |
-| Nginx 返回 502 | `127.0.0.1:18741/healthz`、API 健康状态；容器代理检查网络与上游地址 |
-| PostgreSQL 连接被拒绝 | Docker 别名、网络、数据库角色和 `pg_hba.conf`，使用容器内端口 |
-| 挂载配置读取失败 | 文件 UID 1654 / 0400；SELinux 继续使用 Compose 的 `:ro,Z` 挂载 |
-| IAM 登录或 API 认证失败 | 三端 issuer 一致、公共客户端 ID / scope / 回调正确、API 可访问 IAM |
-| 初始化提示对象已存在 | 沿用原库与匹配配置，检查已有对象，不重置密码 |
+| `docker/compose.production.yml` | 配置常驻 API 和一次性迁移服务 |
+| `docker/production/nginx.conf.example` | 新建 TermLume 的 HTTPS 站点模板 |
+| `/etc/termlume/compose.env` | 记录配置目录、数据库网络和 API 回环端口 |
+| `/etc/termlume/api-settings.local.json` | 常驻 API 的 IAM 地址和 `termlume_app` 连接 |
+| `/etc/termlume/migration-settings.local.json` | 迁移服务的 `termlume_owner` 连接 |
+| `TermLume.Api/appsettings.json` | 镜像内的通用日志配置 |
+
+在第 5 步定义 `termlume_compose` 后，可执行 `termlume_compose ps` 查看状态，或执行 `termlume_compose logs --tail=100 workspace-api` 查看日志。`termlume_compose stop workspace-api` 停止 API，数据库由原有的 PostgreSQL 部署继续管理。业务活动和审计日志保留七天，容器日志每份最多 10 MiB，最多保留 5 份。

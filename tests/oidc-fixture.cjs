@@ -55,6 +55,10 @@ async function createOidcFixture() {
     requests.push({ path: url.pathname, method: req.method, body: Object.fromEntries(parameters), authorization: req.headers.authorization });
     // 仅用于桌面桥接测试的内存业务服务；真实数据库与签名校验由 workspace-api.integration.cjs 覆盖。
     if (url.pathname.startsWith('/v1/workspace')) {
+      if (req.method === 'GET' && behavior.workspaceUnavailableOnce) {
+        behavior.workspaceUnavailableOnce = false;
+        send(503, { error: 'temporarily_unavailable' }); return;
+      }
       if (behavior.revoke || !accessTokens.has((req.headers.authorization || '').replace(/^Bearer /, ''))) { send(401, {}); return; }
       const context = { id: personalId, name: '个人工作区', kind: 'personal', role: 'owner', revision: workspaceRevision, canWrite: true, canManage: true };
       if (url.pathname === '/v1/workspace/actions') {
@@ -100,6 +104,10 @@ async function createOidcFixture() {
     if (url.pathname === '/test/behavior') { behavior = JSON.parse(body || '{}'); send(200, {}); return; }
     if (url.pathname === '/test/stats') { send(200, { requests }); return; }
     if (url.pathname === '/.well-known/openid-configuration') {
+      if (behavior.discoveryUnavailableOnce) {
+        behavior.discoveryUnavailableOnce = false;
+        send(503, { error: 'temporarily_unavailable' }); return;
+      }
       if (behavior.discoveryFailure) { send(503, { error: 'temporarily_unavailable' }); return; }
       send(200, { issuer, authorization_endpoint: issuer + '/oauth/authorize', token_endpoint: issuer + '/oauth/token', userinfo_endpoint: issuer + '/oauth/userinfo',
         jwks_uri: issuer + '/.well-known/jwks.json', revocation_endpoint: issuer + '/oauth/revoke', response_types_supported: ['code'],
@@ -122,6 +130,7 @@ async function createOidcFixture() {
     }
     if (url.pathname === '/oauth/token') {
       assert.equal(parameters.get('client_id'), 'termlume-desktop'); assert.equal(parameters.has('client_secret'), false);
+      if (behavior.tokenUnavailable) { send(503, { error: 'temporarily_unavailable' }); return; }
       if (parameters.get('grant_type') === 'authorization_code') {
         const code = codes.get(parameters.get('code'));
         if (!code) { send(400, { error: 'invalid_grant' }); return; }
@@ -134,6 +143,7 @@ async function createOidcFixture() {
       send(200, tokens(null, true)); return;
     }
     if (url.pathname === '/oauth/userinfo') {
+      if (behavior.userInfoUnavailable) { send(503, { error: 'temporarily_unavailable' }); return; }
       if (behavior.revoke || !accessTokens.has((req.headers.authorization || '').replace(/^Bearer /, ''))) { send(401, { error: 'invalid_token' }); return; }
       send(200, { ...profile, ...(behavior.bad === 'userinfo' ? { sub: 'another-subject' } : {}) }); return;
     }

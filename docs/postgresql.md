@@ -1,4 +1,4 @@
-# PostgreSQL 工作区（服务端 0.9.0 / 桌面端 0.8.1）
+# PostgreSQL 工作区（服务端 0.9.0 / 桌面端 0.9.0）
 
 桌面程序通过基于 ABP Framework 10.7.1 的 `TermLume.Api` 访问 PostgreSQL，必须先通过 Aegis-IAM 登录。安装包只携带 API 地址和公共客户端配置；数据库密码只在服务端保存。所有账号和工作区共用一套 API 及 `termlume` 业务库。
 
@@ -141,7 +141,7 @@ Invoke-RestMethod http://127.0.0.1:18741/healthz
 docker compose -f docker/compose.development.yml ps
 ```
 
-镜像为 `termlume-workspace-api:0.9.0`。健康响应包含 `status: ok`、`version: 0.9.0` 和 `framework: ABP`；当前 0.8.1 桌面包可直接连接。需要分步执行时：
+镜像为 `termlume-workspace-api:0.9.0`。健康响应包含 `status: ok`、`version: 0.9.0` 和 `framework: ABP`；当前 0.9.0 桌面包可直接连接。需要分步执行时：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Start-WorkspaceApi.ps1 -PrepareOnly

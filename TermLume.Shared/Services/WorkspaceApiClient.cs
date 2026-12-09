@@ -35,7 +35,7 @@ public sealed class WorkspaceApiClient : IWorkspaceSynchronization, IWorkspaceAd
 {
     private readonly WorkspaceApiOptions options;
     private readonly IWorkspaceAccessTokenProvider authentication;
-    private readonly HttpClient http = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+    private readonly HttpClient http = new(new ServiceReadRetryHandler(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }))
         { Timeout = TimeSpan.FromSeconds(8), MaxResponseContentBufferSize = 4 * 1024 * 1024 };
     private readonly DeviceRegistration? device;
     public string? SelectedWorkspaceId { get; set; }
@@ -93,6 +93,8 @@ public sealed class WorkspaceApiClient : IWorkspaceSynchronization, IWorkspaceAd
             }
             return await response.Content.ReadFromJsonAsync<JsonElement>(WorkspaceStore.JsonOptions, cancellationToken);
         }
+        catch (HttpRequestException error) when (error.HttpRequestError == HttpRequestError.SecureConnectionError)
+        { throw new IOException("工作区服务的 HTTPS 连接失败，请检查证书和网络后重试。"); }
         catch (HttpRequestException) { throw new IOException("无法连接工作区服务，请检查服务地址和网络。"); }
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested) { throw new IOException("工作区服务响应超时，请重试。"); }
     }

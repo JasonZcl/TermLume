@@ -80,6 +80,56 @@ internal static class SessionPersistenceTests
             check((await recovered.ValidateAsync()).IsAuthenticated, "A later launch restores login when the IAM endpoint is available again");
             await recovered.LogoutAsync();
         }
+
+        await behavior(new { discoveryUnavailableOnce = true });
+        using (var interrupted = new AegisAuthentication(options, cache))
+        {
+            await login(interrupted);
+            check(interrupted.State.IsAuthenticated, "A temporary discovery 503 is retried before opening the browser");
+            var saved = cache.Session;
+            await behavior(new { userInfoUnavailable = true });
+            check(!(await interrupted.ValidateAsync(force: true)).IsAuthenticated && cache.Session == saved,
+                "A UserInfo outage locks the workspace and retains the unconsumed refresh credential");
+
+            await behavior(new { });
+            var resumed = await interrupted.LoginAsync(_ => throw new InvalidOperationException("Recovery should not open the browser"));
+            check(resumed.IsAuthenticated && cache.Session?.RefreshToken != saved?.RefreshToken,
+                "Retrying a suspended session validates and restores login in the running app");
+            await interrupted.LogoutAsync();
+        }
+
+        using (var first = new AegisAuthentication(options, cache)) await login(first);
+        var beforeRotation = cache.Session?.RefreshToken;
+        await behavior(new { userInfoUnavailable = true });
+        using (var interruptedRestore = new AegisAuthentication(options, cache))
+        {
+            check(!(await interruptedRestore.ValidateAsync()).IsAuthenticated && cache.Session is not null &&
+                cache.Session.RefreshToken != beforeRotation,
+                "A UserInfo outage after refresh preserves the rotated credential while the workspace stays locked");
+            await behavior(new { });
+            check((await interruptedRestore.ValidateAsync()).IsAuthenticated, "The rotated credential can restore login after UserInfo recovers");
+            await interruptedRestore.LogoutAsync();
+        }
+
+        using (var first = new AegisAuthentication(options, cache)) await login(first);
+        var tokenRequests = CountTokens(await stats());
+        await behavior(new { tokenUnavailable = true });
+        using (var uncertain = new AegisAuthentication(options, cache))
+            check(!(await uncertain.ValidateAsync()).IsAuthenticated && cache.Session is null &&
+                CountTokens(await stats()) == tokenRequests + 1,
+                "A failed refresh POST is never replayed or retained as an unconsumed credential");
+
+        await behavior(new { });
+        using (var workspaceAccount = new AegisAuthentication(options, cache))
+        {
+            await login(workspaceAccount);
+            using var api = new WorkspaceApiClient(new WorkspaceApiOptions { BaseUrl = options.Issuer }, workspaceAccount);
+            await behavior(new { workspaceUnavailableOnce = true });
+            check((await api.ReadAsync(CancellationToken.None)).Context is not null,
+                "A temporary workspace 503 is retried without repeating sign-in");
+            await workspaceAccount.LogoutAsync();
+        }
+
         cache.Session = new("https://another-issuer.example", options.ClientId, "synthetic-subject", "synthetic-refresh");
         using (var wrongIssuer = new AegisAuthentication(options, cache))
             check(!(await wrongIssuer.ValidateAsync()).IsAuthenticated && cache.Session is null, "A saved credential cannot cross issuer boundaries");

@@ -1,4 +1,4 @@
-# Host Nginx / existing site manager. Install a certificate for this API domain first.
+# Host Nginx. Install the certificate and key as shown in docs/production.md.
 server {
     listen 80;
     server_name termlume.leisora.icu;
@@ -8,8 +8,8 @@ server {
 server {
     listen 443 ssl;
     server_name termlume.leisora.icu;
-    ssl_certificate /etc/letsencrypt/live/termlume.leisora.icu/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/termlume.leisora.icu/privkey.pem;
+    ssl_certificate /etc/pki/tls/certs/termlume-bundle.crt;
+    ssl_certificate_key /etc/pki/tls/private/termlume.key;
     ssl_protocols TLSv1.2 TLSv1.3;
     client_max_body_size 3m;
 
