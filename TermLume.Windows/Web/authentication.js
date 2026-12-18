@@ -10,8 +10,23 @@ let workspaceSyncState = { enabled: true, connected: false, legacyImportAvailabl
 let legacyImportOffered = false;
 
 function renderAuthentication() {
-  const busy = loginPending || authenticationState.isLoggingIn;
-  $('#authentication-gate').innerHTML = ui`<div class="authentication-card"><div class="authentication-brand"><img src="favicon.svg" alt="">TermLume</div><div class="eyebrow">YOUR TERMINAL WORKSPACE</div><h1>登录工作空间</h1><p>使用 Aegis-IAM 账号登录，继续你的 SSH 与 SFTP 工作。</p><div class="authentication-provider">${icon('shield')}<div><strong>Aegis-IAM</strong><small>${escapeHtml(authenticationState.issuer || t('正在读取登录配置…'))}</small></div></div><div class="authentication-error" role="alert">${escapeHtml(t(authenticationError))}</div><button class="primary-button" data-action="accountLogin" ${busy || !authenticationState.issuer ? 'disabled' : ''}>${icon(busy ? 'clock' : 'arrow')}${busy ? t('等待浏览器登录…') : authenticationState.isAuthenticated ? t('重新打开工作区') : t('使用浏览器登录')}</button>${busy ? ui`<button class="secondary-button" data-action="accountCancel">取消登录</button>` : ''}<p class="authentication-note">登录将在系统浏览器中完成。工作区随账号同步，SSH 凭据在连接时单独输入。</p></div>`;
+  const { isAuthenticated, isLoggingIn, issuer } = authenticationState;
+  const busy = loginPending || isLoggingIn;
+  const label = busy ? t('等待浏览器登录…') : isAuthenticated ? t('重新打开工作区') : t('使用浏览器登录');
+  let secondaryAction = '';
+  if (busy) secondaryAction = ui`<button class="secondary-button" data-action="accountCancel">取消登录</button>`;
+  else if (!isAuthenticated && issuer) secondaryAction = ui`<button class="secondary-button" data-action="accountLoginOther">使用其他账号登录</button>`;
+
+  $('#authentication-gate').innerHTML = ui`<div class="authentication-card">
+    <div class="authentication-brand"><img src="favicon.svg" alt="">TermLume</div>
+    <h1>登录工作空间</h1>
+    <p>使用 Aegis-IAM 账号登录，继续你的 SSH 与 SFTP 工作。</p>
+    <div class="authentication-provider">${icon('shield')}<div><strong>Aegis-IAM</strong><small>${escapeHtml(issuer || t('正在读取登录配置…'))}</small></div></div>
+    <div class="authentication-error" role="alert">${escapeHtml(t(authenticationError))}</div>
+    <button class="primary-button" data-action="accountLogin" ${busy || !issuer ? 'disabled' : ''}>${icon(busy ? 'clock' : 'arrow')}${label}</button>
+    ${secondaryAction}
+    ${isAuthenticated ? '' : ui`<p class="authentication-note">如果默认浏览器已登录 Aegis-IAM，只需确认授权。SSH 凭据在连接时单独输入。</p>`}
+  </div>`;
   const name = $('#account-name');
   if (name) name.textContent = authenticationState.user?.name || authenticationState.user?.username || t('账号');
 }
@@ -153,12 +168,18 @@ document.addEventListener('click', async event => {
       finally { if (button.isConnected) button.disabled = false; }
       break;
     case 'accountLogin':
-      if (loginPending) return;
+    case 'accountLoginOther': {
+      const useOtherAccount = button.dataset.action === 'accountLoginOther';
+      if (loginPending || authenticationState.isLoggingIn || !authenticationState.issuer || (useOtherAccount && authenticationState.isAuthenticated)) return;
       loginPending = true; authenticationError = ''; renderAuthentication();
-      try { receiveAuthentication(await request('authLogin')); }
+      try {
+        const result = useOtherAccount ? await request('authLogin', { useOtherAccount: true }) : await request('authLogin');
+        receiveAuthentication(result);
+      }
       catch (error) { authenticationError = error.message; }
       finally { loginPending = false; renderAuthentication(); }
       break;
+    }
     case 'accountCancel':
       button.disabled = true;
       try { await request('authCancel'); } catch (error) { authenticationError = error.message; renderAuthentication(); }
@@ -167,7 +188,7 @@ document.addEventListener('click', async event => {
       if (ready) { settingsSection = 'account'; showView('settings'); }
       break;
     case 'accountLogout':
-      if (!ready || !await confirmAction(t('退出登录？'), t('将断开所有 SSH / SFTP 连接并取消传输，随后返回登录页。'))) return;
+      if (!ready || !await confirmAction(t('退出登录？'), t('退出后将断开所有 SSH / SFTP 连接并取消传输。浏览器仍会保留 Aegis-IAM 登录状态。使用共用电脑时，请同时在浏览器中退出 Aegis-IAM。'))) return;
       button.disabled = true;
       try {
         const result = await request('authLogout');

@@ -108,7 +108,7 @@ internal static class AuthenticationBoundaryTests
         public TaskCompletionSource LogoutStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<bool> LogoutCompletion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<AccountState> ValidateAsync(bool force = false) => Validation?.Task ?? Task.FromResult(State);
-        public Task<AccountState> LoginAsync(Func<string, Task> openBrowser) => Task.FromResult(State);
+        public Task<AccountState> LoginAsync(Func<string, Task> openBrowser, bool useOtherAccount = false) => Task.FromResult(State);
         public void CancelLogin() { }
         public async Task<bool> LogoutAsync()
         {

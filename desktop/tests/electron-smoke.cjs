@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'TermLume-desktop-test-'));
 app.setPath('appData', root);
 app.setPath('userData', path.join(root, 'browser'));
+let oidc;
 let completed = false;
 let clipboardReads = 0;
 let clipboardWrites = 0;
@@ -54,7 +55,7 @@ app.on('browser-window-created', (_event, window) => {
         assert.equal(await window.webContents.executeJavaScript(`request('${op}', { text: 'synthetic' }).then(() => false, () => true)`), true, `${op} must require login`);
       }
       assert.equal(clipboardReads + clipboardWrites + filePickers, 0, 'unauthenticated requests must not reach native capabilities');
-      fs.writeFileSync(path.join(root, 'login.png'), (await window.webContents.capturePage()).toPNG());
+      await captureCurrentPage(window, 'login.png');
       await window.webContents.executeJavaScript("document.querySelector('[data-action=accountLogin]').click()");
       for (let attempt = 0; attempt < 100 && !await window.webContents.executeJavaScript('ready'); attempt++) await new Promise(resolve => setTimeout(resolve, 50));
       assert.equal(await window.webContents.executeJavaScript('ready'), true);
@@ -113,6 +114,18 @@ app.on('browser-window-created', (_event, window) => {
         assert.equal(await window.webContents.executeJavaScript(`request('${op}', { text: 'synthetic' }).then(() => false, () => true)`), true, `${op} must remain protected after logout`);
       }
       assert.equal(clipboardReads, 1); assert.equal(clipboardWrites, 1); assert.equal(filePickers, 1);
+      const otherButton = "document.querySelector('[data-action=accountLoginOther]')";
+      assert.equal(await window.webContents.executeJavaScript(otherButton + '.textContent'), 'Sign in with another account');
+      const beforeSwitch = oidc.requests.length;
+      oidc.setBehavior({ expectLoginPrompt: true, deny: true });
+      await window.webContents.executeJavaScript(otherButton + '.click()');
+      for (let attempt = 0; attempt < 100 && await window.webContents.executeJavaScript('loginPending'); attempt++) await new Promise(resolve => setTimeout(resolve, 50));
+      const switchPaths = oidc.requests.slice(beforeSwitch).map(request => request.path);
+      assert.ok(switchPaths.includes('/oauth/authorize'));
+      assert.ok(!switchPaths.includes('/oauth/token'), 'Declined sign-in must not attempt a token exchange');
+      assert.equal(await window.webContents.executeJavaScript('!loginPending && !ready && !authenticationState.isAuthenticated && !!authenticationError'), true);
+      assert.equal(await window.webContents.executeJavaScript("request('workspace').then(() => false, () => true)"), true);
+      assert.deepEqual(oidc.browserErrors, []);
       completed = true;
       clearTimeout(timeout);
       console.log(`PASS: isolated Electron login gate, browser callback, account, logout, sandbox, localization, workspace administration and native credentials (${root})`);
@@ -122,7 +135,7 @@ app.on('browser-window-created', (_event, window) => {
 });
 app.on('quit', () => { if (!completed) process.exitCode = 1; });
 (async () => {
-  const oidc = await createOidcFixture();
+  oidc = await createOidcFixture();
   process.env.TERMLUME_IAM_ISSUER = oidc.issuer;
   process.env.TERMLUME_IAM_CLIENT_ID = 'termlume-desktop';
   process.env.TERMLUME_IAM_REDIRECT_URI = await oidc.callbackUri();

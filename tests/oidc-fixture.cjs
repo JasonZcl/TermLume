@@ -27,9 +27,11 @@ async function createOidcFixture() {
   let behavior = {};
   let issuer;
   const profile = { sub: 'synthetic-subject', name: 'Synthetic <account>', preferred_username: 'synthetic', email: 'synthetic@example.test', email_verified: false };
+  const otherProfile = { sub: 'other-subject', name: 'Other account', preferred_username: 'other', email: 'other@example.test', email_verified: false };
+  const currentProfile = () => behavior.otherAccount ? otherProfile : profile;
   function identityToken(nonce, access) {
     const now = Math.floor(Date.now() / 1000);
-    const payload = { ...profile, iss: issuer, aud: 'termlume-desktop', azp: 'termlume-desktop', iat: now, exp: now + 600,
+    const payload = { ...currentProfile(), iss: issuer, aud: 'termlume-desktop', azp: 'termlume-desktop', iat: now, exp: now + 600,
       auth_time: now, amr: ['pwd'], at_hash: crypto.createHash('sha256').update(access).digest().subarray(0, 16).toString('base64url'), ...(nonce ? { nonce } : {}) };
     if (behavior.bad === 'issuer') payload.iss = 'https://invalid.example.test';
     if (behavior.bad === 'audience') payload.aud = 'another-client';
@@ -64,7 +66,7 @@ async function createOidcFixture() {
       if (url.pathname === '/v1/workspace/actions') {
         const { action } = JSON.parse(body);
         if (action === 'workspace.list') send(200, [context]);
-        else if (action === 'workspace.members') send(200, [{ id: personalId, name: profile.name, role: 'owner', current: true, joinedAt: new Date().toISOString() }]);
+        else if (action === 'workspace.members') send(200, [{ id: personalId, name: currentProfile().name, role: 'owner', current: true, joinedAt: new Date().toISOString() }]);
         else if (action === 'device.list') send(200, [{ id: req.headers['x-termlume-device'], name: 'Synthetic laptop', platform: 'windows', version: '0.8.0', active: true, current: true, lastSeen: new Date().toISOString() }]);
         else if (['workspace.invites', 'workspace.history', 'trust.list'].includes(action)) send(200, []);
         else if (['activity.list', 'audit.list'].includes(action)) send(200, { entries: [], hasMore: false, offset: 0 });
@@ -116,7 +118,9 @@ async function createOidcFixture() {
     if (url.pathname === '/.well-known/jwks.json') { send(200, { keys: [publicKey] }); return; }
     if (url.pathname === '/oauth/authorize') {
       assert.equal(url.searchParams.get('response_type'), 'code'); assert.equal(url.searchParams.get('client_id'), 'termlume-desktop');
-      assert.equal(url.searchParams.get('scope'), 'openid profile email offline_access'); assert.equal(url.searchParams.get('prompt'), 'login');
+      assert.equal(url.searchParams.get('scope'), 'openid profile email offline_access');
+      assert.deepEqual(url.searchParams.getAll('prompt'), behavior.expectLoginPrompt ? ['login'] : []);
+      assert.equal(url.searchParams.has('max_age'), false);
       assert.equal(url.searchParams.get('code_challenge_method'), 'S256'); assert.ok(url.searchParams.get('nonce').length >= 32);
       const redirect = new URL(url.searchParams.get('redirect_uri'));
       redirect.searchParams.set('state', url.searchParams.get('state')); redirect.searchParams.set('iss', issuer);
@@ -145,7 +149,7 @@ async function createOidcFixture() {
     if (url.pathname === '/oauth/userinfo') {
       if (behavior.userInfoUnavailable) { send(503, { error: 'temporarily_unavailable' }); return; }
       if (behavior.revoke || !accessTokens.has((req.headers.authorization || '').replace(/^Bearer /, ''))) { send(401, { error: 'invalid_token' }); return; }
-      send(200, { ...profile, ...(behavior.bad === 'userinfo' ? { sub: 'another-subject' } : {}) }); return;
+      send(200, { ...currentProfile(), ...(behavior.bad === 'userinfo' ? { sub: 'another-subject' } : {}) }); return;
     }
     if (url.pathname === '/oauth/revoke') {
       assert.equal(parameters.get('client_id'), 'termlume-desktop');

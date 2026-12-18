@@ -95,10 +95,12 @@ try
             Check(response.StatusCode == HttpStatusCode.BadRequest, "Invalid state, duplicate parameter, issuer or path does not consume callback");
         }
     };
-    Check((await Call("authLogin")).GetProperty("ok").GetBoolean(), "Controller completes browser login with signed ID token and UserInfo");
+    Check((await Call("authLogin")).GetProperty("ok").GetBoolean(), "Normal browser login allows IAM SSO without prompt or max_age");
     if (browserNavigation is not null) await browserNavigation;
     alterCallback = null;
     Check(auth.State.User?.Subject == "synthetic-subject" && auth.State.User.Name == "Synthetic <account>", "Signed identity and UserInfo agree on subject");
+    Check(!(await Call("authLogin", new { useOtherAccount = true })).GetProperty("ok").GetBoolean() &&
+        auth.State.User?.Subject == "synthetic-subject", "Switching requires first signing out of an active workspace");
     Check((await Call("saveGroup", new { name = "Authenticated group" })).GetProperty("ok").GetBoolean(), "Authenticated workspace operations are enabled");
     var bootstrap = (await Call("authStatus")).GetRawText();
     Check(!bootstrap.Contains("access_token") && !bootstrap.Contains("refresh_token") && !bootstrap.Contains("id_token"), "Desktop bridge never receives tokens");
@@ -113,6 +115,35 @@ try
     host.PendingCredential.SetResult("synthetic-secret");
     Check((await connection).GetProperty("errorCode").GetString() == "authentication_required" && controller.Status.Ssh == 0, "Logout prevents a pending credential prompt from creating a connection");
     Check(!(await Call("workspace")).GetProperty("ok").GetBoolean(), "Logout immediately locks workspace");
+
+    await Behavior(new { expectLoginPrompt = true, otherAccount = true });
+    Check((await Call("authLogin", new { useOtherAccount = true })).GetProperty("ok").GetBoolean() &&
+        auth.State.User?.Subject == "other-subject", "Explicit account switch requests prompt=login and accepts the verified new identity");
+    if (browserNavigation is not null) await browserNavigation;
+    await Call("authLogout");
+    await Behavior(new { });
+    Check((await Call("authLogin")).GetProperty("ok").GetBoolean() && auth.State.User?.Subject == "synthetic-subject",
+        "Normal login after a switch and logout allows browser SSO again");
+    if (browserNavigation is not null) await browserNavigation;
+    await Call("authLogout");
+
+    using (var suspended = Create())
+    {
+        await Login(suspended);
+        await Behavior(new { userInfoUnavailable = true });
+        Check(!(await suspended.ValidateAsync(force: true)).IsAuthenticated, "Temporary outage suspends the previous account");
+        await Behavior(new { expectLoginPrompt = true, otherAccount = true });
+        var beforeSwitch = (await Stats()).GetProperty("requests").GetArrayLength();
+        var switched = await suspended.LoginAsync(Browser, useOtherAccount: true).WaitAsync(TimeSpan.FromSeconds(20));
+        if (browserNavigation is not null) await browserNavigation;
+        var requests = (await Stats()).GetProperty("requests").EnumerateArray().Skip(beforeSwitch).ToArray();
+        Check(switched.User?.Subject == "other-subject" &&
+            requests.First().GetProperty("path").GetString() == "/oauth/revoke" &&
+            requests.Single(row => row.GetProperty("path").GetString() == "/oauth/token")
+                .GetProperty("body").GetProperty("grant_type").GetString() == "authorization_code",
+            "Switching from a suspended login revokes the old grant without silently refreshing it");
+        await suspended.LogoutAsync();
+    }
 
     foreach (var bad in new[] { "signature", "audience", "issuer", "nonce", "expired", "hash", "missing_id_token", "userinfo" })
     {

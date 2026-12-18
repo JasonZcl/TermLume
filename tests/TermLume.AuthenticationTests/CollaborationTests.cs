@@ -132,7 +132,7 @@ internal static class CollaborationTests
         public long Generation { get; private set; } = 1;
         public void Switch(string subject) { State = State with { User = new(subject, subject, subject, "") }; Generation++; }
         public Task<AccountState> ValidateAsync(bool force = false) => Task.FromResult(State);
-        public Task<AccountState> LoginAsync(Func<string, Task> openBrowser) => Task.FromResult(State);
+        public Task<AccountState> LoginAsync(Func<string, Task> openBrowser, bool useOtherAccount = false) => Task.FromResult(State);
         public Task<bool> LogoutAsync() { Generation++; State = State with { IsAuthenticated = false, User = null }; return Task.FromResult(true); }
         public void CancelLogin() { }
         public void Dispose() { }

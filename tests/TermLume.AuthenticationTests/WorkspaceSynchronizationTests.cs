@@ -114,7 +114,7 @@ static class WorkspaceSynchronizationTests
         public long Generation { get; private set; } = 1;
         public void Switch(string subject) { State = State with { IsAuthenticated = true, User = new(subject, subject, subject, "") }; Generation++; }
         public Task<AccountState> ValidateAsync(bool force = false) => Task.FromResult(State);
-        public Task<AccountState> LoginAsync(Func<string, Task> openBrowser) => Task.FromResult(State);
+        public Task<AccountState> LoginAsync(Func<string, Task> openBrowser, bool useOtherAccount = false) => Task.FromResult(State);
         public Task<bool> LogoutAsync() { State = State with { IsAuthenticated = false, User = null }; Generation++; return Task.FromResult(true); }
         public void CancelLogin() { }
         public void Dispose() { }

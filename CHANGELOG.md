@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- 桌面端普通登录可复用默认浏览器中有效的 Aegis-IAM 会话，确认授权即可。登录页新增「使用其他账号登录」，仅换号时主动要求重新验证身份。
+- 共享认证库将 `Microsoft.Bcl.Cryptography` 更新至 11.0.1，修复 [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg)。
 - 工作区 API 和测试采用 .NET 11.0.1 安全补丁。
 - 工作区所有权转让要求数据库事务具有当前所有者身份，现有实例通过 `005_transfer_owner_guard.sql` 升级。
 - API 在启动时校验 IAM 配置，并要求正式 HTTPS issuer 使用 HTTPS 回源。

@@ -104,7 +104,7 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
         catch { return false; }
     }
 
-    public async Task<AccountState> LoginAsync(Func<string, Task> openBrowser)
+    public async Task<AccountState> LoginAsync(Func<string, Task> openBrowser, bool useOtherAccount = false)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (!await mutex.WaitAsync(0)) throw new InvalidOperationException("登录或账号验证正在进行，请稍后重试。");
@@ -115,8 +115,16 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
         var failureMessage = SavedSessionUnavailable;
         try
         {
+            if (state.IsAuthenticated && useOtherAccount)
+                throw new IOException("请先退出当前账号，再使用其他账号登录。");
             if (state.IsAuthenticated) return state;
-            if (!restoreAttempted)
+            if (!restoreAttempted && useOtherAccount)
+            {
+                // 网络中断后仍可能有待恢复的凭据。换号时先撤销旧授权，不能静默恢复旧账号。
+                if (!await LogoutCoreAsync(cancellation.Token))
+                    throw new IOException("已退出本机登录，但服务端撤销未完成。可在 Aegis-IAM 中退出原会话。");
+            }
+            else if (!restoreAttempted)
             {
                 restoreAttempted = true;
                 await RestoreSessionAsync(cancellation.Token);
@@ -131,7 +139,10 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
             validator.ExpectedSubject = null;
             validator.ExpectedNonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
             failureMessage = DiscoveryFailed;
-            var login = await client.PrepareLoginAsync(new Parameters { { "nonce", validator.ExpectedNonce }, { "prompt", "login" } }, cancellation.Token);
+            // 普通登录复用浏览器中的 IAM 会话，授权仍由用户在 IAM 页面确认。
+            var parameters = new Parameters { { "nonce", validator.ExpectedNonce } };
+            if (useOtherAccount) parameters.Add("prompt", "login");
+            var login = await client.PrepareLoginAsync(parameters, cancellation.Token);
             if (login.IsError) throw new IOException(DiscoveryFailed);
             // 先监听，再打开浏览器；页面和原生壳都不会收到 code_verifier 或令牌。
             failureMessage = "无法打开系统浏览器，请检查默认浏览器设置。";
@@ -275,35 +286,38 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
     {
         CancelLogin();
         await mutex.WaitAsync();
+        try { return await LogoutCoreAsync(CancellationToken.None); }
+        finally { mutex.Release(); }
+    }
+
+    // 调用方持有 mutex，确保注销和刷新不会同时使用同一凭据。
+    private async Task<bool> LogoutCoreAsync(CancellationToken cancellationToken)
+    {
+        SavedAegisSession? saved = null;
+        var readSucceeded = true;
+        if (refreshToken is null && accessToken is null)
+        {
+            try { saved = await Task.Run(sessionStore.Read); }
+            catch { readSucceeded = false; }
+        }
+        restoreAttempted = true;
+        var token = refreshToken ?? accessToken ?? (saved?.Issuer == configuration.Issuer && saved.ClientId == configuration.ClientId ? saved.RefreshToken : null);
+        var hint = refreshToken is null && saved is null ? "access_token" : "refresh_token";
+        var cleared = await InvalidateAsync();
+        if (token is null) return cleared && readSucceeded;
         try
         {
-            SavedAegisSession? saved = null;
-            var readSucceeded = true;
-            if (refreshToken is null && accessToken is null)
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            cancellation.CancelAfter(TimeSpan.FromSeconds(10));
+            var result = await http.RevokeTokenAsync(new TokenRevocationRequest
             {
-                try { saved = await Task.Run(sessionStore.Read); }
-                catch { readSucceeded = false; }
-            }
-            restoreAttempted = true;
-            var token = refreshToken ?? accessToken ?? (saved?.Issuer == configuration.Issuer && saved.ClientId == configuration.ClientId ? saved.RefreshToken : null);
-            var hint = refreshToken is null ? "access_token" : "refresh_token";
-            if (saved is not null) hint = "refresh_token";
-            var cleared = await InvalidateAsync();
-            if (token is null) return cleared && readSucceeded;
-            try
-            {
-                using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                var result = await http.RevokeTokenAsync(new TokenRevocationRequest
-                {
-                    Address = configuration.Issuer + "/oauth/revoke", ClientId = configuration.ClientId,
-                    ClientCredentialStyle = ClientCredentialStyle.PostBody,
-                    Token = token, TokenTypeHint = hint
-                }, cancellation.Token);
-                return cleared && readSucceeded && !result.IsError;
-            }
-            catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException) { return false; }
+                Address = configuration.Issuer + "/oauth/revoke", ClientId = configuration.ClientId,
+                ClientCredentialStyle = ClientCredentialStyle.PostBody,
+                Token = token, TokenTypeHint = hint
+            }, cancellation.Token);
+            return cleared && readSucceeded && !result.IsError;
         }
-        finally { mutex.Release(); }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException) { return false; }
     }
 
     private void ClearMemory()

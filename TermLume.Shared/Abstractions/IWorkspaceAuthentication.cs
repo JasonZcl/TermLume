@@ -9,7 +9,7 @@ public interface IWorkspaceAuthentication : IDisposable
 {
     AccountState State { get; }
     long Generation { get; }
-    Task<AccountState> LoginAsync(Func<string, Task> openBrowser);
+    Task<AccountState> LoginAsync(Func<string, Task> openBrowser, bool useOtherAccount = false);
     void CancelLogin();
     Task<AccountState> ValidateAsync(bool force = false);
     Task<bool> LogoutAsync();

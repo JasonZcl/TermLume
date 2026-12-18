@@ -73,7 +73,7 @@ public sealed partial class WorkspaceController
             object? result = operation switch
             {
                 "authStatus" => new { authentication = await RefreshAuthenticationAsync(), language = workspace.Preferences.Language },
-                "authLogin" => await LoginAsync(),
+                "authLogin" => await LoginAsync(payload.TryGetProperty("useOtherAccount", out var other) && other.GetBoolean()),
                 "authCancel" => CancelLogin(),
                 "authLogout" => await LogoutAsync(),
                 "copy" => await CopyAsync(payload),

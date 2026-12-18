@@ -75,7 +75,7 @@ public sealed partial class WorkspaceController
         finally { checkingAuthentication = false; }
     }
 
-    private async Task<AccountState> LoginAsync()
+    private async Task<AccountState> LoginAsync(bool useOtherAccount)
     {
         if (signingOut) throw new InvalidOperationException("正在退出登录，请稍后重试。");
         try
@@ -84,7 +84,7 @@ public sealed partial class WorkspaceController
             {
                 var opened = await host.RequestAsync<bool>("openBrowser", new { url });
                 if (!opened) throw new IOException("无法打开系统浏览器，请检查默认浏览器设置。");
-            });
+            }, useOtherAccount);
         }
         finally { NotifyAuthentication(); }
     }
