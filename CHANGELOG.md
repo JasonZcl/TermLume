@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- 桌面端修复启动时重复获取 IAM 配置和续期中关窗可能丢失登录的问题。系统凭据或网络暂时不可用时，登录页可直接重试恢复。
 - 桌面端普通登录可复用默认浏览器中有效的 Aegis-IAM 会话，确认授权即可。登录页新增「使用其他账号登录」，仅换号时主动要求重新验证身份。
 - 共享认证库将 `Microsoft.Bcl.Cryptography` 更新至 11.0.1，修复 [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg)。
 - 工作区 API 和测试采用 .NET 11.0.1 安全补丁。

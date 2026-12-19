@@ -1,21 +1,28 @@
 using System.Security.Cryptography;
 using Duende.IdentityModel.Client;
 using Duende.IdentityModel.OidcClient;
+using Duende.IdentityModel.OidcClient.Results;
 using TermLume.Shared.Abstractions;
 
 namespace TermLume.Shared.Services;
 
-public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAccessTokenProvider
+public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAccessTokenProvider, IAsyncDisposable
 {
     private const string DiscoveryFailed = "无法读取 Aegis-IAM 发现文档或签名公钥，请检查 IAM 的 HTTPS 入口。";
     private const string SavedSessionUnavailable = "暂时无法验证已保存的 Aegis-IAM 登录，请稍后重试。";
+    private const string CredentialUnavailable = "暂时无法读取系统登录凭据，请稍后重试。";
+    private const string GrantExpired = "Aegis-IAM 登录已过期或授权已撤销，请重新登录。";
+    private const string RefreshFailed = "登录续期未完成，请重新登录。";
+    private const string IdentityFailed = "登录身份校验失败，请重新登录。";
+    private const string SaveFailed = "无法保存新的登录凭据，请检查系统凭据存储后重新登录。";
     private readonly AegisOptions configuration;
     private readonly IAegisSessionStore sessionStore;
     private readonly SemaphoreSlim mutex = new(1, 1);
     private readonly CancellationTokenSource lifetime = new();
     private readonly AegisIdentityTokenValidator validator = new();
-    private readonly HttpClient http = new(new ServiceReadRetryHandler(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }))
-        { Timeout = TimeSpan.FromSeconds(15) };
+    private readonly AegisRefreshHandler refreshHandler = new(new ServiceReadRetryHandler(
+        new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }));
+    private readonly HttpClient http;
     private OidcClient? client;
     private CancellationTokenSource? loginCancellation;
     private string? accessToken;
@@ -29,6 +36,7 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
     {
         options.Validate();
         configuration = options;
+        http = new HttpClient(refreshHandler) { Timeout = TimeSpan.FromSeconds(15) };
         this.sessionStore = sessionStore ?? new SystemAegisSessionStore(options, WorkspaceStore.DataDirectory);
         state = new(false, false, options.Issuer, options.ClientId, options.RedirectUri);
     }
@@ -60,6 +68,8 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
         RedirectUri = configuration.RedirectUri, Scope = "openid profile email offline_access",
         IdentityTokenValidator = validator, FilterClaims = false,
         ClockSkew = TimeSpan.FromSeconds(30), StateLength = 32,
+        // 每次浏览器登录或启动恢复都新建客户端。同一次流程共用发现文档，签名密钥变化时仍可重新获取。
+        RefreshDiscoveryDocumentForLogin = false,
         RefreshDiscoveryOnSignatureFailure = true, HttpClientFactory = _ => http,
         Policy = new Policy
         {
@@ -76,29 +86,37 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
         return Task.Run(() => sessionStore.Write(saved));
     }
 
-    private Task<UserInfoResponse> ReadUserInfoAsync(string token, CancellationToken cancellationToken) =>
-        http.GetUserInfoAsync(new UserInfoRequest
+    private async Task<UserInfoResponse?> ReadUserInfoAsync(string token, CancellationToken cancellationToken)
+    {
+        try
         {
-            Address = client!.Options.ProviderInformation.UserInfoEndpoint,
-            Token = token
-        }, cancellationToken);
+            return await http.GetUserInfoAsync(new UserInfoRequest
+            {
+                Address = client!.Options.ProviderInformation.UserInfoEndpoint,
+                Token = token
+            }, cancellationToken);
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException)
+        { return null; }
+    }
 
     private static bool IsUserInfoUnavailable(UserInfoResponse response) =>
         (int)response.HttpStatusCode >= 500 || (int)response.HttpStatusCode == 429 ||
         response.ErrorType == ResponseErrorType.Exception &&
         response.Exception is HttpRequestException or IOException or OperationCanceledException;
 
-    private AccountState SuspendSession()
+    private AccountState SuspendSession(string message = SavedSessionUnavailable)
     {
-        // Lock the workspace but retain the unconsumed credential for a later validation.
         ClearMemory();
         restoreAttempted = false;
+        state = state with { CanRetrySession = true, SignInMessage = message };
         return state;
     }
 
-    private async Task<bool> InvalidateAsync()
+    private async Task<bool> InvalidateAsync(string? message = null)
     {
         ClearMemory();
+        state = state with { SignInMessage = message };
         if (disposed) return true;
         try { await Task.Run(sessionStore.Delete); return true; }
         catch { return false; }
@@ -133,7 +151,7 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
             }
             interactive = true;
             await Task.Run(sessionStore.Delete);
-            state = state with { IsLoggingIn = true };
+            state = state with { IsLoggingIn = true, CanRetrySession = false, SignInMessage = null };
             using var callback = new LoopbackLoginCallback(configuration.RedirectUri);
             client = CreateClient();
             validator.ExpectedSubject = null;
@@ -194,6 +212,48 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
 
     public void CancelLogin() => loginCancellation?.Cancel();
 
+    private async Task<RefreshTokenResult?> RotateAsync(string subject, string token, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        // 一旦开始轮换，即使用户关闭窗口也要等到新凭据保存完成。仍限制整个请求的耗时。
+        using var rotation = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var consumed = 0;
+        refreshHandler.BeforeRefreshBody = () =>
+        {
+            if (Interlocked.Exchange(ref consumed, 1) != 0)
+                throw new InvalidOperationException("A refresh token must only be sent once.");
+            sessionStore.Delete();
+        };
+        RefreshTokenResult? result;
+        try { result = await client!.RefreshTokenAsync(token, cancellationToken: rotation.Token); }
+        catch (Exception error) when (consumed == 0 || error is HttpRequestException or IOException or OperationCanceledException)
+        { result = null; }
+        finally { refreshHandler.BeforeRefreshBody = null; }
+
+        if (consumed == 0)
+        {
+            // 请求体没有发出，旧凭据仍然可用。保持工作区锁定，等待下一次验证。
+            SuspendSession();
+            return null;
+        }
+        if (result is null || result.IsError || string.IsNullOrEmpty(result.IdentityToken) ||
+            string.IsNullOrEmpty(result.RefreshToken) || string.IsNullOrEmpty(result.AccessToken) ||
+            result.AccessTokenExpiration <= DateTimeOffset.UtcNow)
+        {
+            // 已发出但结果不确定的请求不可重放，否则 IAM 会撤销整项授权。
+            ClearMemory();
+            state = state with { SignInMessage = result?.Error == "invalid_grant" ? GrantExpired : RefreshFailed };
+            return null;
+        }
+        try { await SaveSessionAsync(subject, result.RefreshToken); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            await InvalidateAsync(SaveFailed);
+            return null;
+        }
+        return result;
+    }
+
     public async Task<AccountState> ValidateAsync(bool force = false)
     {
         if (disposed || restoreAttempted && !state.IsAuthenticated) return state;
@@ -211,41 +271,45 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
             var now = DateTimeOffset.UtcNow;
             if (state.ExpiresAt <= now.AddMinutes(1))
             {
-                // 刷新令牌一次性消费；网络结果不确定时不重试同一个令牌。
-                await Task.Run(sessionStore.Delete);
-                var result = await client!.RefreshTokenAsync(refreshToken!, cancellationToken: lifetime.Token);
-                if (result.IsError || string.IsNullOrEmpty(result.RefreshToken) || string.IsNullOrEmpty(result.IdentityToken) ||
-                    result.AccessTokenExpiration <= now) { await InvalidateAsync(); return state; }
+                // 运行期间的后续轮换仍重新读取公钥，避免跨轮换沿用旧密钥。
+                client!.Options.RefreshDiscoveryDocumentForLogin = true;
+                var result = await RotateAsync(state.User!.Subject, refreshToken!, lifetime.Token);
+                if (result is null) return state;
                 lifetime.Token.ThrowIfCancellationRequested();
                 accessToken = result.AccessToken;
                 refreshToken = result.RefreshToken;
-                await SaveSessionAsync(state.User!.Subject, refreshToken);
                 state = state with { ExpiresAt = result.AccessTokenExpiration };
                 force = true;
             }
             if (force || now - validatedAt >= TimeSpan.FromSeconds(60))
             {
                 using var profile = await ReadUserInfoAsync(accessToken!, lifetime.Token);
-                if (IsUserInfoUnavailable(profile)) return SuspendSession();
-                if (profile.IsError || profile.Claims.FirstOrDefault(claim => claim.Type == "sub")?.Value != state.User!.Subject)
-                { await InvalidateAsync(); return state; }
                 lifetime.Token.ThrowIfCancellationRequested();
+                if (profile is null || IsUserInfoUnavailable(profile)) return SuspendSession();
+                if (profile.IsError || profile.Claims.FirstOrDefault(claim => claim.Type == "sub")?.Value != state.User!.Subject)
+                { await InvalidateAsync(IdentityFailed); return state; }
                 validatedAt = now;
             }
             return state;
         }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        { ClearMemory(); return state; }
         catch (Exception)
-        { await InvalidateAsync(); return state; }
+        { await InvalidateAsync(IdentityFailed); return state; }
         finally { mutex.Release(); }
     }
 
     private async Task RestoreSessionAsync(CancellationToken cancellationToken)
     {
-        var saved = await Task.Run(sessionStore.Read);
+        state = state with { CanRetrySession = false, SignInMessage = null };
+        SavedAegisSession? saved;
+        try { saved = await Task.Run(sessionStore.Read); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        { SuspendSession(CredentialUnavailable); return; }
         if (saved is null) return;
         if (saved.Issuer != configuration.Issuer || saved.ClientId != configuration.ClientId ||
             string.IsNullOrWhiteSpace(saved.Subject) || string.IsNullOrWhiteSpace(saved.RefreshToken))
-        { await InvalidateAsync(); return; }
+        { await InvalidateAsync(IdentityFailed); return; }
         validator.ExpectedNonce = null;
         validator.ExpectedSubject = saved.Subject;
         client = CreateClient();
@@ -253,25 +317,19 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
         try
         {
             var metadata = await client.PrepareLoginAsync(cancellationToken: cancellationToken);
-            if (metadata.IsError) { restoreAttempted = false; return; }
+            if (metadata.IsError) { SuspendSession(DiscoveryFailed); return; }
         }
-        catch (Exception) { restoreAttempted = false; cancellationToken.ThrowIfCancellationRequested(); return; }
-        cancellationToken.ThrowIfCancellationRequested();
-        // 先移除旧凭据，再消费一次性刷新令牌，防止崩溃或取消后重放旧令牌。
-        await Task.Run(sessionStore.Delete);
-        var result = await client.RefreshTokenAsync(saved.RefreshToken, cancellationToken: cancellationToken);
-        if (result.IsError || string.IsNullOrEmpty(result.IdentityToken) || string.IsNullOrEmpty(result.RefreshToken) ||
-            string.IsNullOrEmpty(result.AccessToken) || result.AccessTokenExpiration <= DateTimeOffset.UtcNow)
-            return;
-        cancellationToken.ThrowIfCancellationRequested();
-        await SaveSessionAsync(saved.Subject, result.RefreshToken);
+        catch (Exception) { SuspendSession(DiscoveryFailed); cancellationToken.ThrowIfCancellationRequested(); return; }
+        var result = await RotateAsync(saved.Subject, saved.RefreshToken, cancellationToken);
+        if (result is null) return;
         restoreAttempted = false;
-        using var userInfo = await ReadUserInfoAsync(result.AccessToken, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        if (IsUserInfoUnavailable(userInfo)) { SuspendSession(); return; }
+        using var userInfo = await ReadUserInfoAsync(result.AccessToken!, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (userInfo is null || IsUserInfoUnavailable(userInfo)) { SuspendSession(); return; }
         restoreAttempted = true;
         if (userInfo.IsError || userInfo.Claims.FirstOrDefault(claim => claim.Type == "sub")?.Value != saved.Subject)
-        { await InvalidateAsync(); return; }
+        { await InvalidateAsync(IdentityFailed); return; }
         var profile = new AccountProfile(saved.Subject, userInfo.Claims.FirstOrDefault(claim => claim.Type == "name")?.Value ?? "",
             userInfo.Claims.FirstOrDefault(claim => claim.Type == "preferred_username")?.Value ?? "",
             userInfo.Claims.FirstOrDefault(claim => claim.Type == "email")?.Value ?? "");
@@ -324,8 +382,17 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
     {
         accessToken = refreshToken = null;
         validator.ExpectedSubject = null;
-        state = state with { IsAuthenticated = false, User = null, ExpiresAt = null };
+        state = state with { IsAuthenticated = false, User = null, ExpiresAt = null, CanRetrySession = false, SignInMessage = null };
         Generation++;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (disposed) return;
+        lifetime.Cancel();
+        await mutex.WaitAsync();
+        try { Dispose(); }
+        finally { mutex.Release(); }
     }
 
     public void Dispose()

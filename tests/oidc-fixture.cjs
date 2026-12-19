@@ -115,7 +115,11 @@ async function createOidcFixture() {
         jwks_uri: issuer + '/.well-known/jwks.json', revocation_endpoint: issuer + '/oauth/revoke', response_types_supported: ['code'],
         subject_types_supported: ['public'], id_token_signing_alg_values_supported: ['RS256'], code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'] }); return;
     }
-    if (url.pathname === '/.well-known/jwks.json') { send(200, { keys: [publicKey] }); return; }
+    if (url.pathname === '/.well-known/jwks.json') {
+      // 在发现文档和公钥已经读取、客户端还没有发送刷新表单时模拟断网。
+      if (behavior.stopAfterKeys) { res.setHeader('Connection', 'close'); server.close(); }
+      send(200, { keys: [publicKey] }); return;
+    }
     if (url.pathname === '/oauth/authorize') {
       assert.equal(url.searchParams.get('response_type'), 'code'); assert.equal(url.searchParams.get('client_id'), 'termlume-desktop');
       assert.equal(url.searchParams.get('scope'), 'openid profile email offline_access');
@@ -144,7 +148,10 @@ async function createOidcFixture() {
       }
       const token = parameters.get('refresh_token');
       if (!refreshTokens.delete(token) || behavior.revoke) { send(400, { error: 'invalid_grant' }); return; }
-      send(200, tokens(null, true)); return;
+      const rotated = tokens(null, true);
+      // 仅供本地进程测试在旧凭据已消费、新凭据尚未返回时发起关窗。
+      if (typeof behavior.beforeRefreshResponse === 'function') await behavior.beforeRefreshResponse();
+      send(200, rotated); return;
     }
     if (url.pathname === '/oauth/userinfo') {
       if (behavior.userInfoUnavailable) { send(503, { error: 'temporarily_unavailable' }); return; }
@@ -160,6 +167,9 @@ async function createOidcFixture() {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   issuer = `http://127.0.0.1:${server.address().port}`;
   return { issuer, requests, browserErrors, setBehavior: value => { behavior = value; }, callbackUri,
+    async resume() {
+      await new Promise(resolve => server.listen(Number(new URL(issuer).port), '127.0.0.1', resolve));
+    },
     async openBrowser(raw) {
       const result = await fetch(raw, { redirect: 'manual' }); assert.equal(result.status, 302);
       // 启动浏览器后立即返回，让后端开始读取回环请求。

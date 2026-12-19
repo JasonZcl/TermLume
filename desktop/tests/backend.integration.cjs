@@ -11,10 +11,99 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { Backend } = require('../backend.cjs');
 const { createOidcFixture } = require('../../tests/oidc-fixture.cjs');
 
+const runtime = `${process.platform === 'darwin' ? 'osx' : process.platform === 'win32' ? 'win' : 'linux'}-${process.arch}`;
+const executable = path.resolve(__dirname, '../backend', runtime, process.platform === 'win32' ? 'TermLume.DesktopBackend.exe' : 'TermLume.DesktopBackend');
+
 async function until(predicate, milliseconds = 15000) {
   const limit = Date.now() + milliseconds;
   while (!predicate()) { if (Date.now() >= limit) throw new Error('Timed out waiting for isolated fixture'); await delay(30); }
 }
+
+test('saved IAM login survives repeated restarts and shutdown during refresh', { timeout: 45000 }, async () => {
+  const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'TermLume-restart-test-')));
+  const oidc = await createOidcFixture();
+  const env = {
+    TERMLUME_IAM_ISSUER: oidc.issuer, TERMLUME_IAM_CLIENT_ID: 'termlume-desktop',
+    TERMLUME_IAM_REDIRECT_URI: await oidc.callbackUri(), TERMLUME_WORKSPACE_API_URL: oidc.issuer
+  };
+  const original = Object.keys(env).map(key => [key, process.env[key]]);
+  let backend, browserCalls = 0;
+  const start = () => {
+    backend = new Backend(executable, directory, () => {}, async (operation, payload) => {
+      if (operation !== 'openBrowser' || ++browserCalls !== 1) throw new Error('Unexpected prompt during restoration');
+      await oidc.openBrowser(payload.url);
+      return true;
+    }, () => {});
+  };
+  const call = async op => {
+    const reply = await backend.request({ id: op, op, payload: {} });
+    assert.equal(reply.ok, true, reply.error);
+    return reply.result;
+  };
+  const close = async () => { await backend.close(); await until(() => backend.stopped); };
+  const received = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const restores = [];
+  const reopen = async () => {
+    const before = oidc.requests.length;
+    start();
+    const state = (await call('authStatus')).authentication;
+    assert.equal(state.isAuthenticated, true, 'A valid saved login must restore automatically');
+    assert.equal(state.user.subject, 'synthetic-subject');
+    assert.equal(browserCalls, 1);
+    restores.push(oidc.requests.slice(before).map(r => r.method + ' ' + r.path + (r.body.grant_type ? ' ' + r.body.grant_type : '')));
+    await call('workspace');
+  };
+  Object.assign(process.env, env);
+  try {
+    start();
+    assert.equal((await call('authStatus')).authentication.isAuthenticated, false);
+    await call('authLogin');
+    await close();
+    for (let i = 0; i < 3; i++) { await reopen(); await close(); }
+
+    oidc.setBehavior({ stopAfterKeys: true });
+    start();
+    const offline = (await call('authStatus')).authentication;
+    assert.equal(offline.isAuthenticated, false);
+    assert.equal(offline.canRetrySession, true);
+    oidc.setBehavior({});
+    await oidc.resume();
+    assert.equal((await call('authStatus')).authentication.isAuthenticated, true);
+    assert.equal(browserCalls, 1, 'A disconnect before sending the refresh form must not require a browser');
+    await close();
+
+    oidc.setBehavior({ beforeRefreshResponse() { received.resolve(); return release.promise; } });
+    start();
+    const restoring = backend.request({ id: 'restore', op: 'authStatus', payload: {} });
+    await Promise.race([received.promise, restoring.then(() => assert.fail('No refresh request received'))]);
+    // 请求按顺序分派。等到 shutdown 之后的 status 被拒绝，再允许 IAM 回应，避免靠定时猜测关窗时机。
+    const closing = backend.close();
+    const barrier = backend.request({ id: 'closing', op: 'status', payload: {} })
+      .then(reply => assert.equal(reply.ok, false)).finally(release.resolve);
+    await Promise.all([closing, barrier, restoring]);
+    await until(() => backend.stopped);
+    oidc.setBehavior({});
+    await reopen();
+    for (const paths of restores) assert.deepEqual(paths, [
+      'GET /.well-known/openid-configuration', 'GET /.well-known/jwks.json',
+      'POST /oauth/token refresh_token', 'GET /oauth/userinfo'
+    ]);
+    assert.deepEqual(oidc.browserErrors, []);
+  } finally {
+    release.resolve();
+    try {
+      if (backend && backend.stopped) start();
+      if (backend) { await call('authLogout'); await close(); }
+    } finally {
+      if (backend && !backend.stopped) backend.child.kill();
+      for (const [key, value] of original) {
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      }
+      await oidc.close();
+    }
+  }
+});
 
 test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data', { timeout: 90000 }, async () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'TermLume-bridge-test-')));
@@ -35,8 +124,6 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
   try {
     await until(() => { if (fixture.exitCode !== null) throw new Error(errors); return fs.existsSync(path.join(root, 'port.txt')); });
     const port = Number(fs.readFileSync(path.join(root, 'port.txt'), 'utf8'));
-    const runtime = `${process.platform === 'darwin' ? 'osx' : process.platform === 'win32' ? 'win' : 'linux'}-${process.arch}`;
-    const executable = path.resolve(__dirname, '../backend', runtime, process.platform === 'win32' ? 'TermLume.DesktopBackend.exe' : 'TermLume.DesktopBackend');
     const events = [];
     const prompts = [];
     let secret = 'test-only';
@@ -158,8 +245,6 @@ test('a corrupted workspace fails closed without overwriting user data', { timeo
   const file = path.join(root, 'workspace.json');
   const original = '{synthetic invalid JSON';
   fs.writeFileSync(file, original);
-  const runtime = `${process.platform === 'darwin' ? 'osx' : process.platform === 'win32' ? 'win' : 'linux'}-${process.arch}`;
-  const executable = path.resolve(__dirname, '../backend', runtime, process.platform === 'win32' ? 'TermLume.DesktopBackend.exe' : 'TermLume.DesktopBackend');
   let failures = 0;
   const backend = new Backend(executable, root, () => {}, () => null, () => { failures++; });
   await assert.rejects(backend.ready, /SSH service stopped/);

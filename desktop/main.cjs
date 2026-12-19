@@ -163,7 +163,8 @@ async function requestClose() {
       const confirmed = await styledPrompt({ mode: 'exit', title: text('退出 TermLume？', 'Quit TermLume?'), status: status.result });
       if (confirmed !== 'confirm') return;
     }
-    const timeout = setTimeout(() => backend.child.kill(), 15000);
+    // Allow the backend's bounded 15-second token rotation to finish saving before termination.
+    const timeout = setTimeout(() => backend.child.kill(), 20000);
     try { await backend.close(); } finally { clearTimeout(timeout); }
     closed = true;
     mainWindow.destroy();

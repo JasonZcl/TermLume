@@ -31,6 +31,21 @@ internal static class SessionPersistenceTests
             check(!(await signedOut.ValidateAsync()).IsAuthenticated, "Reopening after explicit logout remains signed out");
 
         using (var first = new AegisAuthentication(options, cache)) await login(first);
+        var beforeReadFailure = cache.Session;
+        using (var interruptedRead = new AegisAuthentication(options, cache))
+        {
+            cache.ReadFails = true;
+            var locked = await interruptedRead.ValidateAsync();
+            check(!locked.IsAuthenticated && locked.CanRetrySession && locked.SignInMessage is not null &&
+                cache.Session == beforeReadFailure, "A temporary credential read error does not delete the saved login");
+            cache.ReadFails = false;
+            var restored = await interruptedRead.ValidateAsync();
+            check(restored.IsAuthenticated && !restored.CanRetrySession && restored.SignInMessage is null,
+                "Retrying after a credential error restores the workspace and clears the warning");
+            await interruptedRead.LogoutAsync();
+        }
+
+        using (var first = new AegisAuthentication(options, cache)) await login(first);
         var revocations = CountRevocations(await stats());
         using (var coldLogout = new AegisAuthentication(options, cache))
             check(await coldLogout.LogoutAsync() && cache.Session is null && CountRevocations(await stats()) == revocations + 1,
@@ -66,19 +81,41 @@ internal static class SessionPersistenceTests
         using (var first = new AegisAuthentication(options, cache)) await login(first);
         await behavior(new { revoke = true });
         using (var revoked = new AegisAuthentication(options, cache))
-            check(!(await revoked.ValidateAsync()).IsAuthenticated && cache.Session is null, "Server revocation prevents restoring a saved login");
+        {
+            var rejected = await revoked.ValidateAsync();
+            check(!rejected.IsAuthenticated && cache.Session is null, "Server revocation prevents restoring a saved login");
+            check(!rejected.CanRetrySession && rejected.SignInMessage == "Aegis-IAM 登录已过期或授权已撤销，请重新登录。",
+                "An invalid grant clearly asks for a new login instead of retrying the revoked credential");
+        }
 
         await behavior(new { });
         using (var first = new AegisAuthentication(options, cache)) await login(first);
         await behavior(new { discoveryFailure = true });
         using (var offline = new AegisAuthentication(options, cache))
-            check(!(await offline.ValidateAsync()).IsAuthenticated && cache.Session is not null,
+            check(await offline.ValidateAsync() is { IsAuthenticated: false, CanRetrySession: true } && cache.Session is not null,
                 "An unavailable discovery endpoint keeps workspace locked and preserves an unconsumed login");
         await behavior(new { });
         using (var recovered = new AegisAuthentication(options, cache))
         {
             check((await recovered.ValidateAsync()).IsAuthenticated, "A later launch restores login when the IAM endpoint is available again");
             await recovered.LogoutAsync();
+        }
+
+        await behavior(new { shortExpiry = true });
+        using (var expiring = new AegisAuthentication(options, cache))
+        {
+            await login(expiring);
+            var saved = cache.Session;
+            var beforeFailure = CountTokens(await stats());
+            await behavior(new { discoveryFailure = true });
+            var renewalStatus = await expiring.ValidateAsync();
+            check(CountTokens(await stats()) == beforeFailure, "An outage before automatic renewal prevents the refresh POST");
+            check(!renewalStatus.IsAuthenticated && renewalStatus.CanRetrySession && cache.Session == saved,
+                "An outage before automatic renewal preserves the old refresh credential");
+            await behavior(new { });
+            check((await expiring.ValidateAsync()).IsAuthenticated && cache.Session != saved,
+                "An interrupted automatic renewal recovers without a browser");
+            await expiring.LogoutAsync();
         }
 
         await behavior(new { discoveryUnavailableOnce = true });
@@ -103,7 +140,7 @@ internal static class SessionPersistenceTests
         await behavior(new { userInfoUnavailable = true });
         using (var interruptedRestore = new AegisAuthentication(options, cache))
         {
-            check(!(await interruptedRestore.ValidateAsync()).IsAuthenticated && cache.Session is not null &&
+            check(await interruptedRestore.ValidateAsync() is { IsAuthenticated: false, CanRetrySession: true } && cache.Session is not null &&
                 cache.Session.RefreshToken != beforeRotation,
                 "A UserInfo outage after refresh preserves the rotated credential while the workspace stays locked");
             await behavior(new { });
@@ -115,7 +152,7 @@ internal static class SessionPersistenceTests
         var tokenRequests = CountTokens(await stats());
         await behavior(new { tokenUnavailable = true });
         using (var uncertain = new AegisAuthentication(options, cache))
-            check(!(await uncertain.ValidateAsync()).IsAuthenticated && cache.Session is null &&
+            check(await uncertain.ValidateAsync() is { IsAuthenticated: false, CanRetrySession: false, SignInMessage: "登录续期未完成，请重新登录。" } && cache.Session is null &&
                 CountTokens(await stats()) == tokenRequests + 1,
                 "A failed refresh POST is never replayed or retained as an unconsumed credential");
 

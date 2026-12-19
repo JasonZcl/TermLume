@@ -196,7 +196,9 @@ function request(op, payload = {}, additionalObjects = null) {
   const id = crypto.randomUUID();
   return new Promise((resolve, reject) => {
     // 超时只结束页面等待，不代表原生连接或传输已取消；取消须发送相应操作。
-    const timeout = setTimeout(() => { pending.delete(id); reject(new Error(t('操作等待超时，请检查连接状态。'))); }, ['connect', 'exportLogs', 'exportWorkspace', 'importWorkspace', 'adoptTrustReference', 'authLogin'].includes(op) || op.startsWith('sftp') ? 600000 : 30000);
+    const longRunning = ['connect', 'exportLogs', 'exportWorkspace', 'importWorkspace', 'adoptTrustReference', 'authLogin'].includes(op) || op.startsWith('sftp');
+    const timeoutMs = longRunning ? 600000 : op === 'authStatus' ? 90000 : 30000;
+    const timeout = setTimeout(() => { pending.delete(id); reject(new Error(t('操作等待超时，请检查连接状态。'))); }, timeoutMs);
     pending.set(id, { resolve, reject, timeout, generation: authenticationGeneration, op });
     try {
       if (additionalObjects) {

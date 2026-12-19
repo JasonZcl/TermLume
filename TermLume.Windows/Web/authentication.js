@@ -6,16 +6,21 @@ let authenticationGeneration = 0;
 let workspaceLoad = null;
 let workspaceLoadGeneration = -1;
 let loginPending = false;
+let restorePending = false;
 let workspaceSyncState = { enabled: true, connected: false, legacyImportAvailable: false };
 let legacyImportOffered = false;
 
 function renderAuthentication() {
-  const { isAuthenticated, isLoggingIn, issuer } = authenticationState;
-  const busy = loginPending || isLoggingIn;
-  const label = busy ? t('等待浏览器登录…') : isAuthenticated ? t('重新打开工作区') : t('使用浏览器登录');
+  const { isAuthenticated, isLoggingIn, issuer, canRetrySession } = authenticationState;
+  const busy = restorePending || loginPending || isLoggingIn;
+  let label = t('使用浏览器登录');
+  if (restorePending) label = t('正在恢复登录…');
+  else if (busy) label = t('等待浏览器登录…');
+  else if (isAuthenticated) label = t('重新打开工作区');
+  else if (canRetrySession) label = t('重试恢复登录');
   let secondaryAction = '';
-  if (busy) secondaryAction = ui`<button class="secondary-button" data-action="accountCancel">取消登录</button>`;
-  else if (!isAuthenticated && issuer) secondaryAction = ui`<button class="secondary-button" data-action="accountLoginOther">使用其他账号登录</button>`;
+  if (loginPending || isLoggingIn) secondaryAction = ui`<button class="secondary-button" data-action="accountCancel">取消登录</button>`;
+  else if (!busy && !isAuthenticated && issuer) secondaryAction = ui`<button class="secondary-button" data-action="accountLoginOther">使用其他账号登录</button>`;
 
   $('#authentication-gate').innerHTML = ui`<div class="authentication-card">
     <div class="authentication-brand"><img src="favicon.svg" alt="">TermLume</div>
@@ -23,9 +28,9 @@ function renderAuthentication() {
     <p>使用 Aegis-IAM 账号登录，继续你的 SSH 与 SFTP 工作。</p>
     <div class="authentication-provider">${icon('shield')}<div><strong>Aegis-IAM</strong><small>${escapeHtml(issuer || t('正在读取登录配置…'))}</small></div></div>
     <div class="authentication-error" role="alert">${escapeHtml(t(authenticationError))}</div>
-    <button class="primary-button" data-action="accountLogin" ${busy || !issuer ? 'disabled' : ''}>${icon(busy ? 'clock' : 'arrow')}${label}</button>
+    <button class="primary-button" data-action="accountLogin" ${busy || (!issuer && !canRetrySession) ? 'disabled' : ''}>${icon(busy ? 'clock' : 'arrow')}${label}</button>
     ${secondaryAction}
-    ${isAuthenticated ? '' : ui`<p class="authentication-note">如果默认浏览器已登录 Aegis-IAM，只需确认授权。SSH 凭据在连接时单独输入。</p>`}
+    ${isAuthenticated || restorePending || canRetrySession ? '' : ui`<p class="authentication-note">如果默认浏览器已登录 Aegis-IAM，只需确认授权。SSH 凭据在连接时单独输入。</p>`}
   </div>`;
   const name = $('#account-name');
   if (name) name.textContent = authenticationState.user?.name || authenticationState.user?.username || t('账号');
@@ -97,10 +102,9 @@ function receiveAuthentication(value) {
        authenticationState.user?.subject !== value.user?.subject)) lockWorkspace();
   authenticationState = value;
   if (!value.isAuthenticated) {
-    if (wasAuthenticated || ready) {
-      authenticationError = t('登录已结束，请重新登录。');
-      lockWorkspace();
-    }
+    if (value.signInMessage) authenticationError = value.signInMessage;
+    else if (wasAuthenticated || ready) authenticationError = '登录已结束，请重新登录。';
+    if (wasAuthenticated || ready) lockWorkspace();
     renderAuthentication();
     return;
   }
@@ -113,15 +117,26 @@ function receiveAuthentication(value) {
   });
 }
 
-async function initializeAuthentication() {
+function initializeAuthentication() {
   lockWorkspace();
+  return restoreSession();
+}
+
+async function restoreSession() {
+  if (restorePending || loginPending || authenticationState.isLoggingIn) return;
+  restorePending = true;
+  authenticationError = '';
   renderAuthentication();
   try {
     const [result] = await Promise.all([request('authStatus'), localeReady]);
     setUiLanguage(result.language);
     receiveAuthentication(result.authentication);
     if (localeLoadError) toast(t('语言资源加载失败，请检查安装文件后重启应用。'), true);
-  } catch (error) { authenticationError = error.message; renderAuthentication(); }
+  } catch (error) {
+    authenticationError = error.message;
+    // 启动请求超时也能重新查询状态，无需先拿到 IAM 地址或发起浏览器登录。
+    if (!authenticationState.issuer) authenticationState = { ...authenticationState, canRetrySession: true };
+  } finally { restorePending = false; renderAuthentication(); }
 }
 
 function accountSettings() {
@@ -170,7 +185,9 @@ document.addEventListener('click', async event => {
     case 'accountLogin':
     case 'accountLoginOther': {
       const useOtherAccount = button.dataset.action === 'accountLoginOther';
-      if (loginPending || authenticationState.isLoggingIn || !authenticationState.issuer || (useOtherAccount && authenticationState.isAuthenticated)) return;
+      if (restorePending || loginPending || authenticationState.isLoggingIn) return;
+      if (!useOtherAccount && authenticationState.canRetrySession) return restoreSession();
+      if (!authenticationState.issuer || (useOtherAccount && authenticationState.isAuthenticated)) return;
       loginPending = true; authenticationError = ''; renderAuthentication();
       try {
         const result = useOtherAccount ? await request('authLogin', { useOtherAccount: true }) : await request('authLogin');

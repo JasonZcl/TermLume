@@ -39,7 +39,13 @@ public sealed partial class SystemAegisSessionStore : IAegisSessionStore
         {
             EnsureLease();
             // 标记文件只包含一个字节。清除标记后，即使凭据库暂时拒绝删除，也不能恢复旧登录。
-            if (!File.Exists(markerPath)) { DeleteNative(); return null; }
+            // File.Exists 在权限或 I/O 异常时也会返回 false。只有明确缺少标记才清理原凭据。
+            try
+            {
+                if ((File.GetAttributes(markerPath) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                    throw new IOException("登录会话标记无效。");
+            }
+            catch (FileNotFoundException) { DeleteNative(); return null; }
             var bytes = ReadNative();
             if (bytes is null) { File.Delete(markerPath); return null; }
             try

@@ -161,12 +161,16 @@ public sealed partial class WorkspaceController
         authenticationTimer.Dispose();
         accountCancellation.Cancel();
         synchronization.Dispose();
-        authentication.Dispose();
+        // 关闭窗口不能打断一次性刷新凭据的轮换。传输与连接仍可并行结束。
+        ValueTask closingAuthentication = default;
+        if (authentication is IAsyncDisposable asyncAuthentication) closingAuthentication = asyncAuthentication.DisposeAsync();
+        else authentication.Dispose();
         foreach (var id in sessions.Keys.ToArray()) EndSessionActivity(id, "connection.disconnected", "应用退出，SSH 连接已关闭。");
         var transfers = transferJobs.Values.ToArray();
         foreach (var job in transfers) job.Cancellation.Cancel();
         try { await Task.WhenAll(transfers.Select(job => job.Completion)).WaitAsync(TimeSpan.FromSeconds(10)); }
         catch (TimeoutException) { }
+        await closingAuthentication;
         Record("application.stopped", "TermLume 已退出。", category: "application");
         var ssh = sessions.Values.ToArray();
         var sftp = sftpSessions.Values.ToArray();
