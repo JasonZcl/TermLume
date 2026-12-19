@@ -183,7 +183,7 @@ curl.exe -fsS -m 10 https://termlume.leisora.icu/healthz
 
 ### 最后在桌面端登录
 
-首次使用 Windows 桌面端时，在你的电脑运行 `artifacts/TermLume-0.9.1-win-x64-Setup.exe` 安装。打开 TermLume，点击 **使用浏览器登录**，完成 IAM 授权。进入工作区后保存一条测试配置，退出程序并重开，确认可以恢复登录且能看到该配置。团队工作区另用管理员和只读成员验证权限。
+首次使用 Windows 桌面端时，在你的电脑运行 `artifacts/TermLume-0.9.2-win-x64-Setup.exe` 安装。打开 TermLume，点击 **使用浏览器登录**，完成 IAM 授权。进入工作区后保存一条测试配置，退出程序并重开，确认可以恢复登录且能看到该配置。团队工作区另用管理员和只读成员验证权限。
 
 ## 升级
 
@@ -252,7 +252,7 @@ API 报无法读取配置时，检查 `/etc/termlume` 由 root 持有、权限 `
 ### 自定义端口或重打包桌面端
 
 - 默认回环端口 `18741` 已被占用时，首次初始化加上 `--api-port` 和空闲端口，并在 Nginx 上游和本机健康检查中使用同一个端口。已部署的实例同步修改 `/etc/termlume/compose.env` 的 `TERMLUME_API_PORT` 与 Nginx 上游，再启动 API 并重载 Nginx。
-- 使用自有域名时，更新 IAM 的 issuer、TermLume 初始化命令和 Nginx 站点，并在完整仓库的 `aegis-iam.json`、`workspace-api.json` 填写对应的正式 HTTPS 地址。Windows 用 `powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Build-Installer.ps1` 生成 `artifacts/TermLume-0.9.1-win-x64-Setup.exe`，macOS 按完整仓库的 `desktop/README.md` 分架构构建。
+- 使用自有域名时，更新 IAM 的 issuer、TermLume 初始化命令和 Nginx 站点，并在完整仓库的 `aegis-iam.json`、`workspace-api.json` 填写对应的正式 HTTPS 地址。Windows 用 `powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Build-Installer.ps1` 生成 `artifacts/TermLume-0.9.2-win-x64-Setup.exe`，macOS 按完整仓库的 `desktop/README.md` 分架构构建。
 
 ### 文件和运维命令
 

@@ -10,7 +10,7 @@ body[data-accent="ocean"] { --accent: #a1cdf4; --accent-solid: #548fbe; --accent
 .group-label { letter-spacing: .4px; }
 .window-titlebar { background: #181825; border-bottom-color: #39384f; }
 .workspace-tab.active { background: #353449; border: 1px solid #46435e; box-shadow: 0 2px 12px #00000012; }
-.workspace-tab-icon { border-radius: 5px; box-shadow: 0 2px 9px #7c76d125; }
+.workspace-tab-icon { filter: drop-shadow(0 2px 4px #7c76d125); }
 .quick-connect { background: #313147; border-color: #45435d; box-shadow: inset 0 1px #ffffff04; }
 .quick-connect:focus-within { border-color: var(--accent-border); box-shadow: 0 0 0 2px var(--accent-soft); }
 .library-toolbar { background: #272739; border-top: 1px solid #ffffff03; border-bottom: 1px solid #35344b; }
@@ -163,7 +163,7 @@ kbd { display: inline-grid; place-items: center; min-width: 25px; height: 25px; 
 .preference-link-row .icon { width: 13px; height: 13px; }
 .settings-data-path { padding: 12px 15px; border: 1px solid #44314f; border-radius: 6px; background: #221b2f; color: #bfaad1; font: 10px/1.9 Consolas, monospace; overflow-wrap: anywhere; margin-bottom: 10px; }
 .about-card { text-align: center; padding: 35px; }
-.about-card > img { width: 78px; height: 78px; box-shadow: 0 12px 34px #0b051937; border-radius: 18px; }
+.about-card > img { width: 78px; height: 78px; filter: drop-shadow(0 10px 14px #0b051955); }
 .about-card > h3 { font-size: 25px; font-weight: 550; letter-spacing: -.6px; margin: 20px 0 12px; }
 .about-card > h3 span { font-size: 9px; color: #ad93c3; padding: 4px 7px; margin-left: 9px; background: #ffffff08; border: 1px solid #5c406c; border-radius: 5px; vertical-align: middle; letter-spacing: 0; }
 .about-card > p { color: #9680a9; font-size: 11px; line-height: 2; }

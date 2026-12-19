@@ -37,6 +37,7 @@ app.on('browser-window-created', (_event, window) => {
         for (let attempt = 0; attempt < 100 && !await window.webContents.executeJavaScript("document.getElementById('cancel').textContent.length > 0"); attempt++) await new Promise(resolve => setTimeout(resolve, 30));
         assert.equal(await window.webContents.executeJavaScript('typeof require'), 'undefined');
         assert.equal(await window.webContents.executeJavaScript("document.getElementById('secret').type"), 'password');
+        assert.equal(await window.webContents.executeJavaScript("document.querySelector('img.badge').decode().then(() => true)"), true);
         assert.equal(await window.webContents.executeJavaScript("document.getElementById('cancel').textContent"), 'Cancel');
         await window.webContents.executeJavaScript("document.getElementById('cancel').click()").catch(error => {
           // 提交取消会立即销毁模态窗口，Electron 可能来不及送回 executeJavaScript 的结果。
@@ -55,6 +56,7 @@ app.on('browser-window-created', (_event, window) => {
         assert.equal(await window.webContents.executeJavaScript(`request('${op}', { text: 'synthetic' }).then(() => false, () => true)`), true, `${op} must require login`);
       }
       assert.equal(clipboardReads + clipboardWrites + filePickers, 0, 'unauthenticated requests must not reach native capabilities');
+      assert.equal(await window.webContents.executeJavaScript("document.querySelector('.authentication-brand img').decode().then(() => true)"), true);
       await captureCurrentPage(window, 'login.png');
       await window.webContents.executeJavaScript("document.querySelector('[data-action=accountLogin]').click()");
       for (let attempt = 0; attempt < 100 && !await window.webContents.executeJavaScript('ready'); attempt++) await new Promise(resolve => setTimeout(resolve, 50));
