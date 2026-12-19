@@ -2,6 +2,13 @@ using System.Text.Json;
 using TermLume.Shared.Abstractions;
 using TermLume.Shared.Services;
 
+internal sealed class ValidationClock : TimeProvider
+{
+    private DateTimeOffset now = DateTimeOffset.UtcNow;
+    public override DateTimeOffset GetUtcNow() => now;
+    public void Advance(int seconds) => now = now.AddSeconds(seconds);
+}
+
 internal static class SessionPersistenceTests
 {
     public static async Task RunAsync(string root, AegisOptions options, Func<AegisAuthentication, Task> login,
@@ -110,24 +117,68 @@ internal static class SessionPersistenceTests
             await behavior(new { discoveryFailure = true });
             var renewalStatus = await expiring.ValidateAsync();
             check(CountTokens(await stats()) == beforeFailure, "An outage before automatic renewal prevents the refresh POST");
-            check(!renewalStatus.IsAuthenticated && renewalStatus.CanRetrySession && cache.Session == saved,
-                "An outage before automatic renewal preserves the old refresh credential");
+            check(renewalStatus is { IsAuthenticated: true, ValidationPending: true } && cache.Session == saved,
+                "An outage before automatic renewal preserves the active session and unconsumed credential");
             await behavior(new { });
-            check((await expiring.ValidateAsync()).IsAuthenticated && cache.Session != saved,
+            check(await expiring.ValidateAsync(force: true) is { IsAuthenticated: true, ValidationPending: false } && cache.Session != saved,
                 "An interrupted automatic renewal recovers without a browser");
             await expiring.LogoutAsync();
         }
 
+        var expiryClock = new ValidationClock();
+        await behavior(new { shortExpiry = true });
+        using (var expiring = new AegisAuthentication(options, cache, expiryClock))
+        {
+            await login(expiring);
+            await behavior(new { discoveryFailure = true });
+            check((await expiring.ValidateAsync()).ValidationPending && expiring.CanContinueSession,
+                "Existing connections may continue while the access token is valid");
+            expiryClock.Advance(32);
+            check(!expiring.CanContinueSession && await expiring.ValidateAsync() is { IsAuthenticated: false, ValidationPending: false, CanRetrySession: true },
+                "The retry interval cannot extend an expired access token");
+            await behavior(new { });
+            await expiring.LogoutAsync();
+        }
+
+        var clock = new ValidationClock();
         await behavior(new { discoveryUnavailableOnce = true });
-        using (var interrupted = new AegisAuthentication(options, cache))
+        using (var interrupted = new AegisAuthentication(options, cache, clock))
         {
             await login(interrupted);
             check(interrupted.State.IsAuthenticated, "A temporary discovery 503 is retried before opening the browser");
             var saved = cache.Session;
+            var generation = interrupted.Generation;
             await behavior(new { userInfoUnavailable = true });
-            check(!(await interrupted.ValidateAsync(force: true)).IsAuthenticated && cache.Session == saved,
-                "A UserInfo outage locks the workspace and retains the unconsumed refresh credential");
+            clock.Advance(60);
+            check(await interrupted.ValidateAsync() is { IsAuthenticated: true, ValidationPending: true } &&
+                interrupted.CanContinueSession && cache.Session == saved && interrupted.Generation == generation,
+                "A temporary UserInfo outage preserves established sessions and the original account");
+            var requestCount = CountUserInfo(await stats());
+            await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => interrupted.ValidateAsync()));
+            try
+            {
+                await interrupted.GetAccessTokenAsync(CancellationToken.None);
+                throw new InvalidOperationException("Pending validation returned a bearer token");
+            }
+            catch (IOException error) when (error is not TermLume.Shared.Models.WorkspaceAccessException)
+            { check(true, "Workspace API credentials remain unavailable until IAM verifies the account"); }
+            check(CountUserInfo(await stats()) == requestCount,
+                "Concurrent requests do not repeatedly contact an unavailable IAM service");
+            await behavior(new { });
+            clock.Advance(10);
+            check(await interrupted.ValidateAsync() is { IsAuthenticated: true, ValidationPending: false } &&
+                interrupted.Generation == generation && cache.Session == saved,
+                "Recovery verifies the same account without a new browser or unnecessary token rotation");
 
+            await behavior(new { userInfoUnavailable = true });
+            clock.Advance(75);
+            await interrupted.ValidateAsync();
+            clock.Advance(35);
+            check((await interrupted.ValidateAsync()).ValidationPending, "A repeated failure does not immediately disconnect sessions");
+            clock.Advance(10);
+            check(!interrupted.CanContinueSession && await interrupted.ValidateAsync() is { IsAuthenticated: false, CanRetrySession: true } &&
+                cache.Session == saved && interrupted.Generation != generation,
+                "Repeated failures cannot extend the deadline beyond two minutes after the last identity check");
             await behavior(new { });
             var resumed = await interrupted.LoginAsync(_ => throw new InvalidOperationException("Recovery should not open the browser"));
             check(resumed.IsAuthenticated && cache.Session?.RefreshToken != saved?.RefreshToken,
@@ -135,6 +186,20 @@ internal static class SessionPersistenceTests
             await interrupted.LogoutAsync();
         }
 
+        foreach (var rejection in new object[] { new { revoke = true }, new { bad = "userinfo" } })
+        {
+            await behavior(new { });
+            using var active = new AegisAuthentication(options, cache);
+            await login(active);
+            await behavior(new { userInfoUnavailable = true });
+            await active.ValidateAsync(force: true);
+            await behavior(rejection);
+            check(await active.ValidateAsync(force: true) is { IsAuthenticated: false, ValidationPending: false, CanRetrySession: false } &&
+                !active.CanContinueSession && cache.Session is null,
+                "A revoked or mismatched identity immediately ends pending validation");
+        }
+
+        await behavior(new { });
         using (var first = new AegisAuthentication(options, cache)) await login(first);
         var beforeRotation = cache.Session?.RefreshToken;
         await behavior(new { userInfoUnavailable = true });
@@ -194,6 +259,7 @@ internal static class SessionPersistenceTests
             check(cleared.Read() is null, "Deleting an operating system credential persists across reopening");
     }
 
+    private static int CountUserInfo(JsonElement stats) => stats.GetProperty("requests").EnumerateArray().Count(row => row.GetProperty("path").GetString() == "/oauth/userinfo");
     private static int CountTokens(JsonElement stats) => stats.GetProperty("requests").EnumerateArray().Count(row => row.GetProperty("path").GetString() == "/oauth/token");
     private static int CountRevocations(JsonElement stats) => stats.GetProperty("requests").EnumerateArray().Count(row => row.GetProperty("path").GetString() == "/oauth/revoke");
 }

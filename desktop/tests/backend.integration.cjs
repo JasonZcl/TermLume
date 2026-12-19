@@ -16,7 +16,7 @@ const executable = path.resolve(__dirname, '../backend', runtime, process.platfo
 
 async function until(predicate, milliseconds = 15000) {
   const limit = Date.now() + milliseconds;
-  while (!predicate()) { if (Date.now() >= limit) throw new Error('Timed out waiting for isolated fixture'); await delay(30); }
+  while (!(await predicate())) { if (Date.now() >= limit) throw new Error('Timed out waiting for isolated fixture'); await delay(30); }
 }
 
 test('saved IAM login survives repeated restarts and shutdown during refresh', { timeout: 45000 }, async () => {
@@ -105,7 +105,7 @@ test('saved IAM login survives repeated restarts and shutdown during refresh', {
   }
 });
 
-test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data', { timeout: 90000 }, async () => {
+test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data', { timeout: 90000 }, async t => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'TermLume-bridge-test-')));
   const dataDirectory = path.join(root, 'workspace');
   const fixture = spawn(process.env.TERMLUME_TEST_PYTHON || 'python', [path.resolve(__dirname, '../../tests/TermLume.SecurityTests/ssh_fixture.py'), root], { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
@@ -128,7 +128,7 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
     const prompts = [];
     let credentials = [];
     let exportPath = path.join(root, 'export.json');
-    backend = new Backend(executable, dataDirectory, message => {
+    const startInteractive = () => new Backend(executable, dataDirectory, message => {
       events.push(message);
       if (message.type === 'output') void backend.request({ id: 'ack', op: 'ack', payload: { sessionId: message.sessionId } });
     }, async (operation, payload) => {
@@ -143,6 +143,7 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
       if (operation === 'exportLogs') return exportPath;
       throw new Error('Unexpected native operation');
     }, () => {});
+    backend = startInteractive();
     const call = async (op, payload = {}, nativePaths) => {
       const reply = await backend.request({ id: crypto.randomUUID(), op, payload }, nativePaths);
       assert.equal(reply.ok, true, reply.error);
@@ -267,11 +268,33 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
     await backend.close();
     await until(() => backend.stopped);
     for (const name of ['workspace.json', 'activity-log.json']) assert.doesNotMatch(fs.readFileSync(path.join(scopedDirectory, name), 'utf8'), /test-only|wrong-password/);
-    backend = new Backend(executable, dataDirectory, () => {}, async (operation, payload) => { if (operation === 'openBrowser') { await oidc.openBrowser(payload.url); return true; } return null; }, () => {});
+    backend = startInteractive();
     assert.equal((await call('authStatus')).authentication.isAuthenticated, false);
     await call('authLogin');
     assert.equal((await call('workspace')).hosts[0].id, hostId);
     assert.equal((await call('knownHosts')).length, 1);
+    await t.test('late SFTP progress and logs cannot reach another account', async () => {
+      await call('sftpPickLocal');
+      const { sessionId } = (await connect('sftpConnect', ['test-only'])).result;
+      fs.writeFileSync(path.join(root, 'remote/delayed-read.txt'), 'synthetic data');
+      const job = await call('sftpTransfer', { sessionId, direction: 'download', path: '/delayed-read.txt', localPath: download });
+      await until(() => fs.existsSync(path.join(root, 'read-started')));
+      await call('authLogout');
+      const start = events.length;
+      oidc.setBehavior({ otherAccount: true });
+      try {
+        assert.equal((await call('authLogin')).user.subject, 'other-subject');
+        await call('workspace');
+        assert.notEqual((await call('workspaceSync')).dataDirectory, scopedDirectory);
+        assert.deepEqual(await call('status'), { ssh: 0, sftp: 0, transfers: 1 });
+      } finally {
+        fs.writeFileSync(path.join(root, 'release-read'), '');
+      }
+      await until(async () => (await call('status')).transfers === 0);
+      assert.ok(!events.slice(start).some(event => event.type === 'sftpProgress' && event.job.id === job.id));
+      assert.ok(!(await call('logs')).entries.some(entry => entry.sessionId === sessionId));
+      assert.equal(fs.existsSync(path.join(download, 'delayed-read.txt')), false);
+    });
     await call('authLogout');
     await backend.close();
     await until(() => backend.stopped);

@@ -1,5 +1,9 @@
 .authentication-required .sidebar, .authentication-required .main { visibility: hidden; }
 .authentication-required .sidebar-toggle, .authentication-required .titlebar-add { visibility: hidden; }
+.statusbar .validation-pending { color: #edc58b; font-size: 12px; }
+.statusbar .validation-pending .status-dot { background: currentColor; }
+.statusbar .validation-pending #footer-status { display: none; }
+@media (max-width: 1040px) { .statusbar .validation-pending + #footer-right { display: none; } }
 .authentication-gate { position: fixed; inset: 52px 0 0; z-index: 10; display: grid; place-items: center; overflow: auto; padding: 32px; background: radial-gradient(ellipse at 50% 30%, #39334d66, transparent 65%), var(--bg); }
 body:not(.authentication-required) .authentication-gate { display: none; }
 .authentication-card { width: min(100%, 460px); padding: 40px; border: 1px solid #48435e; border-radius: 20px; background: #29283b; box-shadow: 0 24px 80px #0003; }
@@ -14,6 +18,10 @@ body:not(.authentication-required) .authentication-gate { display: none; }
 .authentication-card .primary-button, .authentication-card .secondary-button { width: 100%; min-height: 42px; font-size: 12px; }
 .authentication-card .secondary-button { margin-top: 10px; }
 .authentication-card .authentication-note { margin: 18px 0 0; font-size: 12px; color: var(--muted); }
+.authentication-privacy { margin-top: 12px; font-size: 12px; }
+.authentication-privacy summary { cursor: pointer; color: var(--accent); }
+.authentication-privacy summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.authentication-privacy p { margin: 8px 0 0; }
 .authentication-error { color: #f2b4bb; line-height: 1.7; margin: 0 0 16px; white-space: pre-line; overflow-wrap: anywhere; }
 .account-button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-details { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 16px; margin: 24px 0; }

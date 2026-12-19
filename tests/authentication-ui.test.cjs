@@ -9,13 +9,22 @@ const source = fs.readFileSync(path.join(__dirname, '../TermLume.Windows/Web/aut
 
 function loginPage(statusResults = []) {
   const gate = {};
+  const footer = {
+    textContent: '1 个活跃 SSH 连接',
+    parentElement: { classList: { toggle(name, enabled) { if (name === 'validation-pending') footer.pending = enabled; } } },
+    before(element) { assert.equal(footer.notice, undefined); footer.notice = element; }
+  };
   const calls = [];
   let handleClick;
   const context = vm.createContext({
-    document: { addEventListener(type, handler) { if (type === 'click') handleClick = handler; } },
-    $: selector => selector === '#authentication-gate' ? gate : null,
+    document: {
+      addEventListener(type, handler) { if (type === 'click') handleClick = handler; },
+      createElement() { return { setAttribute(name, value) { this[name] = value; }, remove() { delete footer.notice; } }; }
+    },
+    $: selector => ({ '#authentication-gate': gate, '#footer-status': footer, '#validation-notice': footer.notice })[selector],
     ui: String.raw, icon: () => '', escapeHtml: value => value.replaceAll('<', '&lt;'), t: value => value,
-    ready: false, localeReady: Promise.resolve(), localeLoadError: null, setUiLanguage() {},
+    ready: false, loads: 0, localeReady: Promise.resolve(), localeLoadError: null, setUiLanguage() {},
+    async confirmAction() { return true; },
     async request(...args) {
       calls.push(JSON.parse(JSON.stringify(args)));
       if (args[0] === 'authStatus') {
@@ -23,19 +32,91 @@ function loginPage(statusResults = []) {
         if (result instanceof Error) throw result;
         return { authentication: result };
       }
+      if (args[0] === 'authLogout') return { authentication: { isAuthenticated: false }, revocationSucceeded: true };
       throw new Error('Login cancelled');
     }
   });
   vm.runInContext(source, context);
-  vm.runInContext('lockWorkspace = () => { ready = false; }; unlockWorkspace = async () => { ready = true; }', context);
+  vm.runInContext('lockWorkspace = () => { ready = false; }; unlockWorkspace = async () => { loads++; ready = true; }', context);
   return {
-    gate, calls,
+    gate, calls, footer,
     initialize() { return vm.runInContext('initializeAuthentication()', context); },
     ready() { return context.ready; },
+    loads() { return context.loads; },
+    receive(state) { context.receiveAuthentication(state); },
+    checkConnection() { context.requireConnectionValidation(); },
     show(state) { context.state = state; vm.runInContext('authenticationState = state; renderAuthentication()', context); },
     click(action) { return handleClick({ target: { closest: () => ({ dataset: { action } }) } }); }
   };
 }
+
+test('sign-in shows a collapsed, translated privacy notice without requiring extra consent or requests', async () => {
+  const page = loginPage([{ issuer: 'https://iam.test', isAuthenticated: false }]);
+  await page.initialize();
+  const disclosure = page.gate.innerHTML.match(/<details class="authentication-privacy">([\s\S]*?)<\/details>/)?.[1];
+  assert.ok(disclosure);
+  assert.match(disclosure, /共享工作区的成员/);
+  assert.match(disclosure, /SSH 密码和私钥口令不会保存/);
+  assert.match(disclosure, /活动日志默认同步.*7 天.*设置 → 账号/);
+  const english = require('../TermLume.Windows/Web/locales/en.json');
+  for (const [, text] of disclosure.matchAll(/<(?:summary|p)>([^<]+)</g)) assert.ok(english[text], text);
+  assert.match(page.gate.innerHTML, /data-action="accountLogin"\s*>/);
+  assert.deepEqual(page.calls, [['authStatus']]);
+});
+
+test('pending verification keeps the current workspace and restores live connection status without reloading', async () => {
+  const signedIn = { issuer: 'https://iam.test', isAuthenticated: true, user: { subject: 'alpha' } };
+  const page = loginPage([signedIn]);
+  await page.initialize();
+  assert.equal(page.footer.notice, undefined);
+  page.receive({ ...signedIn, validationPending: true });
+  assert.equal(page.ready(), true);
+  assert.equal(page.footer.pending, true);
+  const notice = page.footer.notice;
+  assert.equal(notice.role, 'status');
+  assert.match(notice.textContent, /重试登录验证.*保留现有连接.*暂停新连接/);
+  assert.throws(() => page.checkConnection(), /正在重新验证登录/);
+  page.footer.textContent = 'SFTP 已连接';
+  page.receive({ ...signedIn, validationPending: true });
+  assert.equal(page.footer.notice, notice);
+  page.receive({ ...signedIn, validationPending: false });
+  assert.equal(page.footer.pending, false);
+  assert.equal(page.footer.notice, undefined);
+  assert.equal(page.footer.textContent, 'SFTP 已连接');
+  assert.doesNotThrow(() => page.checkConnection());
+  assert.equal(page.ready(), true);
+  assert.equal(page.loads(), 1);
+  assert.deepEqual(page.calls, [['authStatus']]);
+});
+
+test('sign-out and expiry clear the pending verification notice and lock the workspace', async () => {
+  const signedIn = { issuer: 'https://iam.test', isAuthenticated: true, user: { subject: 'alpha' } };
+  for (const signOut of [true, false]) {
+    const page = loginPage([signedIn]);
+    await page.initialize();
+    page.receive({ ...signedIn, validationPending: true });
+    assert.equal(page.footer.pending, true);
+    if (signOut) await page.click('accountLogout');
+    else page.receive({ isAuthenticated: false, signInMessage: 'Expired' });
+    assert.equal(page.ready(), false);
+    assert.equal(page.footer.pending, false);
+    assert.equal(page.footer.notice, undefined);
+    assert.match(page.gate.innerHTML, signOut ? /使用浏览器登录/ : /Expired/);
+    assert.deepEqual(page.calls, signOut ? [['authStatus'], ['authLogout']] : [['authStatus']]);
+  }
+});
+
+test('a pending account cannot open a locked workspace before verification succeeds', async () => {
+  const account = { issuer: 'https://iam.test', isAuthenticated: true, user: { subject: 'alpha' } };
+  const page = loginPage([{ ...account, validationPending: true }]);
+  await page.initialize();
+  assert.equal(page.ready(), false);
+  assert.equal(page.loads(), 0);
+  assert.equal(page.footer.notice, undefined);
+  page.receive({ ...account, validationPending: false });
+  assert.equal(page.ready(), true);
+  assert.equal(page.loads(), 1);
+});
 
 test('startup and retries restore a saved session without opening the browser or allowing a second request', async () => {
   const issuer = 'https://iam.test';

@@ -8,6 +8,7 @@ public sealed partial class WorkspaceController
     private long observedAuthenticationGeneration = long.MinValue;
     private long contextGeneration;
     private long authenticationContextGeneration;
+    private bool pendingNotified;
     private long CurrentGeneration
     {
         get { if (observedAuthenticationGeneration != authentication.Generation) { observedAuthenticationGeneration = authentication.Generation; contextGeneration++; authenticationContextGeneration = contextGeneration; } return contextGeneration; }
@@ -16,10 +17,10 @@ public sealed partial class WorkspaceController
     private sealed class AccountRequiredException() : InvalidOperationException("请先登录 Aegis-IAM。");
 
     private AccountState AuthenticationState => signingOut
-        ? authentication.State with { IsAuthenticated = false, IsLoggingIn = false, User = null, ExpiresAt = null }
+        ? authentication.State with { IsAuthenticated = false, IsLoggingIn = false, ValidationPending = false, User = null, ExpiresAt = null }
         : authentication.State;
 
-    private void RequireAuthenticationGeneration(long generation)
+    private void RequireCurrentAccount(long generation)
     {
         if (shuttingDown || signingOut || !authentication.State.IsAuthenticated)
             throw new AccountRequiredException();
@@ -30,28 +31,52 @@ public sealed partial class WorkspaceController
         }
     }
 
-    private async Task<long> RequireAuthenticationAsync()
+    private void RequireAuthenticationGeneration(long generation, bool sessionOperation = false)
+    {
+        RequireCurrentAccount(generation);
+        if (authentication.State.ValidationPending && !(sessionOperation && authentication.CanContinueSession))
+            throw new IOException("正在重新验证登录，请稍后再试。");
+    }
+
+    private async Task<long> RequireAuthenticationAsync(bool sessionOperation)
     {
         var generation = CurrentGeneration;
-        if (signingOut || !(await RefreshAuthenticationAsync()).IsAuthenticated) throw new AccountRequiredException();
+        if (signingOut || !authentication.State.IsAuthenticated) throw new AccountRequiredException();
+        // 终端逐键输入和输出确认不必等待正在执行的网络校验。
+        if (!sessionOperation || !authentication.CanContinueSession)
+            await RefreshAuthenticationAsync();
         // 异步校验返回的快照可能早于退出或切换账号，执行操作前必须重新核验当前状态。
-        RequireAuthenticationGeneration(generation);
+        RequireAuthenticationGeneration(generation, sessionOperation);
         return generation;
     }
 
     private async Task<AccountState> RefreshAuthenticationAsync()
     {
         var authenticated = authentication.State.IsAuthenticated;
-        var state = await authentication.ValidateAsync();
-        if (authenticated && !state.IsAuthenticated)
-        {
-            accountCancellation.Cancel();
-            loadedAccount = null;
-            // 校验失败先锁界面，再释放会话；不再向登录页面交付工作区内容。
-            NotifyAuthentication();
-            await CloseAccountSessionsAsync();
-        }
+        await authentication.ValidateAsync();
+        if (authenticated && !authentication.State.IsAuthenticated) await LockAccountAsync();
+        else NotifyValidationChange();
         return AuthenticationState;
+    }
+
+    private async Task LockAccountAsync()
+    {
+        if (shuttingDown || signingOut || authentication.State.IsAuthenticated || authentication.State.IsLoggingIn) return;
+        accountCancellation.Cancel();
+        loadedAccount = null;
+        NotifyAuthentication();
+        await CloseAccountSessionsAsync();
+    }
+
+    private async Task HandleAccessFailureAsync(long? generation)
+    {
+        if (shuttingDown || signingOut || authentication.State.IsLoggingIn) return;
+        // API 取令牌时也会校验 IAM。若此时已清除身份，保留可重试的系统凭据。
+        if (!authentication.State.IsAuthenticated) await LockAccountAsync();
+        else if (generation == CurrentGeneration)
+        {
+            try { await LogoutAsync(); } catch (IOException) { }
+        }
     }
 
     private async void CheckAuthentication()
@@ -62,17 +87,22 @@ public sealed partial class WorkspaceController
         try
         {
             await RefreshAuthenticationAsync();
-            if (authentication.State.IsAuthenticated && loadedAccount is not null && synchronization.Enabled)
+            if (authentication.State is { IsAuthenticated: true, ValidationPending: false } && loadedAccount is not null && synchronization.Enabled)
             {
                 await RefreshWorkspaceAsync(generation);
                 await SynchronizeActivityAsync(generation);
             }
         }
-        catch (WorkspaceAccessException) { if (!signingOut && generation == CurrentGeneration) { try { await LogoutAsync(); } catch (IOException) { } } }
+        catch (WorkspaceAccessException) { await HandleAccessFailureAsync(generation); }
         catch (Exception error) when (error is IOException or InvalidDataException or AccountRequiredException or WorkspaceContextChangedException or System.Text.Json.JsonException or UnauthorizedAccessException) { }
         catch (OperationCanceledException) { }
         catch (ObjectDisposedException) when (shuttingDown) { }
-        finally { checkingAuthentication = false; }
+        finally
+        {
+            checkingAuthentication = false;
+            NotifyValidationChange();
+            if (!shuttingDown && pendingNotified) ScheduleValidation();
+        }
     }
 
     private async Task<AccountState> LoginAsync(bool useOtherAccount)
@@ -129,6 +159,26 @@ public sealed partial class WorkspaceController
 
     private void NotifyAuthentication()
     {
-        if (!shuttingDown) host.Send(new { type = "authenticationChanged", authentication = AuthenticationState });
+        if (shuttingDown) return;
+        var account = AuthenticationState;
+        if (pendingNotified != account.ValidationPending)
+        {
+            pendingNotified = account.ValidationPending;
+            ScheduleValidation();
+        }
+        host.Send(new { type = "authenticationChanged", authentication = account });
+    }
+
+    private void NotifyValidationChange()
+    {
+        if (!shuttingDown && !signingOut && authentication.State.IsAuthenticated &&
+            pendingNotified != authentication.State.ValidationPending) NotifyAuthentication();
+    }
+
+    private void ScheduleValidation()
+    {
+        var interval = TimeSpan.FromSeconds(30);
+        var delay = pendingNotified ? authentication.NextValidationDelay ?? interval : interval;
+        authenticationTimer.Change(delay > TimeSpan.Zero ? delay : TimeSpan.FromMilliseconds(50), interval);
     }
 }

@@ -212,18 +212,17 @@ public sealed partial class WorkspaceController
             }
             catch (WorkspacePermissionException)
             {
-                RequireAuthenticationGeneration(generation);
+                RequireCurrentAccount(generation);
                 // 只读仍可读取；这里的 403 表示成员资格已失效。
-                {
-                    await CloseAccountSessionsAsync();
-                    RequireAuthenticationGeneration(generation);
-                    loadedAccount = null;
-                    workspace = new Workspace { Preferences = workspace.Preferences };
-                    Administration.SelectedWorkspaceId = null;
-                    File.WriteAllText(SelectionPath, "null");
-                    contextGeneration++;
-                    host.Send(new { type = "workspaceAccessLost" });
-                }
+                contextGeneration++;
+                accountCancellation.Cancel();
+                loadedAccount = null;
+                var closing = CloseAccountSessionsAsync();
+                workspace = new Workspace { Preferences = workspace.Preferences };
+                Administration.SelectedWorkspaceId = null;
+                host.Send(new { type = "workspaceAccessLost" });
+                try { File.WriteAllText(SelectionPath, "null"); }
+                finally { await closing; }
                 throw;
             }
             catch (IOException error) when (error is not (WorkspaceAccessException or WorkspaceConflictException))
@@ -374,8 +373,8 @@ public sealed partial class WorkspaceController
         try { await ChangeWorkspaceAsync("connected", JsonSerializer.SerializeToElement(new { id }), generation); }
         catch (Exception error) when (error is IOException or InvalidDataException or OperationCanceledException)
         {
-            synchronizationError = error.Message;
             if (error is WorkspaceAccessException) throw;
+            if (generation == CurrentGeneration && !signingOut) synchronizationError = error.Message;
             // 最近连接时间同步失败不终止已经通过身份校验的 SSH 连接。
         }
     }

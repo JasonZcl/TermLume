@@ -411,6 +411,7 @@ function terminalTheme() {
 }
 
 async function connectHost(hostId) {
+  requireConnectionValidation();
   const host = workspace.hosts.find(item => item.id === hostId);
   if (!host) throw new Error(t('该主机已被删除。'));
   if (sessions.size >= 12) throw new Error(t('最多打开 12 个终端标签，请先关闭部分会话。'));
@@ -569,7 +570,7 @@ function openHostEditor(initial = {}, group = currentGroup) {
     <div class="field full ${host.authType === 'key' ? '' : 'hidden'}" id="key-field"><label for="host-key">本地私钥路径</label><div class="key-picker"><input id="host-key" name="privateKeyPath" value="${escapeHtml(host.privateKeyPath)}" placeholder="选择 id_ed25519 或 id_rsa" readonly><button type="button" class="secondary-button" data-action="pickKey">${icon('folder')}选择</button></div><span class="field-hint">只保存文件路径，不复制私钥。连接时可输入私钥口令。</span></div>
     <div class="field full"><label for="host-note">备注<span>可选</span></label><textarea id="host-note" name="note" maxlength="2000" placeholder="关于这台主机的备注…">${escapeHtml(host.note)}</textarea></div>
     <div class="field full"><label>标识颜色</label><div class="color-picker">${['mint', 'blue', 'purple', 'amber'].map(color => `<label class="${color}" aria-label="${color}"><input type="radio" name="color" value="${color}" ${host.color === color ? 'checked' : ''}></label>`).join('')}</div></div>
-    </div><div class="form-security">${icon('shield')}配置仅保存在本机，密码不会写入配置文件。</div>${editorFooter(t('保存主机'))}`, async form => {
+    </div><div class="form-security">${icon('shield')}主机配置和备注会同步到工作区。请勿在备注中填写密码。</div>${editorFooter(t('保存主机'))}`, async form => {
     const values = Object.fromEntries(new FormData(form));
     refreshWorkspace(await request('saveHost', { ...host, ...values, port: Number(values.port) }));
     toast(host.id ? t('主机配置已更新') : t('主机已添加，点击「连接」开始工作'));
@@ -578,11 +579,11 @@ function openHostEditor(initial = {}, group = currentGroup) {
 }
 
 function renderSnippets() {
-  $('#page').innerHTML = heading('LESS TYPING, MORE DOING', t('命令片段'), t('在终端侧栏快速查找片段，选择目标会话后填入或确认执行。'), ui`<button class="primary-button" data-action="newSnippet">${icon('plus')}新建片段</button>`) + (workspace.snippets.length ? `<div class="snippet-grid">${workspace.snippets.map(snippet => ui`<article class="snippet-card"><div class="snippet-heading">${icon('code')}<span>${escapeHtml(snippet.name)}</span><div class="host-actions"><button class="icon-button" data-action="editSnippet" data-id="${escapeHtml(snippet.id)}" title="编辑片段" aria-label="编辑片段">${icon('edit')}</button><button class="icon-button" data-action="deleteSnippet" data-id="${escapeHtml(snippet.id)}" title="删除片段" aria-label="删除片段">${icon('trash')}</button></div></div><pre>${escapeHtml(snippet.command)}</pre><div class="snippet-footer"><button class="subtle-button" data-action="copySnippet" data-id="${escapeHtml(snippet.id)}">${icon('copy')}复制</button><button class="connect-button" data-action="useSnippet" data-id="${escapeHtml(snippet.id)}">使用片段${icon('arrow')}</button></div></article>`).join('')}</div>` : ui`<div class="no-results">${icon('code')}<br>把重复的敲击，变成一个片段。<br><button class="subtle-button" data-action="newSnippet">创建你的第一个命令片段 ${icon('plus')}</button></div>`) + uiHtml('<p class="settings-note">安全提示：片段为本地明文存储，请勿在其中保存密码、令牌或私钥。</p>');
+  $('#page').innerHTML = heading('LESS TYPING, MORE DOING', t('命令片段'), t('在终端侧栏快速查找片段，选择目标会话后填入或确认执行。'), ui`<button class="primary-button" data-action="newSnippet">${icon('plus')}新建片段</button>`) + (workspace.snippets.length ? `<div class="snippet-grid">${workspace.snippets.map(snippet => ui`<article class="snippet-card"><div class="snippet-heading">${icon('code')}<span>${escapeHtml(snippet.name)}</span><div class="host-actions"><button class="icon-button" data-action="editSnippet" data-id="${escapeHtml(snippet.id)}" title="编辑片段" aria-label="编辑片段">${icon('edit')}</button><button class="icon-button" data-action="deleteSnippet" data-id="${escapeHtml(snippet.id)}" title="删除片段" aria-label="删除片段">${icon('trash')}</button></div></div><pre>${escapeHtml(snippet.command)}</pre><div class="snippet-footer"><button class="subtle-button" data-action="copySnippet" data-id="${escapeHtml(snippet.id)}">${icon('copy')}复制</button><button class="connect-button" data-action="useSnippet" data-id="${escapeHtml(snippet.id)}">使用片段${icon('arrow')}</button></div></article>`).join('')}</div>` : ui`<div class="no-results">${icon('code')}<br>把重复的敲击，变成一个片段。<br><button class="subtle-button" data-action="newSnippet">创建你的第一个命令片段 ${icon('plus')}</button></div>`) + uiHtml('<p class="settings-note">片段会同步到工作区，并以明文缓存在本机。请勿保存密码、令牌或私钥。</p>');
 }
 
 function openSnippetEditor(snippet = {}) {
-  openEditor(editorHeader(snippet.id ? t('编辑片段') : t('新建命令片段'), t('保存不会执行命令。使用时可选择填入，或检查目标后确认执行。'), 'COMMAND SNIPPET') + ui`<div class="form-grid"><div class="field full"><label for="snippet-name">名称</label><input id="snippet-name" name="name" required maxlength="100" value="${escapeHtml(snippet.name)}" placeholder="例如：查看磁盘空间" autofocus></div><div class="field full"><label for="snippet-command">命令</label><textarea class="command-textarea" id="snippet-command" name="command" required maxlength="20000" spellcheck="false" placeholder="df -h">${escapeHtml(snippet.command)}</textarea></div></div>${editorFooter(t('保存片段'))}`, async form => {
+  openEditor(editorHeader(snippet.id ? t('编辑片段') : t('新建命令片段'), t('保存后，工作区成员可查看片段。请勿写入密码、令牌或私钥。'), 'COMMAND SNIPPET') + ui`<div class="form-grid"><div class="field full"><label for="snippet-name">名称</label><input id="snippet-name" name="name" required maxlength="100" value="${escapeHtml(snippet.name)}" placeholder="例如：查看磁盘空间" autofocus></div><div class="field full"><label for="snippet-command">命令</label><textarea class="command-textarea" id="snippet-command" name="command" required maxlength="20000" spellcheck="false" placeholder="df -h">${escapeHtml(snippet.command)}</textarea></div></div>${editorFooter(t('保存片段'))}`, async form => {
     refreshWorkspace(await request('saveSnippet', { ...snippet, ...Object.fromEntries(new FormData(form)) }));
     toast(t('命令片段已保存'));
   });

@@ -113,7 +113,9 @@ async function openSftp(hostId) {
   showView('sftp');
   if (sftpState.connecting) return;
   if (sftpState.sessionId && hostId !== sftpState.hostId) {
+    requireConnectionValidation();
     if (!await confirmAction(t('切换 SFTP 主机？'), t('当前 SFTP 连接将关闭，未完成的传输会取消。SSH 终端不会受影响。'))) return;
+    requireConnectionValidation();
     await sftpDisconnect();
   }
   sftpState.hostId = hostId; sftpRenderIfVisible();
@@ -190,6 +192,7 @@ document.addEventListener('click', async event => {
         if (await confirmAction(t('断开 SFTP 连接？'), t('未完成的传输会取消。SSH 终端保持连接。'))) await sftpDisconnect();
       } else {
         if (sftpState.connecting) return;
+        requireConnectionValidation();
         sftpState.connecting = true; sftpRenderIfVisible();
         try {
           const result = await request('sftpConnect', { hostId: sftpState.hostId });

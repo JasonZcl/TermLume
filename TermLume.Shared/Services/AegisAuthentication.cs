@@ -16,6 +16,10 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
     private const string IdentityFailed = "登录身份校验失败，请重新登录。";
     private const string SaveFailed = "无法保存新的登录凭据，请检查系统凭据存储后重新登录。";
     private readonly AegisOptions configuration;
+    private readonly TimeProvider clock;
+    private static readonly TimeSpan ValidationInterval = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan RetryInterval = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
     private readonly IAegisSessionStore sessionStore;
     private readonly SemaphoreSlim mutex = new(1, 1);
     private readonly CancellationTokenSource lifetime = new();
@@ -28,21 +32,37 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
     private string? accessToken;
     private string? refreshToken;
     private DateTimeOffset validatedAt;
+    private DateTimeOffset retryAt;
+    private DateTimeOffset pendingUntil;
     private AccountState state;
     private volatile bool disposed;
     private bool restoreAttempted;
 
-    public AegisAuthentication(AegisOptions options, IAegisSessionStore? sessionStore = null)
+    public AegisAuthentication(AegisOptions options, IAegisSessionStore? sessionStore = null, TimeProvider? timeProvider = null)
     {
         options.Validate();
+        clock = timeProvider ?? TimeProvider.System;
         configuration = options;
-        http = new HttpClient(refreshHandler) { Timeout = TimeSpan.FromSeconds(15) };
+        http = new HttpClient(refreshHandler) { Timeout = RequestTimeout };
         this.sessionStore = sessionStore ?? new SystemAegisSessionStore(options, WorkspaceStore.DataDirectory);
         state = new(false, false, options.Issuer, options.ClientId, options.RedirectUri);
     }
 
     public AccountState State => state;
     public long Generation { get; private set; }
+    public TimeSpan? NextValidationDelay => state.ValidationPending
+        ? (retryAt < pendingUntil ? retryAt : pendingUntil) - clock.GetUtcNow() : null;
+
+    // SSH 的逐键输入和输出确认不应排在 IAM 网络请求之后。绝不延长令牌寿命。
+    public bool CanContinueSession
+    {
+        get
+        {
+            var now = clock.GetUtcNow();
+            return !disposed && state.IsAuthenticated && now >= validatedAt && now < state.ExpiresAt &&
+                now < validatedAt + ValidationInterval * 2 && (!state.ValidationPending || now < pendingUntil);
+        }
+    }
 
     public async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken)
     {
@@ -57,6 +77,7 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
             // 等待校验时切换账号，旧请求不得取得新账号的令牌。
             if (wasAuthenticated && Generation != generation || !state.IsAuthenticated || string.IsNullOrEmpty(accessToken))
                 throw new TermLume.Shared.Models.WorkspaceAccessException();
+            if (state.ValidationPending) throw new IOException("正在重新验证登录，请稍后再试。");
             return accessToken;
         }
         finally { mutex.Release(); }
@@ -96,14 +117,29 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
                 Token = token
             }, cancellationToken);
         }
-        catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException)
+        catch (Exception error) when (AegisRefreshHandler.IsTransient(error))
         { return null; }
     }
 
     private static bool IsUserInfoUnavailable(UserInfoResponse response) =>
-        (int)response.HttpStatusCode >= 500 || (int)response.HttpStatusCode == 429 ||
-        response.ErrorType == ResponseErrorType.Exception &&
-        response.Exception is HttpRequestException or IOException or OperationCanceledException;
+        AegisRefreshHandler.IsUnavailable(response.HttpStatusCode) ||
+        response.ErrorType == ResponseErrorType.Exception && AegisRefreshHandler.IsTransient(response.Exception);
+
+    private AccountState DeferValidation()
+    {
+        // 冷启动不能使用宽限期。首次失败后最多保留一分钟，重试不得顺延期限。
+        if (!CanContinueSession) return SuspendSession();
+        var now = clock.GetUtcNow();
+        if (!state.ValidationPending)
+        {
+            pendingUntil = now + ValidationInterval;
+            if (pendingUntil > validatedAt + ValidationInterval * 2) pendingUntil = validatedAt + ValidationInterval * 2;
+            if (state.ExpiresAt is { } expiry && pendingUntil > expiry) pendingUntil = expiry;
+        }
+        retryAt = now + RetryInterval;
+        state = state with { ValidationPending = true };
+        return state;
+    }
 
     private AccountState SuspendSession(string message = SavedSessionUnavailable)
     {
@@ -186,7 +222,7 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
             await SaveSessionAsync(subject, refreshToken);
             cancellation.Token.ThrowIfCancellationRequested();
             state = state with { IsAuthenticated = true, IsLoggingIn = false, User = profile, ExpiresAt = result.AccessTokenExpiration };
-            validatedAt = DateTimeOffset.UtcNow;
+            validatedAt = clock.GetUtcNow();
             Generation++;
             return state;
         }
@@ -216,8 +252,9 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
     {
         cancellationToken.ThrowIfCancellationRequested();
         // 一旦开始轮换，即使用户关闭窗口也要等到新凭据保存完成。仍限制整个请求的耗时。
-        using var rotation = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var rotation = new CancellationTokenSource(ValidationTimeout());
         var consumed = 0;
+        refreshHandler.TransportUnavailable = false;
         refreshHandler.BeforeRefreshBody = () =>
         {
             if (Interlocked.Exchange(ref consumed, 1) != 0)
@@ -232,8 +269,9 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
 
         if (consumed == 0)
         {
-            // 请求体没有发出，旧凭据仍然可用。保持工作区锁定，等待下一次验证。
-            SuspendSession();
+            // 只允许发送前的短暂网络故障进入重试，错误配置或身份校验失败仍锁定。
+            if (refreshHandler.TransportUnavailable) DeferValidation();
+            else SuspendSession();
             return null;
         }
         if (result is null || result.IsError || string.IsNullOrEmpty(result.IdentityToken) ||
@@ -254,21 +292,37 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
         return result;
     }
 
+    private TimeSpan ValidationTimeout()
+    {
+        if (!state.ValidationPending) return RequestTimeout;
+        var remaining = pendingUntil - clock.GetUtcNow();
+        if (remaining <= TimeSpan.Zero) return TimeSpan.Zero;
+        return remaining < RequestTimeout ? remaining : RequestTimeout;
+    }
+
     public async Task<AccountState> ValidateAsync(bool force = false)
     {
         if (disposed || restoreAttempted && !state.IsAuthenticated) return state;
+        var generation = Generation;
         try { await mutex.WaitAsync(lifetime.Token); }
         catch (OperationCanceledException) { return state; }
         try
         {
-            if (disposed) return state;
+            // 已排队的旧请求不能在退出、换号或校验超时后触发新的凭据轮换。
+            if (disposed || generation != Generation) return state;
             if (!restoreAttempted)
             {
                 restoreAttempted = true;
                 await RestoreSessionAsync(lifetime.Token);
             }
             if (!state.IsAuthenticated) return state;
-            var now = DateTimeOffset.UtcNow;
+            var now = clock.GetUtcNow();
+            if (state.ValidationPending)
+            {
+                if (!CanContinueSession) return SuspendSession();
+                if (!force && now < retryAt) return state;
+                force = true;
+            }
             if (state.ExpiresAt <= now.AddMinutes(1))
             {
                 // 运行期间的后续轮换仍重新读取公钥，避免跨轮换沿用旧密钥。
@@ -281,14 +335,20 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
                 state = state with { ExpiresAt = result.AccessTokenExpiration };
                 force = true;
             }
-            if (force || now - validatedAt >= TimeSpan.FromSeconds(60))
+            if (force || now < validatedAt || now - validatedAt >= ValidationInterval)
             {
-                using var profile = await ReadUserInfoAsync(accessToken!, lifetime.Token);
+                if (state.ValidationPending && !CanContinueSession) return SuspendSession();
+                using var validation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                validation.CancelAfter(ValidationTimeout());
+                using var profile = await ReadUserInfoAsync(accessToken!, validation.Token);
                 lifetime.Token.ThrowIfCancellationRequested();
-                if (profile is null || IsUserInfoUnavailable(profile)) return SuspendSession();
+                if (profile is null || IsUserInfoUnavailable(profile)) return DeferValidation();
                 if (profile.IsError || profile.Claims.FirstOrDefault(claim => claim.Type == "sub")?.Value != state.User!.Subject)
                 { await InvalidateAsync(IdentityFailed); return state; }
-                validatedAt = now;
+                if (clock.GetUtcNow() >= state.ExpiresAt || state.ValidationPending && !CanContinueSession)
+                    return SuspendSession();
+                validatedAt = clock.GetUtcNow();
+                state = state with { ValidationPending = false };
             }
             return state;
         }
@@ -336,7 +396,7 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
         accessToken = result.AccessToken;
         refreshToken = result.RefreshToken;
         state = state with { IsAuthenticated = true, User = profile, ExpiresAt = result.AccessTokenExpiration };
-        validatedAt = DateTimeOffset.UtcNow;
+        validatedAt = clock.GetUtcNow();
         Generation++;
     }
 
@@ -382,7 +442,7 @@ public sealed class AegisAuthentication : IWorkspaceAuthentication, IWorkspaceAc
     {
         accessToken = refreshToken = null;
         validator.ExpectedSubject = null;
-        state = state with { IsAuthenticated = false, User = null, ExpiresAt = null, CanRetrySession = false, SignInMessage = null };
+        state = state with { IsAuthenticated = false, User = null, ExpiresAt = null, CanRetrySession = false, ValidationPending = false, SignInMessage = null };
         Generation++;
     }
 

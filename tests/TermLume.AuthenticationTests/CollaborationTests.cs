@@ -82,6 +82,36 @@ internal static class CollaborationTests
         finally { await controller.ShutdownAsync(); }
         await StalePermissionAsync(Path.Combine(directory, "stale-load-permission"), check, loading: true);
         await StalePermissionAsync(Path.Combine(directory, "stale-refresh-permission"), check, loading: false);
+        await RevocationDuringSelectionAsync(Path.Combine(directory, "revoked-on-selection"), check);
+    }
+
+    private static async Task RevocationDuringSelectionAsync(string directory, Action<bool, string> check)
+    {
+        var auth = new Authentication(); var api = new Api(); var host = new Host();
+        var controller = new WorkspaceController(directory, host, new Dispatcher(), auth, api);
+        Task<JsonElement> Call(string op, object? payload = null) => Send(controller, host, op, payload);
+        try
+        {
+            await Call("workspace");
+            await Call("selectWorkspace", new { id = api.Team.Context!.Id });
+            api.PendingRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var refresh = Call("workspace");
+            api.PendingRead.SetException(new WorkspacePermissionException());
+            var lost = await refresh;
+            check(!lost.GetProperty("ok").GetBoolean() && auth.State.IsAuthenticated && api.SelectedWorkspaceId is null &&
+                host.Messages.Any(item => item.GetProperty("type").GetString() == "workspaceAccessLost"),
+                "Removing a team member closes the old workspace and leaves the personal account signed in");
+            api.PendingRead = null;
+            check((await Call("workspace")).GetProperty("result").GetProperty("hosts").GetArrayLength() == 0,
+                "The personal workspace does not show hosts from the revoked team");
+            api.PendingRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var selection = Call("selectWorkspace", new { id = api.Team.Context!.Id });
+            api.PendingRead.SetException(new WorkspaceAccessException());
+            var reply = await selection;
+            check(!reply.GetProperty("ok").GetBoolean() && reply.GetProperty("errorCode").GetString() == "authentication_required" &&
+                !auth.State.IsAuthenticated, "A device revocation on the first read of a newly selected workspace signs out");
+        }
+        finally { await controller.ShutdownAsync(); }
     }
 
     private static async Task StalePermissionAsync(string directory, Action<bool, string> check, bool loading)

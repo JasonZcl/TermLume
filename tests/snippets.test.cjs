@@ -41,6 +41,19 @@ test('single-line insertion pastes into the chosen terminal without Enter', asyn
   assert.deepEqual(state.shown, ['session-a']);
 });
 
+test('host and snippet editors disclose workspace sharing in both languages', () => {
+  const editorSource = fs.readFileSync(path.join(__dirname, '../TermLume.Windows/Web/app.js'), 'utf8');
+  const english = require('../TermLume.Windows/Web/locales/en.json');
+  for (const phrase of [/主机配置.*备注.*同步到工作区/, /工作区成员.*片段/, /片段.*同步到工作区.*明文/]) {
+    const label = Object.keys(english).find(text => phrase.test(text) && editorSource.includes(text));
+    assert.ok(label, String(phrase));
+    assert.match(english[label], /workspace/i);
+  }
+  assert.doesNotMatch(editorSource, /配置仅保存在本机/);
+  assert.match(source, /工作区同步 · 谨慎执行/);
+  assert.match(english['工作区同步 · 谨慎执行'], /workspace/i);
+});
+
 test('multiline insertion is rejected even for CRLF input', async () => {
   const state = fixture();
   await assert.rejects(state.api.applySnippet({ command: 'pwd\r\ndf -h' }, 'session-a', 'insert'), /多行/);

@@ -78,6 +78,7 @@ public sealed partial class WorkspaceController
             var action = payload.GetProperty("action").GetString()!;
             var name = payload.TryGetProperty("name", out var value) ? value.GetString() : null;
             await session.MutateAsync(action, remotePath, name);
+            RequireAuthenticationGeneration(generation);
             Record("sftp.fileChanged", action switch { "mkdir" => "已创建 SFTP 远端文件夹。", "rename" => "已重命名 SFTP 远端项目。", _ => "已删除 SFTP 远端项目。" }, session.Host, sessionId, details: new() { ["operation"] = action });
             return true;
         }
@@ -206,6 +207,12 @@ public sealed partial class WorkspaceController
 
     private async Task RunTransferAsync(TransferJob job, SftpSession session, LocalFileBrowser browser, bool upload, string localPath, string remotePath)
     {
+        // 取消传输后网络操作可能稍晚才结束，旧任务的文件名、进度和日志只能交给原工作区。
+        var generation = CurrentGeneration;
+        var accountToken = accountCancellation.Token;
+        bool CanReport() => !accountToken.IsCancellationRequested && !shuttingDown && !signingOut &&
+            authentication.State.IsAuthenticated && generation == CurrentGeneration;
+
         var timer = Stopwatch.StartNew();
         var lastUpdate = -200L;
         long latestBytes = 0, latestTotal = 0;
@@ -221,11 +228,12 @@ public sealed partial class WorkspaceController
                 lastUpdate = now;
                 Dispatcher.BeginInvoke(() =>
                 {
-                    if (job.Status is "completed" or "cancelled" or "failed") return;
+                    if (!CanReport() || job.Status is "completed" or "cancelled" or "failed") return;
                     job.Status = "running"; job.Bytes = bytes; job.Total = total;
                     Post(new { type = "sftpProgress", job });
                 });
             }, job.Cancellation.Token, () => browser.Validate(upload ? localPath : Path.GetDirectoryName(localPath)!));
+            if (!CanReport()) return;
             job.Status = "completed";
             job.Bytes = Interlocked.Read(ref latestBytes);
             job.Total = Interlocked.Read(ref latestTotal);
@@ -234,6 +242,7 @@ public sealed partial class WorkspaceController
         }
         catch (Exception exception)
         {
+            if (!CanReport()) return;
             job.Status = exception is OperationCanceledException || job.Cancellation.IsCancellationRequested ? "cancelled" : "failed";
             job.Error = job.Status == "cancelled" ? "传输已取消。" : exception.Message;
             Record("sftp." + job.Status, job.Status == "cancelled" ? "SFTP 文件传输已取消。" : "SFTP 文件传输失败。", session.Host, job.SessionId,
@@ -242,8 +251,8 @@ public sealed partial class WorkspaceController
         finally
         {
             transferJobs.Remove(job.Id);
-            Post(new { type = "sftpProgress", job });
             job.Cancellation.Dispose();
+            if (CanReport()) Post(new { type = "sftpProgress", job });
         }
     }
 

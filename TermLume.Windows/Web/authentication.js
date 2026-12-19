@@ -10,6 +10,31 @@ let restorePending = false;
 let workspaceSyncState = { enabled: true, connected: false, legacyImportAvailable: false };
 let legacyImportOffered = false;
 
+function requireConnectionValidation() {
+  if (authenticationState.validationPending) throw new Error(t('正在重新验证登录，请稍后再试。'));
+}
+
+function renderValidationNotice() {
+  const status = $('#footer-status');
+  if (!status) return;
+  const pending = ready && authenticationState.isAuthenticated && authenticationState.validationPending === true;
+  status.parentElement.classList.toggle('validation-pending', pending);
+  let notice = $('#validation-notice');
+  if (!pending) {
+    notice?.remove();
+    return;
+  }
+  // 常规状态仍由 updateFooter 更新，验证恢复后直接显示最新连接数。
+  if (!notice) {
+    notice = document.createElement('span');
+    notice.id = 'validation-notice';
+    notice.setAttribute('role', 'status');
+    status.before(notice);
+  }
+  const label = t('正在重试登录验证。暂时保留现有连接，暂停新连接和配置更改。');
+  if (notice.textContent !== label) notice.textContent = label;
+}
+
 function renderAuthentication() {
   const { isAuthenticated, isLoggingIn, issuer, canRetrySession } = authenticationState;
   const busy = restorePending || loginPending || isLoggingIn;
@@ -31,9 +56,16 @@ function renderAuthentication() {
     <button class="primary-button" data-action="accountLogin" ${busy || (!issuer && !canRetrySession) ? 'disabled' : ''}>${icon(busy ? 'clock' : 'arrow')}${label}</button>
     ${secondaryAction}
     ${isAuthenticated || restorePending || canRetrySession ? '' : ui`<p class="authentication-note">如果默认浏览器已登录 Aegis-IAM，只需确认授权。SSH 凭据在连接时单独输入。</p>`}
+    ${isAuthenticated || restorePending ? '' : ui`<details class="authentication-privacy">
+      <summary>数据同步与隐私</summary>
+      <p>主机、分组、备注和命令片段会同步到工作区，共享工作区的成员也能查看。收藏、最近连接和偏好按个人账号同步。</p>
+      <p>SSH 密码和私钥口令不会保存。私钥、终端内容和传输文件不会发给工作区服务。</p>
+      <p>活动日志默认同步，可能包含主机地址和用户名。云端保留 7 天，可在「设置 → 账号」暂停上传。</p>
+    </details>`}
   </div>`;
   const name = $('#account-name');
   if (name) name.textContent = authenticationState.user?.name || authenticationState.user?.username || t('账号');
+  renderValidationNotice();
 }
 
 function lockWorkspace() {
@@ -41,6 +73,7 @@ function lockWorkspace() {
   resetCollaboration();
   $('#workspace-sync-notice')?.classList.add('hidden');
   ready = false;
+  renderValidationNotice();
   document.body.classList.add('authentication-required');
   $('.sidebar').inert = true;
   $('.main').inert = true;
@@ -82,6 +115,7 @@ async function unlockWorkspace() {
     if (!authenticationState.isAuthenticated || generation !== authenticationGeneration) return;
     workspaceSyncState = sync;
     ready = true;
+    renderValidationNotice();
     document.body.classList.remove('authentication-required');
     $('.sidebar').inert = false; $('.main').inert = false;
     refreshWorkspace(value);
@@ -110,6 +144,7 @@ function receiveAuthentication(value) {
   }
   authenticationError = '';
   renderAuthentication();
+  if (ready || value.validationPending) return;
   const generation = authenticationGeneration;
   unlockWorkspace().catch(error => {
     if (generation !== authenticationGeneration || !authenticationState.isAuthenticated) return;

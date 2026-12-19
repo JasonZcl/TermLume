@@ -127,11 +127,14 @@ try
     if (browserNavigation is not null) await browserNavigation;
     await Call("authLogout");
 
-    using (var suspended = Create())
+    var suspendedClock = new ValidationClock();
+    using (var suspended = new AegisAuthentication(new AegisOptions { Issuer = issuer, ClientId = "termlume-desktop", RedirectUri = RedirectUri() }, new MemorySessionStore(), suspendedClock))
     {
         await Login(suspended);
         await Behavior(new { userInfoUnavailable = true });
-        Check(!(await suspended.ValidateAsync(force: true)).IsAuthenticated, "Temporary outage suspends the previous account");
+        Check((await suspended.ValidateAsync(force: true)).ValidationPending, "Temporary outage starts revalidation");
+        suspendedClock.Advance(60);
+        Check(!(await suspended.ValidateAsync()).IsAuthenticated, "An extended outage suspends the previous account");
         await Behavior(new { expectLoginPrompt = true, otherAccount = true });
         var beforeSwitch = (await Stats()).GetProperty("requests").GetArrayLength();
         var switched = await suspended.LoginAsync(Browser, useOtherAccount: true).WaitAsync(TimeSpan.FromSeconds(20));

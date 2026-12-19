@@ -1,6 +1,6 @@
 {
   "name": "termlume-desktop",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "private": true,
   "description": "TermLume SSH and SFTP desktop workspace",
   "author": "TermLume contributors",
@@ -9,6 +9,7 @@
     "start": "node scripts/build-backend.cjs && electron .",
     "test": "node --test tests/*.test.cjs",
     "test:backend": "node scripts/build-backend.cjs && node --test tests/backend.integration.cjs",
+    "test:iam-outage": "node scripts/build-backend.cjs && node --test tests/iam-outage.integration.cjs",
     "test:desktop": "node scripts/build-backend.cjs && electron tests/electron-smoke.cjs",
     "dist:mac:arm64": "node scripts/package-mac.cjs arm64",
     "dist:mac:x64": "node scripts/package-mac.cjs x64"
@@ -31,6 +32,7 @@
     "files": ["*.cjs", "credential.html", "credential.css", "credential.js"],
     "extraResources": [
       { "from": "../TermLume.Windows/Web", "to": "Web" },
+      { "from": "../docs/privacy.md", "to": "docs/privacy.md" },
       { "from": "backend/osx-${arch}", "to": "backend", "filter": ["**/*", "!**/*.pdb"] }
     ],
     "artifactName": "TermLume-${version}-macOS-${arch}.${ext}",

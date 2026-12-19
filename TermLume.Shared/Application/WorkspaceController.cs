@@ -67,9 +67,10 @@ public sealed partial class WorkspaceController
             if (shuttingDown && operation != "shutdown") throw new OperationCanceledException("应用正在退出。");
             var payload = request.GetProperty("payload");
             var protectedOperation = operation is not ("authStatus" or "authLogin" or "authCancel" or "authLogout" or "status" or "shutdown");
-            var generation = protectedOperation ? await RequireAuthenticationAsync() : CurrentGeneration;
+            var sessionOperation = operation is "input" or "resize" or "ack" or "disconnect" or "sftpCancel" or "sftpDisconnect";
+            var generation = protectedOperation ? await RequireAuthenticationAsync(sessionOperation) : CurrentGeneration;
             requestGeneration = generation;
-            if (protectedOperation) { await EnsureWorkspaceAsync(generation); RequireAuthenticationGeneration(generation); }
+            if (protectedOperation && !sessionOperation) { await EnsureWorkspaceAsync(generation); RequireAuthenticationGeneration(generation); }
             object? result = operation switch
             {
                 "authStatus" => new { authentication = await RefreshAuthenticationAsync(), language = workspace.Preferences.Language },
@@ -82,7 +83,7 @@ public sealed partial class WorkspaceController
                 "workspace" => await RefreshWorkspaceAsync(generation),
                 "workspaceSync" => SynchronizationState(),
                 "workspaceAdmin" => await AdministerWorkspaceAsync(payload, generation),
-                "selectWorkspace" => await SelectWorkspaceAsync(payload, generation),
+                "selectWorkspace" => await SelectWorkspaceAsync(payload, generation, selected => requestGeneration = selected),
                 "retryPendingChanges" => await ResolveOutboxAsync(true, generation),
                 "discardPendingChanges" => await ResolveOutboxAsync(false, generation),
                 "exportWorkspace" => await ExportWorkspaceAsync(generation),
@@ -112,26 +113,19 @@ public sealed partial class WorkspaceController
                 _ when operation?.StartsWith("sftp", StringComparison.Ordinal) == true => await HandleSftpAsync(operation, payload),
                 _ => throw new InvalidOperationException("未知操作。")
             };
-            if (operation == "selectWorkspace") generation = CurrentGeneration;
-            if (protectedOperation) RequireAuthenticationGeneration(generation);
+            // SSH 建连成功后同步最近连接时，IAM 可能刚好进入重试。已建立的会话仍应交给前端。
+            if (protectedOperation) RequireAuthenticationGeneration(requestGeneration.Value, sessionOperation || operation == "connect");
             host.Send(new { type = "reply", id, ok = true, result });
         }
         catch (Exception exception)
         {
             var activeGeneration = CurrentGeneration;
             var staleWorkspace = authentication.State.IsAuthenticated && !signingOut && requestGeneration is { } previous && previous >= authenticationContextGeneration && previous != activeGeneration;
-            if (exception is WorkspaceAccessException && !signingOut && requestGeneration == CurrentGeneration)
-            {
-                try { await LogoutAsync(); } catch (Exception) { }
-            }
-            else if (exception is WorkspaceAccessException && !signingOut && !authentication.State.IsAuthenticated && !authentication.State.IsLoggingIn)
-            {
-                NotifyAuthentication();
-                await CloseAccountSessionsAsync();
-            }
+            if (exception is WorkspaceAccessException) await HandleAccessFailureAsync(requestGeneration);
             host.Send(new { type = "reply", id, ok = false, error = staleWorkspace ? "工作区已切换，请重试。" : exception.Message,
                 errorCode = staleWorkspace || exception is WorkspaceContextChangedException ? "workspace_changed" : exception is AccountRequiredException or WorkspaceAccessException ? "authentication_required" : exception is WorkspaceConflictException ? "workspace_conflict" : exception is WorkspacePermissionException ? "workspace_forbidden" : null });
         }
+        finally { NotifyValidationChange(); }
     }
 
     private Task<bool> CopyAsync(JsonElement payload)
@@ -169,7 +163,6 @@ public sealed partial class WorkspaceController
     }
 
     private void ShowSecurityNotice(string message, string title) => host.RequestAsync<bool>("securityNotice", new { title, message }).GetAwaiter().GetResult();
-    private void DispatchEvent(object message) { if (!shuttingDown) Dispatcher.Invoke(() => Post(message)); }
     private void Post(object message) { if (!shuttingDown && !signingOut && authentication.State.IsAuthenticated) host.Send(message); }
 
     public async Task<bool> ShutdownAsync()
@@ -341,7 +334,15 @@ public sealed partial class WorkspaceController
                 Record("connection.connected", "SSH 连接成功，交互式终端已就绪。", host, sessionId);
                 Post(new { type = "connected", sessionId });
             });
-            session.Output += text => DispatchEvent(new { type = "output", sessionId, data = text });
+            session.Output += text =>
+            {
+                if (shuttingDown) return;
+                Dispatcher.Invoke(() =>
+                {
+                    if (sessions.GetValueOrDefault(sessionId) == session && generation == CurrentGeneration)
+                        Post(new { type = "output", sessionId, data = text });
+                });
+            };
             session.Ended += error => Dispatcher.BeginInvoke(() =>
             {
                 // 多次尝试共用同一标签。旧连接的延迟回调不能关闭新连接。
@@ -373,10 +374,10 @@ public sealed partial class WorkspaceController
     // SSH 与 SFTP 共用身份核验；首次信任需用户确认，已保存指纹变化时直接阻止连接。
     private bool VerifyHostKey(HostProfile host, HostKeyEventArgs key, string sessionId, long generation)
     {
-        if (shuttingDown || signingOut || !authentication.State.IsAuthenticated || generation != CurrentGeneration) return false;
+        if (shuttingDown || signingOut || !authentication.State.IsAuthenticated || authentication.State.ValidationPending) return false;
         return Dispatcher.Invoke(() =>
         {
-            if (shuttingDown || signingOut || !authentication.State.IsAuthenticated || generation != CurrentGeneration) return false;
+            if (shuttingDown || signingOut || !authentication.State.IsAuthenticated || authentication.State.ValidationPending || generation != CurrentGeneration) return false;
             var endpoint = KnownHostRegistry.Endpoint(host, key.HostKeyName);
             var fingerprint = "SHA256:" + key.FingerPrintSHA256;
             var status = KnownHosts.Verify(host, key.HostKeyName, fingerprint);
@@ -402,7 +403,7 @@ public sealed partial class WorkspaceController
                 return false;
             }
             var answer = this.host.RequestAsync<bool>("trustHost", new { message = Localization.Text("首次连接到 {0}:{1}\n\n算法：{2}\n指纹：{3}\n\n请通过可信渠道向管理员核对指纹。确认信任并保存吗？", host.Address, host.Port, key.HostKeyName, fingerprint), title = Localization.Text("确认 SSH 服务器身份") }).GetAwaiter().GetResult();
-            if (shuttingDown || signingOut || !authentication.State.IsAuthenticated || generation != CurrentGeneration) return false;
+            if (shuttingDown || signingOut || !authentication.State.IsAuthenticated || authentication.State.ValidationPending || generation != CurrentGeneration) return false;
             if (!answer)
             {
                 Record("hostkey.rejected", "用户未确认服务器指纹，连接已阻止。", host, sessionId, level: "warning", category: "security", details: new() { ["endpoint"] = endpoint, ["fingerprint"] = fingerprint });

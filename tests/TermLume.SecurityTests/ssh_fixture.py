@@ -11,6 +11,7 @@ import paramiko
 
 logging.getLogger("paramiko").setLevel(logging.CRITICAL)
 root = Path(sys.argv[1]).resolve()
+long_lived = sys.argv[2:] == ["--long-lived"]
 remote = root / "remote"
 remote.mkdir()
 password_checks = root / "password-checks.bin"
@@ -50,6 +51,13 @@ class FixtureSftp(paramiko.SFTPServerInterface):
 
     def open(self, path, flags, attributes):
         try:
+            if path == "/delayed-read.txt":
+                # 测试切换账号或等待 IAM 校验失败后，再放行正在下载的文件。
+                (root / "read-started").touch()
+                deadline = time.monotonic() + (25 if long_lived else 10)
+                while not (root / "release-read").exists():
+                    if time.monotonic() >= deadline or stopped.wait(0.02):
+                        return paramiko.SFTP_FAILURE
             descriptor = os.open(self.local(path), flags | getattr(os, "O_BINARY", 0), 0o600)
             mode = "r+b" if flags & os.O_RDWR else "wb" if flags & os.O_WRONLY else "rb"
             stream = os.fdopen(descriptor, mode)
@@ -148,11 +156,12 @@ def serve(connection):
         channel = transport.accept(15)
         if channel is None:
             return
-        channel.settimeout(15)
+        # 长连接测试需跨过 IAM 定时校验，避免测试服务器先因空闲断开。
+        channel.settimeout(150 if long_lived else 15)
         if server.username in ("sftp", "startup-flood"):
-            stopped.wait(45)
+            stopped.wait(150 if long_lived else 45)
             return
-        if not server.ready.wait(15):
+        if not server.ready.wait(150 if long_lived else 15):
             return
         if server.username == "quiet":
             channel.sendall(b"renderer-ack-timeout")

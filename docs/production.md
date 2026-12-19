@@ -183,7 +183,26 @@ curl.exe -fsS -m 10 https://termlume.leisora.icu/healthz
 
 ### 最后在桌面端登录
 
-首次使用 Windows 桌面端时，在你的电脑运行 `artifacts/TermLume-0.9.2-win-x64-Setup.exe` 安装。打开 TermLume，点击 **使用浏览器登录**，完成 IAM 授权。进入工作区后保存一条测试配置，退出程序并重开，确认可以恢复登录且能看到该配置。团队工作区另用管理员和只读成员验证权限。
+首次使用 Windows 桌面端时，在你的电脑运行 `artifacts/TermLume-0.9.3-win-x64-Setup.exe` 安装。打开 TermLume，点击 **使用浏览器登录**，完成 IAM 授权。进入工作区后保存一条测试配置，退出程序并重开，确认可以恢复登录且能看到该配置。团队工作区另用管理员和只读成员验证权限。
+
+## 已经部署过，怎样核对服务器版本
+
+桌面端 0.9.3 兼容现有 0.9.0 工作区 API。这次桌面升级无需执行建库、迁移或重启服务。`/healthz` 返回的版本号不能说明服务器已装齐此前的依赖补丁和数据库迁移。
+
+要核对现有实例，在**服务器**执行以下只读命令。示例沿用第 4 步的 PostgreSQL 容器名和管理员账号。若启用了数据库密码验证，按提示输入，密码不要写在命令里。
+
+```bash
+api_id=$(sudo docker ps -q \
+  --filter label=com.docker.compose.project=termlume-production \
+  --filter label=com.docker.compose.service=workspace-api)
+sudo docker exec "$api_id" dotnet --list-runtimes
+sudo docker exec "$api_id" cat /app/TermLume.Api.deps.json |
+  grep -m1 -oE 'Microsoft.Bcl.Cryptography/[0-9.]+'
+sudo docker exec -it postgres psql -X -U postgres -d termlume \
+  -c 'SELECT version, applied_at FROM public.termlume_migrations ORDER BY version;'
+```
+
+当前仓库使用 .NET 和 ASP.NET Core `11.0.1`、`Microsoft.Bcl.Cryptography/11.0.1`，迁移记录应包含 `001` 到 `005_transfer_owner_guard.sql`。若容器 ID 为空或有多行，先用 `sudo docker ps` 确认在运行的 API 容器，再将命令中的 `"$api_id"` 替换为该容器名。若依赖比上述版本旧或缺少迁移，请用当前源码重新生成生产包，按下节升级。不要手动改迁移记录。
 
 ## 升级
 
@@ -252,7 +271,7 @@ API 报无法读取配置时，检查 `/etc/termlume` 由 root 持有、权限 `
 ### 自定义端口或重打包桌面端
 
 - 默认回环端口 `18741` 已被占用时，首次初始化加上 `--api-port` 和空闲端口，并在 Nginx 上游和本机健康检查中使用同一个端口。已部署的实例同步修改 `/etc/termlume/compose.env` 的 `TERMLUME_API_PORT` 与 Nginx 上游，再启动 API 并重载 Nginx。
-- 使用自有域名时，更新 IAM 的 issuer、TermLume 初始化命令和 Nginx 站点，并在完整仓库的 `aegis-iam.json`、`workspace-api.json` 填写对应的正式 HTTPS 地址。Windows 用 `powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Build-Installer.ps1` 生成 `artifacts/TermLume-0.9.2-win-x64-Setup.exe`，macOS 按完整仓库的 `desktop/README.md` 分架构构建。
+- 使用自有域名时，更新 IAM 的 issuer、TermLume 初始化命令和 Nginx 站点，并在完整仓库的 `aegis-iam.json`、`workspace-api.json` 填写对应的正式 HTTPS 地址。Windows 用 `powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Build-Installer.ps1` 生成 `artifacts/TermLume-0.9.3-win-x64-Setup.exe`，macOS 按完整仓库的 `desktop/README.md` 分架构构建。
 
 ### 文件和运维命令
 

@@ -154,6 +154,8 @@ async function createOidcFixture() {
       send(200, rotated); return;
     }
     if (url.pathname === '/oauth/userinfo') {
+      // 桥接测试可先挂起响应，确认终端输入无需等待 IAM。
+      if (typeof behavior.beforeUserInfoResponse === 'function') await behavior.beforeUserInfoResponse();
       if (behavior.userInfoUnavailable) { send(503, { error: 'temporarily_unavailable' }); return; }
       if (behavior.revoke || !accessTokens.has((req.headers.authorization || '').replace(/^Bearer /, ''))) { send(401, { error: 'invalid_token' }); return; }
       send(200, { ...currentProfile(), ...(behavior.bad === 'userinfo' ? { sub: 'another-subject' } : {}) }); return;

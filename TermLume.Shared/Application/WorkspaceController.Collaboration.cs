@@ -47,7 +47,7 @@ public sealed partial class WorkspaceController
         finally { workspaceGate.Release(); }
     }
 
-    private async Task<Workspace> SelectWorkspaceAsync(JsonElement payload, long generation)
+    private async Task<Workspace> SelectWorkspaceAsync(JsonElement payload, long generation, Action<long> onSelected)
     {
         var id = payload.GetProperty("id").GetString();
         if (!Guid.TryParseExact(id, "N", out _)) throw new InvalidDataException("工作区标识无效。");
@@ -59,14 +59,15 @@ public sealed partial class WorkspaceController
             RequireAuthenticationGeneration(generation);
             var descriptor = list.Deserialize<List<WorkspaceDescriptor>>(WorkspaceStore.JsonOptions)!.Find(item => item.Id == id) ?? throw new WorkspacePermissionException();
             contextGeneration++;
-            var nextGeneration = CurrentGeneration;
-            selectedGeneration = nextGeneration;
+            selectedGeneration = CurrentGeneration;
+            // 后续首次读取的 401 属于新工作区。旧工作区或旧账号的迟到响应仍须丢弃。
+            onSelected(selectedGeneration);
             accountCancellation.Cancel();
+            loadedAccount = null;
             await CloseAccountSessionsAsync();
-            RequireAuthenticationGeneration(nextGeneration);
+            RequireAuthenticationGeneration(selectedGeneration);
             Directory.CreateDirectory(AccountDirectory);
             File.WriteAllText(SelectionPath, JsonSerializer.Serialize(descriptor.Kind == "personal" ? null : id));
-            loadedAccount = null;
             workspace = new Workspace { Preferences = workspace.Preferences };
             outbox = null;
             workspaceContext = null;
