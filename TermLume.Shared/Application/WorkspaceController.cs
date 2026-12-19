@@ -142,13 +142,31 @@ public sealed partial class WorkspaceController
         return host.RequestAsync<bool>("copy", new { text });
     }
 
-    private Task<string?> RequestSecretAsync(HostProfile host, bool sftp) => this.host.RequestAsync<string>("credential", new
+    private async Task<object> ConnectWithCredentialsAsync(HostProfile host, long generation, bool sftp, Func<string, Task<object>> connect)
     {
-        title = sftp ? Localization.Text("连接 SFTP · ") + host.Name : host.AuthType == "key" ? Localization.Text("解锁 SSH 私钥") : Localization.Text("连接到 ") + host.Name,
-        endpoint = $"{host.Username}@{host.Address}:{host.Port}",
-        key = host.AuthType == "key",
-        language = Localization.Language
-    });
+        const int maxAttempts = 3;
+        for (var attempt = 1; ; attempt++)
+        {
+            RequireAuthenticationGeneration(generation);
+            var secret = await this.host.RequestAsync<string>("credential", new
+            {
+                title = sftp ? Localization.Text("连接 SFTP · ") + host.Name : host.AuthType == "key" ? Localization.Text("解锁 SSH 私钥") : Localization.Text("连接到 ") + host.Name,
+                endpoint = $"{host.Username}@{host.Address}:{host.Port}",
+                key = host.AuthType == "key",
+                retry = attempt > 1,
+                language = Localization.Language
+            });
+            RequireAuthenticationGeneration(generation);
+            if (secret is null) throw new OperationCanceledException(sftp ? "已取消 SFTP 连接。" : "已取消连接。");
+            try { return await connect(secret); }
+            catch (PasswordRejectedException error)
+            {
+                if (attempt >= maxAttempts)
+                    throw new SshAuthenticationException("密码认证连续失败 3 次，请检查用户名和密码后重新连接。", error);
+                // 下次必须由用户重新输入，失败的密码不自动重发。
+            }
+        }
+    }
 
     private void ShowSecurityNotice(string message, string title) => host.RequestAsync<bool>("securityNotice", new { title, message }).GetAwaiter().GetResult();
     private void DispatchEvent(object message) { if (!shuttingDown) Dispatcher.Invoke(() => Post(message)); }
@@ -165,7 +183,7 @@ public sealed partial class WorkspaceController
         ValueTask closingAuthentication = default;
         if (authentication is IAsyncDisposable asyncAuthentication) closingAuthentication = asyncAuthentication.DisposeAsync();
         else authentication.Dispose();
-        foreach (var id in sessions.Keys.ToArray()) EndSessionActivity(id, "connection.disconnected", "应用退出，SSH 连接已关闭。");
+        foreach (var id in sessionActivity.Keys.ToArray()) EndSessionActivity(id, "connection.disconnected", "应用退出，SSH 连接已关闭。");
         var transfers = transferJobs.Values.ToArray();
         foreach (var job in transfers) job.Cancellation.Cancel();
         try { await Task.WhenAll(transfers.Select(job => job.Completion)).WaitAsync(TimeSpan.FromSeconds(10)); }
@@ -289,57 +307,66 @@ public sealed partial class WorkspaceController
         var generation = CurrentGeneration;
         var host = GetHost(payload.GetProperty("hostId").GetString()!);
         var sessionId = payload.GetProperty("sessionId").GetString()!;
-        if (sessions.Count >= 12) throw new InvalidOperationException("最多同时打开 12 个连接，请先关闭不再使用的会话。");
-        if (!Guid.TryParse(sessionId, out _) || sessions.ContainsKey(sessionId)) throw new InvalidDataException("会话标识无效。");
+        if (sessionActivity.Count >= 12) throw new InvalidOperationException("最多同时打开 12 个连接，请先关闭不再使用的会话。");
+        if (!Guid.TryParse(sessionId, out _) || sessionActivity.ContainsKey(sessionId)) throw new InvalidDataException("会话标识无效。");
         Record("connection.started", "开始建立 SSH 连接。", host, sessionId);
-        var secret = await RequestSecretAsync(host, false);
-        RequireAuthenticationGeneration(generation);
-        if (secret is null)
-        {
-            Record("connection.cancelled", "已取消凭据输入，未建立连接。", host, sessionId);
-            throw new OperationCanceledException("已取消连接。");
-        }
-        if (shuttingDown || sessions.Count >= 12 || sessions.ContainsKey(sessionId)) throw new OperationCanceledException("连接已取消或会话数量已达上限。");
-        SshSession? session = null;
         var connectionActivity = new SessionActivity(host);
+        sessionActivity.Add(sessionId, connectionActivity);
         try
         {
-            session = new SshSession(host, secret, key => VerifyHostKey(host, key, sessionId, generation));
+            return await ConnectWithCredentialsAsync(host, generation, false, ConnectAttemptAsync);
+        }
+        catch (Exception exception)
+        {
+            if (sessionActivity.GetValueOrDefault(sessionId) == connectionActivity)
+            {
+                sessionActivity.Remove(sessionId);
+                if (!shuttingDown && generation == CurrentGeneration)
+                    Record(exception is OperationCanceledException ? "connection.cancelled" : "connection.failed",
+                        exception is OperationCanceledException ? "连接已取消。" : exception is SshAuthenticationException ? "SSH 认证失败，请检查用户名、密码或私钥。" : "连接未能完成，请检查网络、服务器、认证配置或本地文件权限。",
+                        host, sessionId, exception is OperationCanceledException ? "info" : "error", details: new() { ["errorType"] = exception.GetType().Name });
+            }
+            throw;
+        }
+
+        async Task<object> ConnectAttemptAsync(string secret)
+        {
+            if (connectionActivity.Closed || sessions.Count >= 12) throw new OperationCanceledException("连接已取消或会话数量已达上限。");
+            var session = new SshSession(host, secret, key => VerifyHostKey(host, key, sessionId, generation));
             sessions.Add(sessionId, session);
-            sessionActivity.Add(sessionId, connectionActivity);
             session.Connected += () => Dispatcher.Invoke(() =>
             {
-                if (shuttingDown || !sessionActivity.TryGetValue(sessionId, out var activity)) return;
-                activity.ConnectedAt = DateTimeOffset.UtcNow;
+                if (shuttingDown || sessions.GetValueOrDefault(sessionId) != session) return;
+                connectionActivity.ConnectedAt = DateTimeOffset.UtcNow;
                 Record("connection.connected", "SSH 连接成功，交互式终端已就绪。", host, sessionId);
                 Post(new { type = "connected", sessionId });
             });
             session.Output += text => DispatchEvent(new { type = "output", sessionId, data = text });
             session.Ended += error => Dispatcher.BeginInvoke(() =>
             {
-                if (!sessions.Remove(sessionId)) return;
-                if (sessionActivity.TryGetValue(sessionId, out var activity) && activity.ConnectedAt is not null)
-                    EndSessionActivity(sessionId, "connection.ended", error is null ? "远端已关闭 SSH 连接。" : "SSH 连接异常中断，请检查网络和服务器状态。", error is null ? "info" : "warning");
+                // 多次尝试共用同一标签。旧连接的延迟回调不能关闭新连接。
+                if (sessions.GetValueOrDefault(sessionId) != session || connectionActivity.ConnectedAt is null) return;
+                sessions.Remove(sessionId);
+                EndSessionActivity(sessionId, "connection.ended", error is null ? "远端已关闭 SSH 连接。" : "SSH 连接异常中断，请检查网络和服务器状态。", error is null ? "info" : "warning");
                 Post(new { type = "ended", sessionId, error });
             });
-            await session.ConnectAsync(Dimension(payload, "columns", 120), Dimension(payload, "rows", 30));
-            RequireAuthenticationGeneration(generation);
-            if (shuttingDown || !sessions.ContainsKey(sessionId)) throw new OperationCanceledException("连接已取消。");
-            host.LastConnectedAt = DateTimeOffset.Now;
-            store.Save(workspace);
-            await RecordRecentConnectionAsync(host.Id, generation);
-            return new { workspace };
-        }
-        catch (Exception exception)
-        {
-            sessions.Remove(sessionId);
-            sessionActivity.Remove(sessionId);
-            if (!shuttingDown && !connectionActivity.Closed)
-                Record(exception is OperationCanceledException ? "connection.cancelled" : "connection.failed",
-                    exception is OperationCanceledException ? "连接已取消。" : exception is SshAuthenticationException ? "SSH 认证失败，请检查用户名、密码或私钥。" : "连接未能完成，请检查网络、服务器、认证配置或本地文件权限。",
-                    host, sessionId, exception is OperationCanceledException ? "info" : "error", details: new() { ["errorType"] = exception.GetType().Name });
-            if (session is not null) await Task.Run(session.Dispose);
-            throw;
+            try
+            {
+                await session.ConnectAsync(Dimension(payload, "columns", 120), Dimension(payload, "rows", 30));
+                RequireAuthenticationGeneration(generation);
+                if (sessions.GetValueOrDefault(sessionId) != session) throw new OperationCanceledException("连接已取消。");
+                host.LastConnectedAt = DateTimeOffset.Now;
+                store.Save(workspace);
+                await RecordRecentConnectionAsync(host.Id, generation);
+                return new { workspace };
+            }
+            catch (Exception error)
+            {
+                if (sessions.GetValueOrDefault(sessionId) == session) sessions.Remove(sessionId);
+                await Task.Run(session.Dispose);
+                if (connectionActivity.Closed && error is PasswordRejectedException) throw new OperationCanceledException("连接已取消。");
+                throw;
+            }
         }
     }
 
@@ -390,11 +417,8 @@ public sealed partial class WorkspaceController
 
     private bool Disconnect(string sessionId)
     {
-        if (sessions.Remove(sessionId, out var session))
-        {
-            EndSessionActivity(sessionId, "connection.disconnected", "用户主动断开 SSH 连接。");
-            _ = Task.Run(session.Dispose);
-        }
+        EndSessionActivity(sessionId, "connection.disconnected", "用户主动断开 SSH 连接。");
+        if (sessions.Remove(sessionId, out var session)) _ = Task.Run(session.Dispose);
         return true;
     }
 

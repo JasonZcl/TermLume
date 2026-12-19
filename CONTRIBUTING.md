@@ -32,6 +32,12 @@ npm --prefix desktop run test:backend
 
 SSH / SFTP 测试的隔离 Python 环境按根目录 README 配置后运行 `dotnet run --project tests/TermLume.SecurityTests -c Release`。涉及 API、数据库或权限的变更，另运行 `node --test tests/workspace-api.integration.cjs`，并用 `TERMLUME_TEST_DOCKER_IMAGE` 指定构建后的镜像重复验证。测试使用隔离临时目录和可清理的测试身份；不要在常规测试中创建长期保留的业务库。
 
+## 桌面端打包
+
+按主版本号、次版本号、补丁号维护桌面版本。兼容性修复递增补丁号，向后兼容的新功能递增次版本号，不兼容的变更递增主版本号。打包前同步 Windows、共享库、桌面后端、Electron、安装器和界面上的版本号，并更新变更记录。
+
+用 `./tools/Build-Installer.ps1` 构建 Windows 安装包。安装包与同名 `.sha256` 文件直接放在 `artifacts/` 根目录，用版本号区分构建，无需创建日期或功能子目录。
+
 ## 提交范围
 
 提交源码、公开配置样例、版本锁文件、SQL 迁移，以及 `vendor/packages` 中固定来源的 SSH.NET 包和补丁脚本。`.local/`、安装包、编译产物、数据库备份、实际环境文件、日志、私钥和密码配置保留在本地。

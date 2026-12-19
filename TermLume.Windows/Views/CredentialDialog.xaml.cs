@@ -1,5 +1,7 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Input;
+using System.Windows.Media;
 using TermLume.Shared.Services;
 using Localization = TermLume.Shared.Services.Localization;
 
@@ -17,17 +19,22 @@ public sealed partial class CredentialDialog : Window
         return value;
     }
 
-    public CredentialDialog(Window owner, string title, string description, bool privateKey = false)
+    public CredentialDialog(Window owner, string title, string endpoint, bool privateKey = false, bool retry = false)
     {
         InitializeComponent();
         Owner = owner;
         Title = title;
         Icon = owner.Icon;
         Heading.Text = title;
-        var lines = description.Split('\n', 2);
-        Endpoint.Text = lines[0];
+        Endpoint.Text = endpoint;
         SecretLabel.Text = Localization.Text(privateKey ? "私钥解锁口令" : "SSH 登录密码");
-        InputHint.Text = Localization.Text(lines.Length > 1 ? lines[1] : "输入本次连接使用的密码。");
+        if (retry && !privateKey)
+        {
+            InputHint.Text = Localization.Text("服务器拒绝了密码，请重新输入。");
+            InputHint.Foreground = Brushes.LightSalmon;
+        }
+        else InputHint.Text = Localization.Text(privateKey ? "请输入私钥口令；未加密的私钥可留空。" : "请输入 SSH 登录密码。");
+        AutomationProperties.SetHelpText(SecretInput, InputHint.Text);
         ConnectButton.Click += (_, _) => { Secret = SecretInput.Password; DialogResult = true; };
         Loaded += (_, _) => { SecretInput.Focus(); UpdateCapsLock(); };
         Activated += (_, _) => UpdateCapsLock();

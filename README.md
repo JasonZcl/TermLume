@@ -4,7 +4,7 @@ TermLume 是一款支持 Windows 与 macOS 的 SSH / SFTP 桌面客户端，提�
 
 | 组件 | 版本 / 技术 | 职责 |
 | --- | --- | --- |
-| 桌面客户端 | 0.9.0；Windows WPF / macOS Electron | SSH / SFTP、本机凭据与信任、工作区界面和离线草稿 |
+| 桌面客户端 | 0.9.1；Windows WPF / macOS Electron | SSH / SFTP、本机凭据与信任、工作区界面和离线草稿 |
 | 工作区 API | 0.9.0；ABP Framework 10.7.1 / .NET 11 | 业务权限、配置同步、团队协作和服务端审计 |
 | PostgreSQL | 独立 `termlume` 业务库 | 保存所有账号和工作区的业务数据，通过 RLS 隔离 |
 | Aegis-IAM | 同级目录中的独立项目 | 登录、会话、令牌签发与撤销 |
@@ -17,7 +17,7 @@ SSH / SFTP 由桌面端直接连接目标服务器；工作区 API 负责业务�
 
 启动后必须先通过 Aegis-IAM 登录，才能使用工作空间。当前分发配置使用正式 IAM `https://iam.leisora.icu`、工作区 API `https://termlume.leisora.icu` 和公共客户端 `termlume-desktop`，回调地址为 `http://127.0.0.1:47831/callback/`，允许 `openid profile email offline_access`。正式服务器的 DNS、HTTPS、IAM 客户端登记和已有 Docker 数据库接入步骤见 [正式部署](docs/production.md)；协议与会话说明见 [Aegis-IAM 对接](docs/aegis-iam.md)。
 
-桌面端当前版本为 **0.9.0**，本地安装包为 `artifacts/TermLume-0.9.0-win-x64-Setup.exe`，校验值见同目录 `.sha256` 文件。桌面端变更见 [变更记录](CHANGELOG.md)。工作区服务端已迁移至 **ABP Framework，版本 0.9.0**，兼容此桌面端，见 [服务端更新说明](docs/releases/0.9.0.md)。本地构建尚未上传 GitHub Releases。
+桌面端当前版本为 **0.9.1**，本地安装包为 `artifacts/TermLume-0.9.1-win-x64-Setup.exe`，校验值见同目录 `.sha256` 文件。桌面端变更见 [变更记录](CHANGELOG.md)。工作区服务端已迁移至 **ABP Framework，版本 0.9.0**，兼容此桌面端，见 [服务端更新说明](docs/releases/0.9.0.md)。本地构建尚未上传 GitHub Releases。
 
 ## 正式环境部署
 
@@ -44,19 +44,19 @@ Invoke-RestMethod http://127.0.0.1:18741/healthz
 
 ### 下载安装包（Windows）
 
-v0.9.0 包含账号切换与页面回调的安全修复，保留 0.8.0 的 PostgreSQL 工作区与协作功能，支持从旧版升级并保留个人数据。当前源码构建使用正式 IAM 和工作区 API 地址；正式 API 上线并完成客户端登记后即可使用。本机测试的地址覆盖方法见 [开发联调](docs/postgresql.md)。
+v0.9.1 支持在 SSH 和 SFTP 密码被拒绝后重新输入，修复部分场景下重启应用需要重新授权的问题。运行新版安装包即可升级并保留个人数据。当前源码构建使用正式 IAM 和工作区 API 地址；正式 API 上线并完成客户端登记后即可使用。本机测试的地址覆盖方法见 [开发联调](docs/postgresql.md)。
 
 | 项目 | 说明 |
 | --- | --- |
-| 当前版本 | v0.9.0 |
+| 当前版本 | v0.9.1 |
 | 下载位置 | [GitHub Releases → Assets](https://github.com/JasonZcl/TermLume/releases) |
-| 安装包文件名 | `TermLume-0.9.0-win-x64-Setup.exe` |
+| 安装包文件名 | `TermLume-0.9.1-win-x64-Setup.exe` |
 | 安装包大小 | 以安装包文件属性为准 |
 | 目标平台 | Windows 10 / 11，win-x64 安装包 |
 | .NET 环境 | 已内置，不需要另外安装 .NET Runtime 或 SDK |
 | WebView2 环境 | 已安装则复用；缺少时需要联网安装 Microsoft 官方运行时 |
 
-1. 本地测试使用 `artifacts/TermLume-0.9.0-win-x64-Setup.exe`；正式发布后可从 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 对应版本 **Assets** 下载。`Source code (zip)` / `Source code (tar.gz)` 是源码，不是安装包。
+1. 本地测试使用 `artifacts/TermLume-0.9.1-win-x64-Setup.exe`；正式发布后可从 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 对应版本 **Assets** 下载。`Source code (zip)` / `Source code (tar.gz)` 是源码，不是安装包。
 2. 保存远端工作并正常退出旧版 TermLume，然后双击安装包，选择简体中文或 English，按提示安装。
 3. 安装完成后，从开始菜单打开 TermLume；安装器默认不自动启动应用。初始程序目录为 `%LOCALAPPDATA%\Programs\TermLume`，也可以在安装时修改。
 4. 升级时直接运行新安装包，无需手动卸载；安装器会先静默卸载已登记的旧版程序，再安装新版本。主机、分组、语言、快捷键、已知主机、日志和缓存保存在独立的 `%LOCALAPPDATA%\TermLume`，自动卸载始终保留这些数据。
@@ -65,12 +65,12 @@ v0.9.0 包含账号切换与页面回调的安全修复，保留 0.8.0 的 Postg
 
 ### 校验安装包
 
-v0.9.0 的 SHA-256 随安装包输出在 `.exe.sha256` 文件中，每次重新构建后均重新生成。
+v0.9.1 的 SHA-256 随安装包输出在 `.exe.sha256` 文件中，每次重新构建后均重新生成。
 
 在下载的安装包所在目录打开 PowerShell，运行以下命令，将输出的 `Hash` 与对应版本的校验值比较（大小写不影响比较）：
 
 ```powershell
-Get-FileHash -LiteralPath ./TermLume-0.9.0-win-x64-Setup.exe -Algorithm SHA256
+Get-FileHash -LiteralPath ./TermLume-0.9.1-win-x64-Setup.exe -Algorithm SHA256
 ```
 
 应用和安装包目前未使用代码签名证书，Windows 可能提示发布者未知。校验值用于核对文件完整性，不能代替发布者数字签名。
@@ -84,6 +84,7 @@ Get-FileHash -LiteralPath ./TermLume-0.9.0-win-x64-Setup.exe -Algorithm SHA256
 - 独立新建分组，支持空分组并自动保存；在分组内添加主机自动归组，旧版主机分组自动保留。
 - 快速地址填写：`user@example.com:22`、`root@[::1]:2222`，确认配置后保存并连接。
 - SSH 密码认证、私钥认证（支持私钥口令），凭据每次连接时询问，不保存到磁盘。
+- SSH 和 SFTP 密码被拒绝后，如果服务器仍允许密码登录，原生窗口会提示重新输入。每次连接最多手动输入 3 次，按 Esc 可取消。服务器只允许公钥时，请在主机设置中改用私钥认证。
 - 多标签交互式 PTY 终端，支持 ANSI、UTF-8、终端大小同步、远端全屏应用及滚动历史；最多 12 个标签。
 - SFTP 双栏文件管理：默认显示「此电脑」的全部磁盘，双击磁盘后浏览文件夹，也可手动选择文件夹；支持远端浏览、路径跳转、上级目录、名称筛选及隐藏文件开关；与 SSH 终端独立连接，复用主机配置、认证方式和已知主机指纹校验。
 - 多文件上传 / 下载、传输队列、字节进度及取消；远端新建文件夹、重命名、经确认删除普通文件或空目录。同名文件不覆盖，普通文件使用临时文件完成后提交。
@@ -107,8 +108,8 @@ Get-FileHash -LiteralPath ./TermLume-0.9.0-win-x64-Setup.exe -Algorithm SHA256
 
 | 设备 | 构建命令（在 `desktop` 目录中） | 生成文件 |
 | --- | --- | --- |
-| Apple Silicon | `npm run dist:mac:arm64` | `TermLume-0.9.0-macOS-arm64.dmg` / `.zip` |
-| Intel | `npm run dist:mac:x64` | `TermLume-0.9.0-macOS-x64.dmg` / `.zip` |
+| Apple Silicon | `npm run dist:mac:arm64` | `TermLume-0.9.1-macOS-arm64.dmg` / `.zip` |
+| Intel | `npm run dist:mac:x64` | `TermLume-0.9.1-macOS-x64.dmg` / `.zip` |
 
 - **安装与升级**：打开 DMG，将 `TermLume.app` 拖入「应用程序」。更新前正常退出旧版本，再替换应用；个人配置放在独立目录，不随 `.app` 覆盖。内置 .NET 后端，使用者无需另外安装 .NET 或 WebView2。
 - **界面与操作**：保留主机、分组、命令片段、已知主机、日志、中英文切换与 SSH / SFTP 功能；使用 macOS 红黄绿窗口按钮、可缩放窗口、原生文件选择框及独立密码弹窗。可从 Finder 拖入普通文件上传，双栏间拖放上传 / 下载；不支持从远端面板直接拖出到 Finder。
@@ -146,12 +147,12 @@ dotnet run --project TermLume.Windows
 发布框架依赖版。目标设备需要 .NET 11 Desktop Runtime（11.0.1 或更新补丁）和 WebView2 Runtime。
 
 ```powershell
-dotnet publish TermLume.Windows/TermLume.Windows.csproj -c Release -r win-x64 --self-contained false -o "$env:TEMP/TermLume-framework-dependent-v0.7.1"
+dotnet publish TermLume.Windows/TermLume.Windows.csproj -c Release -r win-x64 --self-contained false -o "$env:TEMP/TermLume-framework-dependent-v0.9.1"
 ```
 
 ## Windows 安装包
 
-运行本地 `artifacts/TermLume-0.9.0-win-x64-Setup.exe`，或在正式发布后从 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 下载对应安装包，再双击安装。支持简体中文 / English 安装及卸载界面，默认仅为当前 Windows 用户安装，无需管理员权限；可选桌面快捷方式，也可从开始菜单打开。安装包内置 .NET，目标电脑无需另外安装 .NET Desktop Runtime。缺少 WebView2 Runtime 时，安装器使用带 Microsoft 数字签名的官方引导程序联网安装；离线电脑请提前安装 WebView2 Evergreen Runtime。运行时安装失败会中止应用安装，不继续更新程序文件。不自动启动应用，避免意外创建连接。
+运行本地 `artifacts/TermLume-0.9.1-win-x64-Setup.exe`，或在正式发布后从 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 下载对应安装包，再双击安装。支持简体中文 / English 安装及卸载界面，默认仅为当前 Windows 用户安装，无需管理员权限；可选桌面快捷方式，也可从开始菜单打开。安装包内置 .NET，目标电脑无需另外安装 .NET Desktop Runtime。缺少 WebView2 Runtime 时，安装器使用带 Microsoft 数字签名的官方引导程序联网安装；离线电脑请提前安装 WebView2 Evergreen Runtime。运行时安装失败会中止应用安装，不继续更新程序文件。不自动启动应用，避免意外创建连接。
 
 - **升级 / 重装**：直接运行新安装包，无需手动卸载。安装器按固定产品标识识别当前用户已登记的旧版，先检查运行状态、路径、版本和 WebView2 前置条件，再使用旧版自己的卸载器静默移除程序文件，最后安装新版本。自动卸载始终保留个人数据，旧版卸载失败或卸载器缺失时停止安装；也支持选择新程序目录，旧目录内非安装器创建的文件会保留。主机、分组、设置、信任记录、日志和缓存仍保存在 `%LOCALAPPDATA%\TermLume`，不会覆盖或初始化。阻止降级，包括通过更改安装目录绕过版本检查。只处理当前用户已登记的同一产品，不搜索或删除其他账号、便携副本及下载的旧安装包。新文件安装阶段失败不会自动恢复已卸载的旧版程序，可修复问题后重新运行同版或更新安装包；个人数据继续保留。
 - **先关闭应用**：安装 / 卸载前请保存远端工作并正常退出 TermLume。检测到运行中的实例会要求先关闭，不强制结束 SSH 会话、不自动重启应用。
@@ -167,7 +168,7 @@ dotnet publish TermLume.Windows/TermLume.Windows.csproj -c Release -r win-x64 --
 ./tools/Build-Installer.ps1
 ```
 
-安装包统一按 `TermLume-<版本>-win-x64-Setup.exe` 命名，并在同目录生成 `.sha256` 校验文件。发布目录中的 `aegis-iam.json` 会与仓库配置逐字节核对。
+安装包统一按 `TermLume-<版本>-win-x64-Setup.exe` 命名，直接输出到 `artifacts/` 根目录，并在同目录生成 `.sha256` 校验文件。发布目录中的 `aegis-iam.json` 会与仓库配置逐字节核对。
 
 脚本在系统临时目录生成自包含 win-x64 发布文件，校验 WebView2 引导程序的 Microsoft 签名，并核对内置 .NET / WPF 运行时是否与 11.0.1 基线一致。`artifacts` 存放 EXE 安装包和 SHA-256 校验文件。应用与安装包当前未使用商业代码签名证书，Windows SmartScreen 可能提示发布者未知。分发时请同时提供 SHA-256 校验值。更新自包含运行时需要重新打包。
 

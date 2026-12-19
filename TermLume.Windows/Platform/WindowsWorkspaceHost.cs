@@ -58,9 +58,9 @@ internal sealed class WindowsWorkspaceHost(Window owner, Action<object> send) : 
 
     private string? RequestSecret(JsonElement request)
     {
-        var key = request.GetProperty("key").GetBoolean();
         var dialog = new CredentialDialog(owner, request.GetProperty("title").GetString()!,
-            request.GetProperty("endpoint").GetString() + "\n" + (key ? "请输入私钥口令；未加密的私钥可留空。" : "请输入 SSH 登录密码。"), key);
+            request.GetProperty("endpoint").GetString()!, request.GetProperty("key").GetBoolean(),
+            request.TryGetProperty("retry", out var retry) && retry.GetBoolean());
         return dialog.ShowDialog() == true ? dialog.TakeSecret() : null;
     }
 

@@ -5,6 +5,9 @@ using TermLume.Shared.Models;
 
 namespace TermLume.Shared.Services;
 
+internal sealed class PasswordRejectedException(SshAuthenticationException cause)
+    : SshAuthenticationException("服务器拒绝了密码，请重新输入。", cause);
+
 /// <summary>供 SSH 与 SFTP 共用的一次性认证资源；连接结束后由会话统一释放。</summary>
 public sealed class SshAuthentication : IDisposable
 {
@@ -21,6 +24,22 @@ public sealed class SshAuthentication : IDisposable
         }
         else method = new PasswordAuthenticationMethod(host.Username, secret);
         Connection = new ConnectionInfo(host.Address, host.Port, host.Username, method) { Timeout = TimeSpan.FromSeconds(20) };
+    }
+
+    internal async Task ConnectAsync(BaseClient client, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Run(() => client.ConnectAsync(cancellationToken), cancellationToken).ConfigureAwait(false);
+        }
+        catch (SshAuthenticationException error) when (method is PasswordAuthenticationMethod)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            // 只在服务器拒绝这次输入后仍允许密码认证时重试，不根据英文异常文本猜测。
+            if (method.AllowedAuthentications?.Contains(method.Name) == true)
+                throw new PasswordRejectedException(error);
+            throw new SshAuthenticationException("服务器未接受密码认证，请检查用户名和服务器允许的登录方式。", error);
+        }
     }
 
     public void Dispose()

@@ -32,7 +32,7 @@ public sealed class SftpSession : IDisposable
     /// <summary>后台启动建连，让原生工作区线程仍可处理服务器身份确认。</summary>
     public async Task<FileListing> ConnectAsync()
     {
-        await Task.Run(() => client.ConnectAsync(lifetime.Token), lifetime.Token).ConfigureAwait(false);
+        await authentication.ConnectAsync(client, lifetime.Token).ConfigureAwait(false);
         return await ListAsync(".").ConfigureAwait(false);
     }
 

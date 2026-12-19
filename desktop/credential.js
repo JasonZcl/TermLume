@@ -10,6 +10,12 @@
   element('title').textContent = data.title;
   element('description').textContent = exit ? text('退出将断开所有连接并取消未完成的传输，工作空间配置会保留。', 'Quitting disconnects sessions and cancels unfinished transfers. Your saved workspace is kept.') : data.endpoint;
   element('label').textContent = data.key ? text('私钥口令', 'Private key passphrase') : text('登录密码', 'Login password');
+  if (!exit && !data.key && data.retry === true) {
+    const warning = document.createElement('span');
+    warning.className = 'password-retry';
+    warning.textContent = text('服务器拒绝了密码，请重新输入。', 'The server rejected the password. Please try again.');
+    element('label').append(warning);
+  }
   element('secret').placeholder = data.key ? text('未加密私钥可留空', 'Leave empty for an unencrypted key') : text('输入 SSH 登录密码', 'Enter your SSH password');
   element('privacy').textContent = text('仅用于此次连接，密码和口令不会保存到磁盘。', 'Used for this connection only. Passwords are never saved to disk.');
   const capsLock = document.createElement('span');

@@ -13,6 +13,8 @@ logging.getLogger("paramiko").setLevel(logging.CRITICAL)
 root = Path(sys.argv[1]).resolve()
 remote = root / "remote"
 remote.mkdir()
+password_checks = root / "password-checks.bin"
+password_checks.touch()
 host_key = paramiko.RSAKey.generate(2048)
 host_key.write_private_key_file(str(root / "client.key"))
 host_key.write_private_key_file(str(root / "client-encrypted.key"), password="synthetic-passphrase")
@@ -76,10 +78,17 @@ class FixtureServer(paramiko.ServerInterface):
         self.ready = threading.Event()
 
     def check_auth_password(self, username, password):
+        # 只计数，便于测试确认客户端不会在后台重复提交密码。
+        with password_checks.open("ab") as counter:
+            counter.write(b".")
         self.username = username
+        if username == "publickey-only":
+            return paramiko.AUTH_FAILED
         return paramiko.AUTH_SUCCESSFUL if password == "test-only" else paramiko.AUTH_FAILED
 
     def get_allowed_auths(self, username):
+        if username == "publickey-only":
+            return "publickey"
         return "password,publickey"
 
     def check_auth_publickey(self, username, key):

@@ -126,7 +126,7 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
     const port = Number(fs.readFileSync(path.join(root, 'port.txt'), 'utf8'));
     const events = [];
     const prompts = [];
-    let secret = 'test-only';
+    let credentials = [];
     let exportPath = path.join(root, 'export.json');
     backend = new Backend(executable, dataDirectory, message => {
       events.push(message);
@@ -134,7 +134,10 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
     }, async (operation, payload) => {
       prompts.push({ operation, payload });
       if (operation === 'openBrowser') { await oidc.openBrowser(payload.url); return true; }
-      if (operation === 'credential') return secret;
+      if (operation === 'credential') {
+        const answer = credentials.shift();
+        return typeof answer === 'function' ? answer() : answer ?? null;
+      }
       if (operation === 'trustHost') return true;
       if (operation === 'pickFolder') return root;
       if (operation === 'exportLogs') return exportPath;
@@ -151,23 +154,69 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
     const workspace = await call('workspace');
     assert.equal(workspace.hosts.length, 0);
     await call('saveGroup', { name: 'Synthetic group' });
-    const saved = await call('saveHost', { name: 'Loopback only', address: '127.0.0.1', port, username: 'echo', authType: 'password', group: 'Synthetic group', note: '', privateKeyPath: '' });
-    const hostId = saved.hosts[0].id;
-    secret = null;
-    const cancelled = await backend.request({ id: 'cancel', op: 'connect', payload: { hostId, sessionId: crypto.randomUUID() } });
+    const profile = { name: 'Loopback only', address: '127.0.0.1', port, username: 'echo', authType: 'password', group: 'Synthetic group', note: '', privateKeyPath: '' };
+    const host = (await call('saveHost', profile)).hosts[0];
+    const hostId = host.id;
+    const restricted = (await call('saveHost', { ...profile, name: 'Key only', username: 'publickey-only' })).hosts.find(item => item.username === 'publickey-only');
+    const passwordChecks = () => fs.statSync(path.join(root, 'password-checks.bin')).size;
+    const connect = async (op, answers, { target = host, sessionId = crypto.randomUUID(), checks = answers.filter(value => value !== null).length } = {}) => {
+      const start = prompts.length;
+      const before = passwordChecks();
+      credentials = [...answers];
+      const payload = op === 'connect' ? { hostId: target.id, sessionId, columns: 80, rows: 24 } : { hostId: target.id };
+      const reply = await backend.request({ id: crypto.randomUUID(), op, payload });
+      const dialogs = prompts.slice(start).filter(prompt => prompt.operation === 'credential').map(prompt => prompt.payload);
+      assert.deepEqual(dialogs.map(dialog => dialog.retry), answers.map((_, index) => index > 0));
+      assert.ok(dialogs.every(dialog => dialog.key === false && dialog.endpoint === `${target.username}@127.0.0.1:${port}`));
+      assert.doesNotMatch(JSON.stringify(dialogs), /test-only|wrong-password/);
+      assert.equal(passwordChecks() - before, checks);
+      return reply;
+    };
+    const cancelled = await connect('connect', [null]);
     assert.equal(cancelled.ok, false);
     assert.deepEqual(await call('status'), { ssh: 0, sftp: 0, transfers: 0 });
-    secret = 'test-only';
+    // 每次重试都应重新询问凭据。取消或达到上限后不得保留半开的会话。
+    for (const op of ['connect', 'sftpConnect']) {
+      const aborted = await connect(op, ['wrong-password', null]);
+      assert.equal(aborted.ok, false);
+      assert.match(aborted.error, /取消/);
+      assert.deepEqual(await call('status'), { ssh: 0, sftp: 0, transfers: 0 });
+      const failed = await connect(op, Array(3).fill('wrong-password'));
+      assert.equal(failed.ok, false);
+      assert.match(failed.error, /密码认证连续失败 3 次/);
+      assert.doesNotMatch(failed.error, /Permission denied|wrong-password/);
+      assert.deepEqual(await call('status'), { ssh: 0, sftp: 0, transfers: 0 });
+      const unsupported = await connect(op, ['test-only'], { target: restricted, checks: 0 });
+      assert.equal(unsupported.ok, false);
+      assert.match(unsupported.error, /服务器未接受密码认证/);
+      assert.deepEqual(await call('status'), { ssh: 0, sftp: 0, transfers: 0 });
+    }
+    await call('deleteHost', { id: restricted.id });
+    // 关闭原标签后，即使重试对话框稍晚才返回正确密码，也不能建立连接。
+    const pendingId = crypto.randomUUID();
+    const interrupted = await connect('connect', ['wrong-password', async () => {
+      await call('disconnect', { sessionId: pendingId });
+      return 'test-only';
+    }], { sessionId: pendingId, checks: 1 });
+    assert.equal(interrupted.ok, false);
+    assert.match(interrupted.error, /取消/);
+    assert.deepEqual(await call('status'), { ssh: 0, sftp: 0, transfers: 0 });
+    assert.ok(!events.some(event => ['connected', 'ended', 'sftpEnded'].includes(event.type)));
     const sessionId = crypto.randomUUID();
-    await call('connect', { hostId, sessionId, columns: 80, rows: 24 });
-    assert.ok(events.some(event => event.type === 'connected' && event.sessionId === sessionId));
+    const ssh = await connect('connect', ['wrong-password', 'test-only'], { sessionId });
+    assert.equal(ssh.ok, true, ssh.error);
+    assert.deepEqual(events.filter(event => event.sessionId === sessionId).map(event => event.type), ['connected']);
     assert.ok(prompts.some(prompt => prompt.operation === 'trustHost' && prompt.payload.message.includes('SHA256:')));
     await call('input', { sessionId, data: 'finish\n' });
     await until(() => events.some(event => event.type === 'ended' && event.sessionId === sessionId));
     assert.equal((await call('knownHosts')).length, 1);
     assert.equal((await call('sftpDefaultLocal')).computer, true);
     await call('sftpPickLocal');
-    const sftp = await call('sftpConnect', { hostId });
+    const retried = await connect('sftpConnect', ['wrong-password', 'wrong-password', 'test-only']);
+    assert.equal(retried.ok, true, retried.error);
+    const sftp = retried.result;
+    assert.ok(!events.some(event => event.type === 'sftpEnded'));
+    assert.equal(prompts.filter(prompt => prompt.operation === 'trustHost').length, 1);
     const source = path.join(root, 'source.txt');
     fs.writeFileSync(source, 'Finder 拖放 → SFTP ✓');
     const invalidPaths = await backend.request({ id: 'invalid-paths', op: 'sftpDropUpload', payload: { sessionId: sftp.sessionId, path: '/' } }, 42);
@@ -217,7 +266,7 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
     assert.equal((await backend.request({ id: 'after-logout', op: 'workspace', payload: {} })).errorCode, 'authentication_required');
     await backend.close();
     await until(() => backend.stopped);
-    for (const name of ['workspace.json', 'activity-log.json']) assert.ok(!fs.readFileSync(path.join(scopedDirectory, name), 'utf8').includes('test-only'));
+    for (const name of ['workspace.json', 'activity-log.json']) assert.doesNotMatch(fs.readFileSync(path.join(scopedDirectory, name), 'utf8'), /test-only|wrong-password/);
     backend = new Backend(executable, dataDirectory, () => {}, async (operation, payload) => { if (operation === 'openBrowser') { await oidc.openBrowser(payload.url); return true; } return null; }, () => {});
     assert.equal((await call('authStatus')).authentication.isAuthenticated, false);
     await call('authLogin');

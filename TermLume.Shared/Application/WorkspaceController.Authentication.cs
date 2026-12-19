@@ -116,7 +116,7 @@ public sealed partial class WorkspaceController
         foreach (var job in transferJobs.Values) job.Cancellation.Cancel();
         var ssh = sessions.Values.ToArray();
         var sftp = sftpSessions.Values.ToArray();
-        foreach (var id in sessions.Keys.ToArray()) EndSessionActivity(id, "connection.disconnected", "账号已退出或授权失效，SSH 连接已关闭。");
+        foreach (var id in sessionActivity.Keys.ToArray()) EndSessionActivity(id, "connection.disconnected", "账号已退出或授权失效，SSH 连接已关闭。");
         sessions.Clear();
         sftpSessions.Clear();
         localFiles = null;

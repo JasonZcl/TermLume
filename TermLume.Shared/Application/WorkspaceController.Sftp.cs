@@ -90,39 +90,55 @@ public sealed partial class WorkspaceController
         if (sftpSessions.Count >= 4) throw new InvalidOperationException("最多同时打开 4 个 SFTP 连接。");
         var host = GetHost(payload.GetProperty("hostId").GetString()!);
         var id = Guid.NewGuid().ToString("N");
-        var secret = await RequestSecretAsync(host, true);
-        RequireAuthenticationGeneration(generation);
-        if (secret is null)
-        {
-            Record("sftp.cancelled", "用户取消 SFTP 认证。", host, id, level: "warning");
-            throw new OperationCanceledException("已取消 SFTP 连接。");
-        }
-        if (shuttingDown || sftpSessions.Count >= 4) throw new OperationCanceledException("连接已取消或会话数量已达上限。");
         Record("sftp.connecting", "开始建立 SFTP 连接。", host, id);
-        SftpSession? session = null;
         try
         {
-            session = new SftpSession(host, secret, key => VerifyHostKey(host, key, id, generation));
+            return await ConnectWithCredentialsAsync(host, generation, true, ConnectAttemptAsync);
+        }
+        catch (OperationCanceledException)
+        {
+            if (!shuttingDown && generation == CurrentGeneration)
+                Record("sftp.cancelled", "用户取消 SFTP 认证。", host, id, level: "warning");
+            throw;
+        }
+        catch
+        {
+            if (!shuttingDown && generation == CurrentGeneration)
+                Record("sftp.failed", "SFTP 连接失败或已取消，请检查凭据、服务器 SFTP 支持及网络。", host, id, level: "error");
+            throw;
+        }
+
+        async Task<object> ConnectAttemptAsync(string secret)
+        {
+            if (sftpSessions.Count >= 4) throw new OperationCanceledException("连接已取消或会话数量已达上限。");
+            var session = new SftpSession(host, secret, key => VerifyHostKey(host, key, id, generation));
+            var connected = false;
+            var ended = false;
             session.Ended += () => Dispatcher.BeginInvoke(() =>
             {
-                if (shuttingDown || !sftpSessions.ContainsKey(id)) return;
+                ended = true;
+                if (shuttingDown || !connected || sftpSessions.GetValueOrDefault(id) != session) return;
                 DisconnectSftp(id);
                 Record("sftp.connectionLost", "SFTP 连接意外断开，未完成的传输已取消。", host, id, level: "error");
                 Post(new { type = "sftpEnded", sessionId = id, error = "SFTP 连接已断开，请重新连接。" });
             });
             sftpSessions.Add(id, session);
-            var listing = await session.ConnectAsync();
-            RequireAuthenticationGeneration(generation);
-            if (shuttingDown || !sftpSessions.ContainsKey(id)) throw new OperationCanceledException();
-            Record("sftp.connected", "SFTP 连接成功。", host, id);
-            return new { sessionId = id, hostId = host.Id, listing };
-        }
-        catch
-        {
-            sftpSessions.Remove(id);
-            session?.Dispose();
-            Record("sftp.failed", "SFTP 连接失败或已取消，请检查凭据、服务器 SFTP 支持及网络。", host, id, level: "error");
-            throw;
+            try
+            {
+                var listing = await session.ConnectAsync();
+                RequireAuthenticationGeneration(generation);
+                if (ended) throw new IOException("SFTP 连接已断开，请重新连接。");
+                if (sftpSessions.GetValueOrDefault(id) != session) throw new OperationCanceledException();
+                connected = true;
+                Record("sftp.connected", "SFTP 连接成功。", host, id);
+                return new { sessionId = id, hostId = host.Id, listing };
+            }
+            catch
+            {
+                if (sftpSessions.GetValueOrDefault(id) == session) sftpSessions.Remove(id);
+                session.Dispose();
+                throw;
+            }
         }
     }
 

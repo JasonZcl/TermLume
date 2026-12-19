@@ -36,7 +36,7 @@ public sealed class SshSession : IDisposable
     /// <summary>后台启动建连，避免同步握手或清理路径阻塞工作区的主机指纹确认调度。</summary>
     public async Task ConnectAsync(uint columns, uint rows)
     {
-        await Task.Run(() => client.ConnectAsync(lifetime.Token), lifetime.Token).ConfigureAwait(false);
+        await authentication.ConnectAsync(client, lifetime.Token).ConfigureAwait(false);
         lifetime.Token.ThrowIfCancellationRequested();
         var stream = await Task.Run(() => client.CreateShellStream("xterm-256color", columns, rows, 0, 0, 65536), lifetime.Token).ConfigureAwait(false);
         shell = stream;
