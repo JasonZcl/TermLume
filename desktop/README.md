@@ -61,4 +61,4 @@ Windows 上可执行上述隔离测试，并交叉发布 `osx-arm64` / `osx-x64`
 
 Electron 使用 45.6.2，electron-builder 使用 26.18.1。构建依赖通过 override 固定 `tar` 8.1.5、`minimatch` 11.0.12、`@electron/asar` 4.3.4 和 `@electron/universal` 3.0.6。Windows Squirrel 构建依赖仍间接使用 `glob` 7.2.3，`npm audit` 将这一个中危公告及相关依赖链计为 8 项。TermLume 的目标为 macOS DMG / ZIP，Windows 安装包使用 Inno Setup。[glob 公告](https://github.com/isaacs/node-glob/security/advisories/GHSA-c6wh-w8c3-cv3g)
 
-目前不包含自动更新、SSH 密码的系统钥匙串保存或自动发布 Release；Windows 安装器仍负责 Windows 的卸载数据保留选项。Aegis-IAM 刷新凭据使用系统凭据存储。
+「设置 → 关于」支持自动或手动检查 GitHub 正式版。更新检查按运行架构选择 DMG 或 ZIP，点击下载会打开系统浏览器。安装和发布均需手动完成，见[发布说明](../docs/production.md#只发布桌面客户端)。连接设置只保存在本机，重连时仍需确认凭据。系统钥匙串用于 Aegis-IAM 刷新凭据，不保存 SSH 密码。

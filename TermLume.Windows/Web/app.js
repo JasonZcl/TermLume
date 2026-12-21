@@ -128,16 +128,8 @@ document.addEventListener('click', async event => {
       case 'session': showSession(id); break;
       case 'closeSession': await closeSession(id); break;
       case 'clearTerminal': sessions.get(activeSession)?.terminal.clear(); break;
-      case 'disconnect':
-        if (await confirmAction(t('断开 SSH 连接？'), t('终端输出将保留，远端运行的任务可能被终止。'))) {
-          const session = sessions.get(activeSession);
-          await request('disconnect', { sessionId: activeSession });
-          session.status = 'closed';
-          session.terminal.writeln(t('\r\n\x1b[90m[已手动断开连接]\x1b[0m'));
-          renderTabs(); updateTerminalToolbar(); updateFooter();
-        }
-        break;
-      case 'reconnect': { const hostId = sessions.get(activeSession)?.host.id; if (hostId) await connectHost(hostId); break; }
+      case 'disconnect': case 'cancelReconnect': await disconnectSession(activeSession); break;
+      case 'reconnect': await reconnectSession(activeSession); break;
       case 'newSnippet': openSnippetEditor(); break;
       case 'toggleSnippets': toggleSnippets(); break;
       case 'closeSnippets': toggleSnippets(false); break;
@@ -197,8 +189,14 @@ function request(op, payload = {}, additionalObjects = null) {
   return new Promise((resolve, reject) => {
     // 超时只结束页面等待，不代表原生连接或传输已取消；取消须发送相应操作。
     const longRunning = ['connect', 'exportLogs', 'exportWorkspace', 'importWorkspace', 'adoptTrustReference', 'authLogin'].includes(op) || op.startsWith('sftp');
-    const timeoutMs = longRunning ? 600000 : op === 'authStatus' ? 90000 : 30000;
-    const timeout = setTimeout(() => { pending.delete(id); reject(new Error(t('操作等待超时，请检查连接状态。'))); }, timeoutMs);
+    // SFTP 连接还包含首次列目录。为三次手动认证和目录读取的最长超时留出余量。
+    const timeoutMs = op === 'sftpConnect' ? 900000 : longRunning ? 600000 : op === 'authStatus' ? 90000 : 30000;
+    const timeout = setTimeout(() => {
+      pending.delete(id);
+      if (op === 'connect' && sessions.has(payload.sessionId))
+        request('disconnect', { sessionId: payload.sessionId }).catch(() => {});
+      reject(new Error(t('操作等待超时，请检查连接状态。')));
+    }, timeoutMs);
     pending.set(id, { resolve, reject, timeout, generation: authenticationGeneration, op });
     try {
       if (additionalObjects) {
@@ -252,24 +250,31 @@ bridge?.addEventListener('message', event => {
       if (message.errorCode === 'authentication_required' && callback.generation === authenticationGeneration) {
         receiveAuthentication({ ...authenticationState, isAuthenticated: false, user: null, expiresAt: null });
       }
-      callback.reject(new Error(message.error));
+      callback.reject(Object.assign(new Error(message.error), { retryable: message.retryable === true }));
     }
   } else if (message.type === 'output') {
     // 在 xterm.js 完成写入后确认，配合原生读取线程形成输出背压。
-    sessions.get(message.sessionId)?.terminal.write(message.data, () => request('ack', { sessionId: message.sessionId }).catch(() => {}));
+    const session = sessions.get(message.sessionId);
+    if (session?.status === 'connected') session.terminal.write(message.data, () => {
+      if (sessions.get(message.sessionId) === session && session.status === 'connected')
+        request('ack', { sessionId: message.sessionId }).catch(() => {});
+    });
   } else if (message.type === 'connected') {
     const session = sessions.get(message.sessionId);
-    if (session) {
+    if (session?.status === 'connecting' && !session.stopping) {
       session.status = 'connected';
+      session.connectedAt = performance.now();
       renderTabs(); updateTerminalToolbar(); updateFooter();
     }
   } else if (message.type === 'ended') {
     const session = sessions.get(message.sessionId);
-    if (!session) return;
+    if (!session || session.status === 'closed') return;
     session.status = 'closed';
+    if (session.connectedAt != null && performance.now() - session.connectedAt >= 30000) session.attempt = 0;
+    resetTerminalModes(session);
     session.terminal.write(msg`\r\n\x1b[90m[连接已关闭${message.error ? ': ' + t(message.error) : ''}]\x1b[0m\r\n`);
-    renderTabs(); updateTerminalToolbar(); updateFooter();
-    if (!activeSession) renderPage();
+    if (message.retryable === true) scheduleReconnect(session);
+    updateConnectionUi();
   }
 });
 
@@ -288,6 +293,10 @@ function viewLabel() {
 
 function refreshWorkspace(value) {
   workspace = value;
+  for (const session of sessions.values()) {
+    if (session.retry && !sameConnectionTarget(session.host, workspace.hosts.find(item => item.id === session.host.id)))
+      cancelReconnect(session);
+  }
   applyPreferences();
   renderSidebar();
   renderSnippetPanel();
@@ -310,7 +319,7 @@ function renderSidebar() {
 }
 
 function renderTabs() {
-  $('#tabbar').innerHTML = ui`<button class="tab workspace-tab ${activeSession ? '' : 'active'}" role="tab" aria-selected="${!activeSession}" data-action="home"><img src="favicon.svg" alt="" class="workspace-tab-icon"><span class="tab-name">工作空间</span>${icon('chevron')}</button>` + [...sessions.entries()].map(([id, session]) => ui`<div class="tab ${activeSession === id ? 'active' : ''}" role="tab" tabindex="0" aria-selected="${activeSession === id}" data-action="session" data-id="${id}" data-status="${session.status}"><span class="status-dot"></span><span class="tab-name">${escapeHtml(session.host.name)}</span><button class="icon-button" data-action="closeSession" data-id="${id}" title="关闭会话" aria-label="关闭 ${escapeHtml(session.host.name)}">${icon('close')}</button></div>`).join('');
+  $('#tabbar').innerHTML = ui`<button class="tab workspace-tab ${activeSession ? '' : 'active'}" role="tab" aria-selected="${!activeSession}" data-action="home"><img src="favicon.svg" alt="" class="workspace-tab-icon"><span class="tab-name">工作空间</span>${icon('chevron')}</button>` + [...sessions.entries()].map(([id, session]) => ui`<div class="tab ${activeSession === id ? 'active' : ''}" role="tab" tabindex="0" aria-selected="${activeSession === id}" data-action="session" data-id="${id}" data-status="${session.retry ? 'retrying' : session.status}"><span class="status-dot"></span><span class="tab-name">${escapeHtml(session.host.name)}</span><button class="icon-button" data-action="closeSession" data-id="${id}" title="关闭会话" aria-label="关闭 ${escapeHtml(session.host.name)}">${icon('close')}</button></div>`).join('');
 }
 
 function updateFooter() {
@@ -410,6 +419,65 @@ function terminalTheme() {
   return workspace.preferences.terminalTheme === 'nord' ? { background: '#2e3440', foreground: '#d8dee9', cursor: '#88c0d0', selectionBackground: '#4c566a', black: '#3b4252', red: '#bf616a', green: '#a3be8c', yellow: '#ebcb8b', blue: '#81a1c1', magenta: '#b48ead', cyan: '#88c0d0', white: '#e5e9f0', brightBlack: '#4c566a', brightRed: '#bf616a', brightGreen: '#a3be8c', brightYellow: '#ebcb8b', brightBlue: '#81a1c1', brightMagenta: '#b48ead', brightCyan: '#8fbcbb', brightWhite: '#eceff4' } : { background: '#101419', foreground: '#c9d4df', cursor: '#91e1bd', selectionBackground: '#335447', black: '#202832', red: '#e58b8b', green: '#91e1bd', yellow: '#e4c48c', blue: '#8ab6e9', magenta: '#ba9de5', cyan: '#86cad2', white: '#d7dfe8', brightBlack: '#68798c', brightRed: '#f0a6a6', brightGreen: '#b4edce', brightYellow: '#f2d6a5', brightBlue: '#accbf1', brightMagenta: '#d4b9f5', brightCyan: '#a3e1e8', brightWhite: '#f2f5f8' };
 }
 
+const reconnectDelays = [3, 5, 10, 20, 30];
+
+function sameConnectionTarget(previous, current) {
+  return !!previous && !!current && ['id', 'address', 'port', 'username', 'authType', 'privateKeyPath']
+    .every(key => previous[key] === current[key]);
+}
+
+// 凭据由原生窗口逐次询问。多台主机掉线时串行重试，避免叠加登录窗口。
+function reconnectBusy() {
+  return !ready || !authenticationState.isAuthenticated || authenticationState.validationPending ||
+    sftpState.connecting || !!document.querySelector('dialog[open]') ||
+    [...sessions.values()].some(session => session.status === 'connecting') ||
+    [...pending.values()].some(call => ['connect', 'sftpConnect', 'authLogout', 'selectWorkspace'].includes(call.op));
+}
+
+function updateConnectionUi() {
+  renderTabs(); updateTerminalToolbar(); updateFooter();
+  if (!activeSession && ['hosts', 'favorites', 'recent'].includes(currentView)) renderHosts();
+}
+
+function cancelReconnect(session) {
+  if (!session?.retry) return;
+  clearTimeout(session.retry.timer);
+  session.retry = null;
+  renderTabs();
+  if (session.id === activeSession) updateTerminalToolbar();
+}
+
+function cancelAllReconnects() {
+  for (const session of sessions.values()) cancelReconnect(session);
+}
+
+function scheduleReconnect(session) {
+  if (!connectionSettings.autoReconnect || session.stopping || session.retry || session.attempt >= reconnectDelays.length ||
+      !sameConnectionTarget(session.host, workspace.hosts.find(item => item.id === session.host.id))) return;
+  const retry = session.retry = { seconds: reconnectDelays[session.attempt] };
+  const tick = () => {
+    if (session.retry !== retry) return;
+    if (!ready || session.generation !== authenticationGeneration || sessions.get(session.id) !== session ||
+        session.status !== 'closed' || !connectionSettings.autoReconnect ||
+        !sameConnectionTarget(session.host, workspace.hosts.find(item => item.id === session.host.id))) {
+      cancelReconnect(session);
+      return;
+    }
+    if (!reconnectBusy() && --retry.seconds === 0) {
+      reconnectSession(session.id, true).catch(error => toast(error.message, true));
+      return;
+    }
+    if (session.id === activeSession) updateConnectionState(session);
+    retry.timer = setTimeout(tick, 1000);
+  };
+  retry.timer = setTimeout(tick, 1000);
+}
+
+function resetTerminalModes(session) {
+  // 远端全屏程序可能来不及恢复终端。退出备用屏并软复位，保留普通屏的滚动历史。
+  session.terminal.write('\x18\x1b[?1047l\x1b[!p\x1b[?1000;1002;1003;1004;1006;2004;2026l\x1b[?25h\x1b[0m');
+}
+
 async function connectHost(hostId) {
   requireConnectionValidation();
   const host = workspace.hosts.find(item => item.id === hostId);
@@ -423,30 +491,74 @@ async function connectHost(hostId) {
   pane.className = 'terminal-pane';
   pane.id = 'terminal-' + id;
   $('#terminals').append(pane);
-  const session = { host: { ...host }, terminal, fit, pane, status: 'connecting' };
+  const session = { id, host: { ...host }, terminal, fit, pane, status: 'connecting', attempt: 0, generation: authenticationGeneration };
   sessions.set(id, session);
   showSession(id);
   terminal.open(pane);
   fit.fit();
-  terminal.onData(data => { if (session.status === 'connected') request('input', { sessionId: id, data }).catch(error => toast(error.message, true)); });
-  terminal.onResize(({ cols, rows }) => { if (session.status === 'connected') request('resize', { sessionId: id, columns: cols, rows }).catch(() => {}); });
+  terminal.onData(data => {
+    const sessionId = session.id;
+    if (session.status === 'connected' && !session.stopping && sessions.get(sessionId) === session)
+      request('input', { sessionId, data }).catch(error => { if (sessions.get(sessionId) === session) toast(error.message, true); });
+  });
+  terminal.onResize(({ cols, rows }) => {
+    if (session.status === 'connected' && !session.stopping && sessions.get(session.id) === session)
+      request('resize', { sessionId: session.id, columns: cols, rows }).catch(() => {});
+  });
+  await startConnection(session);
+}
+
+async function reconnectSession(previousId, automatic = false) {
+  const session = sessions.get(previousId);
+  if (!session || session.stopping || session.status === 'connecting' || !ready) return;
+  requireConnectionValidation();
+  if (automatic && !session.retry) return;
+  if (reconnectBusy()) throw new Error(t('正在建立其他连接，请稍后再试。'));
+  cancelReconnect(session);
+  const host = workspace.hosts.find(item => item.id === session.host.id);
+  if (!host) throw new Error(t('该主机已被删除。'));
+  if (automatic && !sameConnectionTarget(session.host, host)) return;
+  if (session.status === 'connected' && !await disconnectSession(previousId, true)) return;
+  if (!ready || sessions.get(previousId) !== session || session.generation !== authenticationGeneration) return;
+  requireConnectionValidation();
+  // 标签位置和 xterm 对象保持不变。旧连接的消息、异步回调和片段选择仍绑定旧 ID。
+  const id = crypto.randomUUID();
+  const tabs = [...sessions];
+  sessions.clear();
+  for (const [key, tab] of tabs) sessions.set(key === previousId ? id : key, tab);
+  if (activeSession === previousId) activeSession = id;
+  if (lastSnippetSession === previousId) lastSnippetSession = id;
+  session.id = id;
+  session.pane.id = 'terminal-' + id;
+  session.host = { ...host };
+  session.status = 'connecting';
+  session.attempt = automatic ? session.attempt + 1 : 0;
+  session.connectedAt = null;
+  updateConnectionUi();
+  await startConnection(session);
+}
+
+async function startConnection(session) {
+  const { id, terminal, host } = session;
   terminal.writeln(t('\x1b[90m正在准备 SSH 连接，请在系统对话框中输入凭据…\x1b[0m'));
+  let result;
   try {
-    const result = await request('connect', { hostId, sessionId: id, columns: terminal.cols, rows: terminal.rows });
-    if (!sessions.has(id)) { await request('disconnect', { sessionId: id }); return; }
-    if (session.status === 'closed') return;
-    session.status = 'connected';
-    refreshWorkspace(result.workspace);
-    renderTabs(); updateTerminalToolbar();
-    if (activeSession === id) { fitActiveTerminal(); terminal.focus(); }
+    result = await request('connect', { hostId: host.id, expectedTarget: host, sessionId: id, columns: terminal.cols, rows: terminal.rows });
   } catch (error) {
-    if (!sessions.has(id)) return;
+    if (sessions.get(id) !== session || session.stopping || session.status === 'closed') return;
     session.status = 'closed';
     terminal.writeln(msg`\r\n\x1b[31m连接未建立：${t(error.message)}\x1b[0m`);
-    toast(error.message, true);
-    renderTabs(); updateTerminalToolbar();
+    if (error.retryable === true) scheduleReconnect(session);
+    if (!session.retry) toast(error.message, true);
+    updateConnectionUi();
+    return;
   }
-  updateFooter();
+  if (sessions.get(id) !== session || session.stopping || session.status === 'closed') return;
+  session.status = 'connected';
+  session.connectedAt ??= performance.now();
+  refreshWorkspace(result.workspace);
+  renderTabs(); updateTerminalToolbar(); updateFooter();
+  if (activeSession === id) { fitActiveTerminal(); terminal.focus(); }
 }
 
 function showSession(id) {
@@ -465,10 +577,19 @@ function updateTerminalToolbar() {
   const session = sessions.get(activeSession);
   if (!session) return;
   $('#terminal-endpoint').textContent = `${session.host.username}@${session.host.address}:${session.host.port}`;
-  $('#terminal-state').textContent = ({ connecting: t('正在连接…'), connected: t('● 已连接'), closed: t('连接已关闭') })[session.status];
+  updateConnectionState(session);
   $('#reconnect-button').classList.toggle('hidden', session.status !== 'closed');
-  $('[data-action="disconnect"]').disabled = session.status !== 'connected';
+  $('#cancel-reconnect-button').classList.toggle('hidden', !session.retry && !(session.status === 'connecting' && session.attempt > 0));
+  $('[data-action="disconnect"]').classList.toggle('hidden', session.status !== 'connected');
   renderSnippetPanel();
+}
+
+function updateConnectionState(session) {
+  const state = $('#terminal-state');
+  state.classList.toggle('retrying', !!session.retry);
+  state.textContent = session.retry ?
+    (reconnectBusy() ? t('等待重连…') : t('{0} 秒后重连 · {1}/{2}', session.retry.seconds, session.attempt + 1, reconnectDelays.length)) :
+    ({ connecting: t('正在连接…'), connected: t('● 已连接'), closed: t('连接已关闭') })[session.status];
 }
 
 function fitActiveTerminal() {
@@ -478,11 +599,37 @@ function fitActiveTerminal() {
   $('#footer-right').textContent = `UTF-8  ·  xterm-256color  ·  ${session.terminal.cols} × ${session.terminal.rows}`;
 }
 
+async function disconnectSession(id, reconnecting = false) {
+  const session = sessions.get(id);
+  if (!session || session.stopping) return false;
+  if (session.retry) { cancelReconnect(session); return false; }
+  const cancelling = session.status === 'connecting' && session.attempt > 0;
+  if (!cancelling) {
+    if (session.status !== 'connected') return false;
+    if (!await confirmAction(t(reconnecting ? '重新连接此终端？' : '断开 SSH 连接？'), t('终端输出将保留，远端运行的任务可能被终止。'))) return false;
+    if (sessions.get(id) !== session || session.status !== 'connected') return false;
+  }
+  session.stopping = true;
+  try { await request('disconnect', { sessionId: id }); }
+  finally { session.stopping = false; }
+  if (sessions.get(id) !== session) return false;
+  session.status = 'closed';
+  resetTerminalModes(session);
+  session.terminal.writeln(cancelling ? t('已取消连接。') : t('\r\n\x1b[90m[已手动断开连接]\x1b[0m'));
+  updateConnectionUi();
+  return true;
+}
+
 async function closeSession(id, ask = true) {
   const session = sessions.get(id);
-  if (!session) return;
+  if (!session || session.stopping) return;
   if (ask && session.status !== 'closed' && !await confirmAction(t('关闭终端会话？'), msg`将断开 ${session.host.name} 的 SSH 连接。远端运行的任务可能被终止。`)) return;
-  await request('disconnect', { sessionId: id });
+  if (sessions.get(id) !== session) return;
+  cancelReconnect(session);
+  session.stopping = true;
+  try { if (session.status !== 'closed') await request('disconnect', { sessionId: id }); }
+  finally { session.stopping = false; }
+  if (sessions.get(id) !== session) return;
   sessions.delete(id);
   session.terminal.dispose();
   session.pane.remove();

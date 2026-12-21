@@ -94,7 +94,7 @@ $workspaceApi = Get-Content -LiteralPath $workspaceApiPath -Raw | ConvertFrom-Js
 
 # 防止误把已有工作空间、日志或浏览器用户目录当作发布文件分发。
 $unexpectedData = Get-ChildItem -LiteralPath $publishDirectory -Recurse -Force | Where-Object {
-    $_.Name -in @('workspace.json', 'activity-log.json', 'WebView2', '.local', 'database.local.json', 'api-settings.local.json', 'migration-settings.local.json', 'pending-changes.json', 'selected-workspace.json', 'device-id.json', 'device-preferences.json', 'activity-synced.json')
+    $_.Name -in @('workspace.json', 'activity-log.json', 'WebView2', '.local', 'database.local.json', 'api-settings.local.json', 'migration-settings.local.json', 'pending-changes.json', 'selected-workspace.json', 'device-id.json', 'device-preferences.json', 'activity-synced.json', 'connection-settings.json', 'desktop-updates.json')
 }
 if ($unexpectedData) { throw 'User data must never be included in the installer payload.' }
 if (-not (Test-Path -LiteralPath (Join-Path $publishDirectory 'coreclr.dll'))) {

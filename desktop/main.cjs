@@ -5,7 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
 const { Backend } = require('./backend.cjs');
-const { pageUrl, credentialUrl, trustedFrame, validateRequest, resourcePath, authorizationUrl } = require('./security.cjs');
+const { pageUrl, credentialUrl, trustedFrame, validateRequest, resourcePath, authorizationUrl, releaseUrl } = require('./security.cjs');
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'termlume', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 const dataDirectory = path.join(app.getPath('appData'), 'TermLume');
@@ -91,6 +91,7 @@ async function hostRequest(operation, payload = {}) {
   if (closed || !mainWindow || mainWindow.isDestroyed()) return null;
   switch (operation) {
     case 'openBrowser': await shell.openExternal(authorizationUrl(payload.url)); return true;
+    case 'openRelease': await shell.openExternal(releaseUrl(payload.tag)); return true;
     case 'copy': clipboard.writeText(payload.text); return true;
     case 'paste': return clipboard.readText();
     case 'pickKey': return enqueuePrompt(async () => {

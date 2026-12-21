@@ -49,6 +49,7 @@ body[data-platform="macos"] { font-family: -apple-system, BlinkMacSystemFont, 'S
 .tab .icon-button .icon { width: 12px; height: 12px; }
 .tab .status-dot { width: 5px; height: 5px; }
 .tab[data-status="closed"] .status-dot { background: #85859b; }
+.tab[data-status="retrying"] .status-dot { background: #edc58b; }
 .tab[data-status="connecting"] .status-dot { background: #edc58b; animation: pulse 1s infinite; }
 .titlebar-add { flex-shrink: 0; }
 .titlebar-drag-space { flex: 1; min-width: 10px; height: 100%; }
@@ -262,7 +263,9 @@ body[data-platform="macos"] { font-family: -apple-system, BlinkMacSystemFont, 'S
 .terminal-workspace { display: flex; flex-direction: column; flex: 1; min-height: 0; background: #101419; }
 .terminal-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; height: 42px; min-height: 42px; padding: 0 18px; border-bottom: 1px solid #353548; background: #262638; color: #adaec4; font-family: Consolas, "Microsoft YaHei UI", monospace; font-size: 11px; }
 .terminal-toolbar > div { display: flex; align-items: center; gap: 12px; }
+#terminal-endpoint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #terminal-state { font-family: "Segoe UI", sans-serif; font-size: 10px; color: #a9ddc7; }
+#terminal-state.retrying { color: #edc58b; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #terminals { flex: 1; min-height: 0; position: relative; }
 .terminal-body { display: flex; flex: 1; min-height: 0; min-width: 0; }
 .terminal-body #terminals { min-width: 0; }

@@ -1,0 +1,80 @@
+'use strict';
+
+// 连接策略随设备保存，绝不混入会同步到团队工作区的 preferences。
+const defaultConnectionSettings = Object.freeze({
+  connectTimeoutSeconds: 20, keepAliveSeconds: 25, sftpTimeoutSeconds: 30, autoReconnect: false
+});
+let connectionSettings = defaultConnectionSettings;
+let savingConnectionSettings = false;
+let connectionSettingsError = '';
+
+function connectionSettingsView() {
+  function duration(key, label, hint, min, max) {
+    const id = 'connection-' + key;
+    return settingRow(t(label), t(hint), ui`<span class="connection-duration">
+      <input id="${id}" data-connection="${key}" type="number" inputmode="numeric" min="${min}" max="${max}" step="1" required value="${connectionSettings[key]}">秒
+    </span>`, id);
+  }
+  const toggle = ui`<label class="preference-toggle"><input type="checkbox" role="switch"
+    id="auto-reconnect" data-connection="autoReconnect" ${connectionSettings.autoReconnect ? 'checked' : ''} aria-label="自动重连"><span></span></label>`;
+  return ui`<section class="preference-card">
+    <div class="preference-card-heading"><h3>网络中断后</h3><p>重连会建立新会话，保留终端显示，不会重新执行命令或自动重传文件。</p></div>
+    ${settingRow(t('自动重连'), t('仅在网络异常后重试，依次等待 3、5、10、20、30 秒。每次仍需确认凭据，可随时取消。'), toggle, 'auto-reconnect')}
+  </section>
+  <section class="preference-card">
+    <div class="preference-card-heading connection-settings-heading">
+      <div><h3>超时与保活</h3><p>只保存在本机，对新连接生效。</p></div>
+      <button type="button" class="secondary-button" id="connection-defaults">恢复默认</button>
+    </div>
+    ${duration('connectTimeoutSeconds', '连接超时', '建立 SSH 或 SFTP 连接的等待时间，5 至 120 秒。', 5, 120)}
+    ${duration('keepAliveSeconds', '保活间隔', '定期发送保活消息，减少空闲断开。可设 5 至 300 秒，填 0 关闭。', 0, 300)}
+    ${duration('sftpTimeoutSeconds', 'SFTP 操作超时', '单次文件操作的等待时间，5 至 300 秒。', 5, 300)}
+  </section>`;
+}
+
+function bindConnectionSettings() {
+  const controls = [...$('#page').querySelectorAll('[data-connection]')];
+  const reset = $('#connection-defaults');
+  const setBusy = busy => { for (const element of [...controls, reset]) element.disabled = busy; };
+  setBusy(savingConnectionSettings);
+  async function save(next) {
+    if (!ready || savingConnectionSettings) return;
+    const generation = authenticationGeneration;
+    savingConnectionSettings = true;
+    connectionSettingsError = '';
+    setBusy(true);
+    const status = $('#preferences-status');
+    status.textContent = t('正在保存更改…');
+    try {
+      const saved = await request('connectionSettings', { settings: next });
+      if (generation !== authenticationGeneration) return;
+      connectionSettings = saved;
+      if (!saved.autoReconnect) {
+        cancelAllReconnects();
+        cancelSftpReconnect();
+      }
+    } catch (error) {
+      if (generation === authenticationGeneration) {
+        connectionSettingsError = error.message;
+        toast(error.message, true);
+      }
+    } finally {
+      savingConnectionSettings = false;
+      if (ready && currentView === 'settings' && settingsSection === 'connections') renderSettingsPreservingFocus();
+    }
+  }
+  for (const element of controls) {
+    element.addEventListener('change', () => {
+      const key = element.dataset.connection;
+      const value = element.type === 'checkbox' ? element.checked : element.valueAsNumber;
+      if (!element.checkValidity() || (key === 'keepAliveSeconds' && value !== 0 && value < 5)) {
+        element.value = connectionSettings[key];
+        toast(t('请输入允许范围内的整数秒数。'), true);
+        return;
+      }
+      if (value !== connectionSettings[key]) save({ ...connectionSettings, [key]: value });
+    });
+    element.addEventListener('keydown', event => { if (event.key === 'Enter') element.blur(); });
+  }
+  reset.addEventListener('click', () => save({ ...defaultConnectionSettings, autoReconnect: connectionSettings.autoReconnect }));
+}

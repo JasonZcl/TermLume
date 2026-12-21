@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net.Sockets;
 using System.Text;
 using System.Threading.Channels;
 using Renci.SshNet;
@@ -23,14 +24,15 @@ public sealed class SshSession : IDisposable
     public event Action<string>? Output;
     public event Action? Connected;
     public event Action<string?>? Ended;
+    public ConnectionFailure? Failure { get; private set; }
 
-    public SshSession(HostProfile host, string secret, Func<HostKeyEventArgs, bool> verifyHostKey)
+    public SshSession(HostProfile host, string secret, Func<HostKeyEventArgs, bool> verifyHostKey, ConnectionSettings? settings = null)
     {
-        authentication = new SshAuthentication(host, secret);
-        client = new SshClient(authentication.Connection) { KeepAliveInterval = TimeSpan.FromSeconds(25) };
-        client.HostKeyReceived += (_, args) => args.CanTrust = verifyHostKey(args);
-        client.ErrorOccurred += (_, args) => End(args.Exception.Message == "Terminal receive buffer limit exceeded."
-            ? "远端输出超过安全缓冲上限，连接已断开。" : args.Exception.Message);
+        settings ??= new();
+        authentication = new SshAuthentication(host, secret, settings);
+        client = new SshClient(authentication.Connection);
+        authentication.Configure(client, settings, verifyHostKey);
+        client.ErrorOccurred += (_, args) => End(authentication.FailureFor(args.Exception));
     }
 
     /// <summary>后台启动建连，避免同步握手或清理路径阻塞工作区的主机指纹确认调度。</summary>
@@ -76,15 +78,15 @@ public sealed class SshSession : IDisposable
             await foreach (var action in input.Reader.ReadAllAsync(lifetime.Token).ConfigureAwait(false))
                 await Task.Run(() => action(stream), lifetime.Token).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is IOException or SshException or ObjectDisposedException or OperationCanceledException)
+        catch (Exception exception) when (exception is IOException or SshException or SocketException or ObjectDisposedException or OperationCanceledException)
         {
-            if (!lifetime.IsCancellationRequested) End(exception.Message);
+            if (!lifetime.IsCancellationRequested) End(authentication.FailureFor(exception));
         }
     }
 
     private void ReadOutput(ShellStream stream)
     {
-        string? error = null;
+        ConnectionFailure? failure = null;
         try
         {
             var bytes = new byte[16384];
@@ -101,26 +103,30 @@ public sealed class SshSession : IDisposable
                     Output.Invoke(new string(characters, 0, characterCount));
                     // 等待 xterm.js 消费当前批次，避免持续输出淹没 WebView2 消息队列。
                     if (!outputAcknowledged.Wait(TimeSpan.FromSeconds(30), lifetime.Token))
-                        throw new IOException("终端界面响应超时，为保护内存已断开连接。");
+                    {
+                        failure = ConnectionFailure.RendererTimeout;
+                        break;
+                    }
                 }
             }
         }
-        catch (Exception exception) when (exception is IOException or SshException or ObjectDisposedException or OperationCanceledException)
+        catch (Exception exception) when (exception is IOException or SshException or SocketException or ObjectDisposedException or OperationCanceledException)
         {
-            if (!lifetime.IsCancellationRequested) error = exception.Message;
+            if (!lifetime.IsCancellationRequested) failure = authentication.FailureFor(exception);
         }
         finally
         {
-            if (!lifetime.IsCancellationRequested) End(error);
+            if (!lifetime.IsCancellationRequested) End(failure);
         }
     }
 
-    private void End(string? error)
+    private void End(ConnectionFailure? failure)
     {
         if (Volatile.Read(ref disposed) != 0 || Interlocked.Exchange(ref ended, 1) != 0) return;
+        Failure = failure;
         lifetime.Cancel();
         input.Writer.TryComplete();
-        try { Ended?.Invoke(error); }
+        try { Ended?.Invoke(failure?.Message); }
         finally { _ = Task.Run(Dispose); }
     }
 

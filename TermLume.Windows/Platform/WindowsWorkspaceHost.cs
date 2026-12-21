@@ -28,6 +28,7 @@ internal sealed class WindowsWorkspaceHost(Window owner, Action<object> send) : 
             "exportLogs" or "exportWorkspace" => PickLogExport(request),
             "importWorkspace" => PickWorkspaceImport(request),
             "openBrowser" => OpenBrowser(request),
+            "openRelease" => OpenRelease(request),
             "copy" => Copy(request.GetProperty("text").GetString()!),
             "paste" => Clipboard.ContainsText() ? Clipboard.GetText() : "",
             "pickKey" => PickKey(),
@@ -53,6 +54,14 @@ internal sealed class WindowsWorkspaceHost(Window owner, Action<object> send) : 
             uri.AbsolutePath != "/oauth/authorize" || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0)
             throw new InvalidDataException("登录地址无效。");
         Process.Start(new ProcessStartInfo(raw) { UseShellExecute = true });
+        return true;
+    }
+
+    private static bool OpenRelease(JsonElement request)
+    {
+        var tag = request.GetProperty("tag").GetString();
+        if (!DesktopUpdates.IsReleaseTag(tag)) throw new InvalidDataException("无效的发布版本。");
+        Process.Start(new ProcessStartInfo("https://github.com/JasonZcl/TermLume/releases/tag/" + tag) { UseShellExecute = true });
         return true;
     }
 

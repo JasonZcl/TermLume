@@ -14,6 +14,7 @@ public sealed partial class WorkspaceController
     private readonly IWorkspaceDispatcher Dispatcher;
     private readonly Dictionary<string, SshSession> sessions = [];
     private Workspace workspace;
+    private ConnectionSettings connectionSettings;
     private bool shuttingDown;
     private readonly IWorkspaceAuthentication authentication;
     private readonly Timer authenticationTimer;
@@ -28,6 +29,7 @@ public sealed partial class WorkspaceController
         store = new WorkspaceStore(dataDirectory);
         activityLog = new ActivityLogStore(dataDirectory);
         workspace = store.Load();
+        connectionSettings = ConnectionSettings.Load(dataDirectory);
         Localization.Language = workspace.Preferences.Language;
         if (authentication is not null) this.authentication = authentication;
         else
@@ -58,12 +60,13 @@ public sealed partial class WorkspaceController
     public async Task HandleAsync(JsonElement request, IReadOnlyList<string>? nativePaths = null)
     {
         string? id = null;
+        string? operation = null;
         long? requestGeneration = null;
         try
         {
             id = request.GetProperty("id").GetString();
             if (string.IsNullOrEmpty(id) || id.Length > 100) throw new InvalidDataException("请求标识无效。");
-            var operation = request.GetProperty("op").GetString();
+            operation = request.GetProperty("op").GetString();
             if (shuttingDown && operation != "shutdown") throw new OperationCanceledException("应用正在退出。");
             var payload = request.GetProperty("payload");
             var protectedOperation = operation is not ("authStatus" or "authLogin" or "authCancel" or "authLogout" or "status" or "shutdown");
@@ -82,6 +85,8 @@ public sealed partial class WorkspaceController
                 "pickKey" => await host.RequestAsync<string>("pickKey"),
                 "workspace" => await RefreshWorkspaceAsync(generation),
                 "workspaceSync" => SynchronizationState(),
+                "connectionSettings" => ConfigureConnections(payload),
+                "updates" => await HandleUpdatesAsync(payload, generation),
                 "workspaceAdmin" => await AdministerWorkspaceAsync(payload, generation),
                 "selectWorkspace" => await SelectWorkspaceAsync(payload, generation, selected => requestGeneration = selected),
                 "retryPendingChanges" => await ResolveOutboxAsync(true, generation),
@@ -122,10 +127,22 @@ public sealed partial class WorkspaceController
             var activeGeneration = CurrentGeneration;
             var staleWorkspace = authentication.State.IsAuthenticated && !signingOut && requestGeneration is { } previous && previous >= authenticationContextGeneration && previous != activeGeneration;
             if (exception is WorkspaceAccessException) await HandleAccessFailureAsync(requestGeneration);
-            host.Send(new { type = "reply", id, ok = false, error = staleWorkspace ? "工作区已切换，请重试。" : exception.Message,
+            var failure = operation is "connect" or "sftpConnect" && !staleWorkspace &&
+                requestGeneration == activeGeneration && !signingOut && authentication.State is { IsAuthenticated: true, ValidationPending: false }
+                ? ConnectionFailure.Classify(exception) : null;
+            host.Send(new { type = "reply", id, ok = false, error = staleWorkspace ? "工作区已切换，请重试。" : failure?.Message ?? exception.Message,
+                retryable = failure?.Retryable ?? false, connectionError = failure?.Code,
                 errorCode = staleWorkspace || exception is WorkspaceContextChangedException ? "workspace_changed" : exception is AccountRequiredException or WorkspaceAccessException ? "authentication_required" : exception is WorkspaceConflictException ? "workspace_conflict" : exception is WorkspacePermissionException ? "workspace_forbidden" : null });
         }
         finally { NotifyValidationChange(); }
+    }
+
+    private ConnectionSettings ConfigureConnections(JsonElement payload)
+    {
+        if (!payload.TryGetProperty("settings", out var settings)) return connectionSettings;
+        var next = ConnectionSettings.Parse(settings);
+        next.Save(dataDirectory);
+        return connectionSettings = next;
     }
 
     private Task<bool> CopyAsync(JsonElement payload)
@@ -139,9 +156,11 @@ public sealed partial class WorkspaceController
     private async Task<object> ConnectWithCredentialsAsync(HostProfile host, long generation, bool sftp, Func<string, Task<object>> connect)
     {
         const int maxAttempts = 3;
+        var target = ConnectionTarget(host);
         for (var attempt = 1; ; attempt++)
         {
             RequireAuthenticationGeneration(generation);
+            if (ConnectionTarget(GetHost(host.Id)) != target) throw new InvalidOperationException(TargetChanged);
             var secret = await this.host.RequestAsync<string>("credential", new
             {
                 title = sftp ? Localization.Text("连接 SFTP · ") + host.Name : host.AuthType == "key" ? Localization.Text("解锁 SSH 私钥") : Localization.Text("连接到 ") + host.Name,
@@ -152,6 +171,8 @@ public sealed partial class WorkspaceController
             });
             RequireAuthenticationGeneration(generation);
             if (secret is null) throw new OperationCanceledException(sftp ? "已取消 SFTP 连接。" : "已取消连接。");
+            // 等待用户输入期间团队成员可能更新主机。凭据只可用于用户看到的目标。
+            if (ConnectionTarget(GetHost(host.Id)) != target) throw new InvalidOperationException(TargetChanged);
             try { return await connect(secret); }
             catch (PasswordRejectedException error)
             {
@@ -251,6 +272,19 @@ public sealed partial class WorkspaceController
 
     private HostProfile GetHost(string id) => workspace.Hosts.Find(host => host.Id == id) ?? throw new InvalidDataException("主机不存在。");
 
+    private const string TargetChanged = "主机连接配置已更改，请核对后重新连接。";
+    private static (string, string, int, string, string, string) ConnectionTarget(HostProfile host) =>
+        (host.Id, host.Address, host.Port, host.Username, host.AuthType, host.PrivateKeyPath);
+
+    private HostProfile GetConnectionHost(JsonElement payload)
+    {
+        var host = GetHost(payload.GetProperty("hostId").GetString()!);
+        if (payload.TryGetProperty("expectedTarget", out var expected) &&
+            (expected.Deserialize<HostProfile>(WorkspaceStore.JsonOptions) is not { } snapshot ||
+             ConnectionTarget(snapshot) != ConnectionTarget(host))) throw new InvalidOperationException(TargetChanged);
+        return host;
+    }
+
     private Workspace SaveSnippet(JsonElement payload)
     {
         var snippet = payload.Deserialize<Snippet>(WorkspaceStore.JsonOptions) ?? throw new InvalidDataException("代码片段无效。");
@@ -298,7 +332,7 @@ public sealed partial class WorkspaceController
     private async Task<object> ConnectAsync(JsonElement payload)
     {
         var generation = CurrentGeneration;
-        var host = GetHost(payload.GetProperty("hostId").GetString()!);
+        var host = GetConnectionHost(payload);
         var sessionId = payload.GetProperty("sessionId").GetString()!;
         if (sessionActivity.Count >= 12) throw new InvalidOperationException("最多同时打开 12 个连接，请先关闭不再使用的会话。");
         if (!Guid.TryParse(sessionId, out _) || sessionActivity.ContainsKey(sessionId)) throw new InvalidDataException("会话标识无效。");
@@ -325,7 +359,7 @@ public sealed partial class WorkspaceController
         async Task<object> ConnectAttemptAsync(string secret)
         {
             if (connectionActivity.Closed || sessions.Count >= 12) throw new OperationCanceledException("连接已取消或会话数量已达上限。");
-            var session = new SshSession(host, secret, key => VerifyHostKey(host, key, sessionId, generation));
+            var session = new SshSession(host, secret, key => VerifyHostKey(host, key, sessionId, generation), connectionSettings);
             sessions.Add(sessionId, session);
             session.Connected += () => Dispatcher.Invoke(() =>
             {
@@ -349,7 +383,7 @@ public sealed partial class WorkspaceController
                 if (sessions.GetValueOrDefault(sessionId) != session || connectionActivity.ConnectedAt is null) return;
                 sessions.Remove(sessionId);
                 EndSessionActivity(sessionId, "connection.ended", error is null ? "远端已关闭 SSH 连接。" : "SSH 连接异常中断，请检查网络和服务器状态。", error is null ? "info" : "warning");
-                Post(new { type = "ended", sessionId, error });
+                Post(new { type = "ended", sessionId, error, retryable = session.Failure?.Retryable ?? false, connectionError = session.Failure?.Code });
             });
             try
             {

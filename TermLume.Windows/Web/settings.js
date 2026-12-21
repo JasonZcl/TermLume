@@ -4,9 +4,10 @@ const settingsSections = [
   { id: 'account', get label() { return t('账号'); }, get description() { return t('管理 Aegis-IAM 登录'); }, icon: 'shield' },
   { id: 'appearance', get label() { return t('外观'); }, get description() { return t('让工作空间更像你'); }, icon: 'grid' },
   { id: 'terminal', get label() { return t('终端'); }, get description() { return t('每一次输入都恰到好处'); }, icon: 'terminal' },
+  { id: 'connections', get label() { return t('连接设置'); }, get description() { return t('管理这台电脑的 SSH 和 SFTP 连接'); }, icon: 'link' },
   { id: 'keyboard', get label() { return t('快捷键'); }, get description() { return t('为 Windows 定制你的操作习惯'); }, icon: 'key' },
   { id: 'privacy', get label() { return t('数据与安全'); }, get description() { return t('工作区随账号同步，连接凭据留在本机'); }, icon: 'shield' },
-  { id: 'about', get label() { return t('关于'); }, get description() { return t('一个安静、专注的终端工作空间'); }, icon: 'bolt' }
+  { id: 'about', get label() { return t('关于'); }, get description() { return t('查看当前版本和软件更新'); }, icon: 'bolt' }
 ];
 
 function settingSelect(id, key, values, selected) {
@@ -55,20 +56,25 @@ function privacySettings() {
 }
 
 function aboutSettings() {
-  return ui`<section class="preference-card about-card"><img src="favicon.svg" alt="TermLume 图标"><h3>TermLume<span>0.9.3</span></h3><p>Less noise. More terminal.</p><div class="about-divider"></div><div class="about-facts"><span>桌面平台<strong>Windows</strong></span><span>工作空间<strong>账号同步</strong></span><span>连接方式<strong>SSH / SFTP</strong></span></div><p class="settings-footnote">基于 WPF、WebView2、SSH.NET 与 xterm.js。支持 SSH、SFTP 和工作区同步，暂不包含跳板机。</p></section>`;
+  return ui`<section class="preference-card about-card">
+    <img src="favicon.svg" alt="TermLume 图标">
+    <div><h3>TermLume<span>0.10.0</span></h3><p>Less noise. More terminal.</p></div>
+    <div class="about-facts"><span>桌面平台<strong>Windows</strong></span><span>工作空间<strong>账号同步</strong></span><span>连接方式<strong>SSH / SFTP</strong></span></div>
+  </section>` + desktopUpdateSettings();
 }
 
 // 每次渲染读取当前偏好和语言，界面模板不缓存跨语言的翻译结果。
 function renderSettings() {
   const preferences = preferenceValues();
   const section = settingsSections.find(item => item.id === settingsSection) || settingsSections[0];
-  const content = ({ account: accountSettings, appearance: appearanceSettings, terminal: terminalSettings, keyboard: keyboardSettings, privacy: privacySettings, about: aboutSettings })[section.id](preferences);
-  $('#page').innerHTML = ui`<header class="settings-header"><div><span class="settings-eyebrow">YOUR WORKSPACE, YOUR WAY</span><h1>设置</h1><p>少一点干扰，多一点顺手。</p></div><span class="local-badge">${icon('lock')}账号偏好设置</span></header><div class="settings-layout"><aside class="settings-navigation" aria-label="设置分类"><div class="settings-nav-label">偏好设置</div>${settingsSections.map(item => `<button class="settings-nav-item ${item.id === section.id ? 'selected' : ''}" data-action="settingsSection" data-id="${item.id}" aria-current="${item.id === section.id ? 'page' : 'false'}">${icon(item.icon)}<span>${item.label}</span>${item.id === 'keyboard' ? `<span class="settings-nav-hint">${shortcutDefinitions.length}</span>` : ''}</button>`).join('')}<div class="settings-navigation-footer"><img src="favicon.svg" alt=""><span>TermLume<strong>0.9.3 · ${platformName}</strong></span></div></aside><div class="settings-content"><div class="settings-content-heading"><div><h2>${section.label}</h2><p>${section.description}</p></div>${icon(section.icon)}</div>${content}<div class="preferences-save-status"><span class="status-dot"></span><span id="preferences-status" role="status"></span></div></div></div>`;
+  const content = ({ account: accountSettings, appearance: appearanceSettings, terminal: terminalSettings, connections: connectionSettingsView, keyboard: keyboardSettings, privacy: privacySettings, about: aboutSettings })[section.id](preferences);
+  $('#page').innerHTML = ui`<header class="settings-header"><div><span class="settings-eyebrow">YOUR WORKSPACE, YOUR WAY</span><h1>设置</h1><p>少一点干扰，多一点顺手。</p></div><span class="local-badge">${icon('lock')}${['connections', 'about'].includes(section.id) ? t('本机设置') : t('账号偏好设置')}</span></header><div class="settings-layout"><aside class="settings-navigation" aria-label="设置分类"><div class="settings-nav-label">偏好设置</div>${settingsSections.map(item => `<button class="settings-nav-item ${item.id === section.id ? 'selected' : ''}" data-action="settingsSection" data-id="${item.id}" aria-current="${item.id === section.id ? 'page' : 'false'}">${icon(item.icon)}<span>${item.label}</span>${item.id === 'keyboard' ? `<span class="settings-nav-hint">${shortcutDefinitions.length}</span>` : ''}</button>`).join('')}<div class="settings-navigation-footer"><img src="favicon.svg" alt=""><span>TermLume<strong>0.10.0 · ${platformName}</strong></span></div></aside><div class="settings-content"><div class="settings-content-heading"><div><h2>${section.label}</h2><p>${section.description}</p></div>${icon(section.icon)}</div>${content}<div class="preferences-save-status"><span class="status-dot"></span><span id="preferences-status" role="status"></span></div></div></div>`;
   $('#page').querySelectorAll('[data-preference]').forEach(control => control.addEventListener('change', () => {
     const key = control.dataset.preference;
     const value = control.type === 'checkbox' ? control.checked : ['fontSize', 'lineHeight', 'scrollback'].includes(key) ? Number(control.value) : control.value;
     updatePreferences({ [key]: value }).catch(error => toast(error.message, true));
   }));
   if (section.id === 'keyboard') { renderShortcutResults(); $('#shortcut-search').addEventListener('input', event => { shortcutQuery = event.target.value; renderShortcutResults(); }); }
+  if (section.id === 'connections') bindConnectionSettings();
   updatePreferenceStatus();
 }

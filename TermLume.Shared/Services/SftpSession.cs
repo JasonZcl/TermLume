@@ -14,19 +14,29 @@ public sealed class SftpSession : IDisposable
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly CancellationTokenSource lifetime = new();
     private int disposed;
+    private ConnectionFailure? failure;
+    public ConnectionFailure? Failure => Volatile.Read(ref failure);
     public HostProfile Host { get; }
     public event Action? Ended;
 
-    public SftpSession(HostProfile host, string secret, Func<HostKeyEventArgs, bool> verifyHostKey)
+    public SftpSession(HostProfile host, string secret, Func<HostKeyEventArgs, bool> verifyHostKey, ConnectionSettings? settings = null)
     {
         Host = host;
-        authentication = new SshAuthentication(host, secret);
+        settings ??= new();
+        authentication = new SshAuthentication(host, secret, settings);
         client = new SftpClient(authentication.Connection)
         {
-            KeepAliveInterval = TimeSpan.FromSeconds(25), OperationTimeout = TimeSpan.FromSeconds(30)
+            OperationTimeout = TimeSpan.FromSeconds(settings.SftpTimeoutSeconds)
         };
-        client.HostKeyReceived += (_, args) => args.CanTrust = verifyHostKey(args);
-        client.ErrorOccurred += (_, _) => { if (!lifetime.IsCancellationRequested) Ended?.Invoke(); };
+        authentication.Configure(client, settings, verifyHostKey);
+        client.ErrorOccurred += (_, args) => End(args.Exception);
+    }
+
+    private void End(Exception error)
+    {
+        if (lifetime.IsCancellationRequested || Interlocked.CompareExchange(ref failure, authentication.FailureFor(error), null) is not null)
+            return;
+        Ended?.Invoke();
     }
 
     /// <summary>后台启动建连，让原生工作区线程仍可处理服务器身份确认。</summary>
@@ -46,6 +56,12 @@ public sealed class SftpSession : IDisposable
             linked.Token.ThrowIfCancellationRequested();
             if (!client.IsConnected) throw new SshConnectionException("SFTP 连接已断开，请重新连接。");
             return await Task.Run(() => operation(linked.Token), linked.Token).ConfigureAwait(false);
+        }
+        catch (SshConnectionException error) when (!linked.IsCancellationRequested && !client.IsConnected)
+        {
+            // SSH.NET 有时先在目录或文件操作中报告断线，稍后才发出 ErrorOccurred。
+            End(error);
+            throw;
         }
         finally { gate.Release(); }
     }

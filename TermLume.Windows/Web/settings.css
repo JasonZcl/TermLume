@@ -103,6 +103,11 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent) !importa
 .preference-label { color: #d6cfe5; font-size: 11px; line-height: 1.7; }
 .preference-label small { display: block; color: #8e859f; font-size: 9px; line-height: 1.9; margin-top: 6px; }
 .preference-control { flex-shrink: 0; }
+.connection-duration { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 11px; }
+.connection-duration input { width: 84px; padding: 8px 9px; background: #222031; color: var(--text); border: 1px solid #4b415a; border-radius: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.connection-duration input:focus { outline: 1px solid var(--accent); }
+.connection-duration input:invalid { border-color: #ed9f9f; }
+.connection-settings-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .preference-control select, .preview-controls select { background: #222031; color: #d9d2e8; border: 1px solid #4b415a; border-radius: 6px; padding: 9px 11px; font-size: 10px; }
 .preference-control select { min-width: 150px; }
 .accent-options { display: flex; gap: 11px; }
@@ -162,15 +167,25 @@ kbd { display: inline-grid; place-items: center; min-width: 25px; height: 25px; 
 .preference-link-row:last-child { padding-bottom: 0; }
 .preference-link-row .icon { width: 13px; height: 13px; }
 .settings-data-path { padding: 12px 15px; border: 1px solid #44314f; border-radius: 6px; background: #221b2f; color: #bfaad1; font: 10px/1.9 Consolas, monospace; overflow-wrap: anywhere; margin-bottom: 10px; }
-.about-card { text-align: center; padding: 35px; }
-.about-card > img { width: 78px; height: 78px; filter: drop-shadow(0 10px 14px #0b051955); }
-.about-card > h3 { font-size: 25px; font-weight: 550; letter-spacing: -.6px; margin: 20px 0 12px; }
-.about-card > h3 span { font-size: 9px; color: #ad93c3; padding: 4px 7px; margin-left: 9px; background: #ffffff08; border: 1px solid #5c406c; border-radius: 5px; vertical-align: middle; letter-spacing: 0; }
-.about-card > p { color: #9680a9; font-size: 11px; line-height: 2; }
-.about-divider { height: 1px; background: #493052; margin: 30px 0; }
-.about-facts { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 15px; margin-bottom: 28px; }
-.about-facts > span { color: #8e709f; font-size: 9px; }
-.about-facts strong { display: block; color: #c9b0dc; font-size: 11px; font-weight: 500; margin-top: 11px; }
+.about-card { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.about-card > img { width: 56px; height: 56px; filter: drop-shadow(0 8px 12px #0b051955); }
+.about-card h3 { font-size: 21px; font-weight: 600; letter-spacing: -.5px; margin: 0; }
+.about-card h3 span { font-size: 11px; color: var(--accent); padding: 3px 7px; margin-left: 9px; background: var(--accent-soft); border: 1px solid var(--accent-border); border-radius: 6px; vertical-align: middle; letter-spacing: 0; }
+.about-card p { color: var(--muted); font-size: 11px; margin: 7px 0 0; }
+.about-facts { display: flex; flex-wrap: wrap; gap: 24px; margin-left: auto; }
+.about-facts > span { color: var(--muted); font-size: 11px; }
+.about-facts strong { display: block; color: var(--text); font-size: 12px; font-weight: 500; margin-top: 8px; }
+.settings-content:has(#desktop-updates) .preferences-save-status { display: none; }
+.settings-content:has(#auto-reconnect) .preference-card-heading p,
+.settings-content:has(#auto-reconnect) .preference-label small,
+#desktop-updates .preference-label small { font-size: 11px; color: var(--muted); line-height: 1.65; }
+.settings-content:has(#auto-reconnect) .preference-card-heading { margin-bottom: 14px; }
+.settings-content:has(#auto-reconnect) .preference-row { min-height: 62px; padding: 12px 0; }
+.settings-content:has(#auto-reconnect) .preference-row:last-child { padding-bottom: 0; }
+.settings-content:has(#auto-reconnect) .preference-label, #desktop-updates .preference-label { font-size: 12px; }
+@media (max-width: 1150px) {
+  .about-facts { width: 100%; border-top: 1px solid #3d394f; padding-top: 14px; justify-content: space-between; }
+}
 @keyframes preview-blink { to { opacity: 0; } }
 @media (max-width: 1120px) {
   .page.settings-page { padding: 28px 25px; }

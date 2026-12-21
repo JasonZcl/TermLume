@@ -13,6 +13,8 @@
 .sftp-connection-state { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 11px; white-space: nowrap; padding: 0 12px; }
 .sftp-connection-state .status-dot { background: #77778d; }
 .sftp-connection-state.online { color: #93d6bc; }
+#sftp-retry { display: flex; align-items: center; justify-content: space-between; margin: -8px 0 16px; padding: 5px 12px; color: #edc58b; background: #edc58b0c; border-radius: 8px; font-size: 12px; }
+.sftp-job [data-action="sftpRetryJob"] { flex-shrink: 0; }
 .sftp-connection-state.online .status-dot { background: #93d6bc; box-shadow: 0 0 10px #93d6bc20; }
 .sftp-panes { display: grid; grid-template-columns: minmax(0, var(--sftp-left, 1fr)) 24px minmax(0, var(--sftp-right, 1fr)); align-items: stretch; }
 .sftp-pane { border: 1px solid #ffffff0d; border-radius: 12px; background: #242436; min-width: 0; overflow: hidden; display: flex; flex-direction: column; }

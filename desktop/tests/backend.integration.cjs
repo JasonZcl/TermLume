@@ -154,6 +154,18 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
     await call('authLogin');
     const workspace = await call('workspace');
     assert.equal(workspace.hosts.length, 0);
+    const settings = { connectTimeoutSeconds: 12, keepAliveSeconds: 0, sftpTimeoutSeconds: 18, autoReconnect: true };
+    await t.test('connection and update options stay local and invalid changes are rejected', async () => {
+      assert.equal((await call('connectionSettings')).autoReconnect, false);
+      assert.deepEqual(await call('connectionSettings', { settings }), settings);
+      assert.deepEqual((await call('workspaceSync')).connectionSettings, settings);
+      const invalid = await backend.request({ id: crypto.randomUUID(), op: 'connectionSettings', payload: { settings: { ...settings, keepAliveSeconds: 1 } } });
+      assert.equal(invalid.ok, false);
+      assert.deepEqual(await call('connectionSettings'), settings);
+      assert.equal((await call('updates', { action: 'configure', enabled: false })).automatic, false);
+      assert.equal((await call('updates', { action: 'automatic' })).checked, false);
+      assert.doesNotMatch(JSON.stringify(oidc.requests), /keepAliveSeconds|autoReconnect|skippedVersion/);
+    });
     await call('saveGroup', { name: 'Synthetic group' });
     const profile = { name: 'Loopback only', address: '127.0.0.1', port, username: 'echo', authType: 'password', group: 'Synthetic group', note: '', privateKeyPath: '' };
     const host = (await call('saveHost', profile)).hosts[0];
@@ -164,7 +176,7 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
       const start = prompts.length;
       const before = passwordChecks();
       credentials = [...answers];
-      const payload = op === 'connect' ? { hostId: target.id, sessionId, columns: 80, rows: 24 } : { hostId: target.id };
+      const payload = { hostId: target.id, expectedTarget: target, ...(op === 'connect' ? { sessionId, columns: 80, rows: 24 } : {}) };
       const reply = await backend.request({ id: crypto.randomUUID(), op, payload });
       const dialogs = prompts.slice(start).filter(prompt => prompt.operation === 'credential').map(prompt => prompt.payload);
       assert.deepEqual(dialogs.map(dialog => dialog.retry), answers.map((_, index) => index > 0));
@@ -175,6 +187,22 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
     };
     const cancelled = await connect('connect', [null]);
     assert.equal(cancelled.ok, false);
+    assert.equal(cancelled.retryable, false);
+    await t.test('a changed target is rejected before prompting or using a password', async () => {
+      for (const op of ['connect', 'sftpConnect']) {
+        const changed = await connect(op, [], { target: { ...host, username: 'stale' } });
+        assert.equal(changed.ok, false);
+        assert.equal(changed.retryable, false);
+        assert.match(changed.error, /配置已更改/);
+        const edited = await connect(op, [async () => {
+          await call('saveHost', { ...host, username: 'new-user' });
+          return 'test-only';
+        }], { checks: 0 });
+        assert.equal(edited.ok, false);
+        assert.match(edited.error, /配置已更改/);
+        await call('saveHost', host);
+      }
+    });
     assert.deepEqual(await call('status'), { ssh: 0, sftp: 0, transfers: 0 });
     // 每次重试都应重新询问凭据。取消或达到上限后不得保留半开的会话。
     for (const op of ['connect', 'sftpConnect']) {
@@ -184,6 +212,8 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
       assert.deepEqual(await call('status'), { ssh: 0, sftp: 0, transfers: 0 });
       const failed = await connect(op, Array(3).fill('wrong-password'));
       assert.equal(failed.ok, false);
+      assert.equal(failed.retryable, false);
+      assert.equal(failed.connectionError, 'authentication');
       assert.match(failed.error, /密码认证连续失败 3 次/);
       assert.doesNotMatch(failed.error, /Permission denied|wrong-password/);
       assert.deepEqual(await call('status'), { ssh: 0, sftp: 0, transfers: 0 });
@@ -210,6 +240,7 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
     assert.ok(prompts.some(prompt => prompt.operation === 'trustHost' && prompt.payload.message.includes('SHA256:')));
     await call('input', { sessionId, data: 'finish\n' });
     await until(() => events.some(event => event.type === 'ended' && event.sessionId === sessionId));
+    assert.equal(events.find(event => event.type === 'ended' && event.sessionId === sessionId).retryable, false);
     assert.equal((await call('knownHosts')).length, 1);
     assert.equal((await call('sftpDefaultLocal')).computer, true);
     await call('sftpPickLocal');
@@ -259,6 +290,8 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
     const restored = (await call('authStatus')).authentication;
     assert.equal(restored.isAuthenticated, true);
     assert.equal(restored.user.subject, 'synthetic-subject');
+    assert.deepEqual(await call('connectionSettings'), settings);
+    assert.equal((await call('updates', { action: 'automatic' })).automatic, false);
     assert.equal((await call('workspace')).hosts[0].id, hostId);
     assert.equal(reopenBrowserCalls, 0);
     const signedOut = await call('authLogout');

@@ -325,7 +325,7 @@ public sealed partial class WorkspaceController
 
     private object SynchronizationState() => new
     {
-        enabled = synchronization.Enabled, connected = synchronizationAvailable, revision = workspaceRevision,
+        enabled = synchronization.Enabled, connected = synchronizationAvailable, revision = workspaceRevision, connectionSettings,
         activitySyncEnabled = synchronization.Enabled && loadedAccount is not null && ActivitySynchronizationEnabled,
         context = workspaceContext, pending = outbox?.Pending.Count ?? 0, conflict = outbox?.Conflict ?? false,
         error = synchronizationError, legacyImportAvailable = LegacyImportAvailable,

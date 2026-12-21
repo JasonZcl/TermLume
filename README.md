@@ -4,7 +4,7 @@ TermLume 是一款支持 Windows 与 macOS 的 SSH / SFTP 桌面客户端，提�
 
 | 组件 | 版本 / 技术 | 职责 |
 | --- | --- | --- |
-| 桌面客户端 | 0.9.3；Windows WPF / macOS Electron | SSH / SFTP、本机凭据与信任、工作区界面和离线草稿 |
+| 桌面客户端 | 0.10.0；Windows WPF / macOS Electron | SSH / SFTP、本机凭据与信任、工作区界面和离线草稿 |
 | 工作区 API | 0.9.0；ABP Framework 10.7.1 / .NET 11 | 业务权限、配置同步、团队协作和服务端审计 |
 | PostgreSQL | 独立 `termlume` 业务库 | 保存所有账号和工作区的业务数据，通过 RLS 隔离 |
 | Aegis-IAM | 同级目录中的独立项目 | 登录、会话、令牌签发与撤销 |
@@ -19,7 +19,7 @@ SSH / SFTP 由桌面端直接连接目标服务器；工作区 API 负责业务�
 
 启动后必须先通过 Aegis-IAM 登录，才能使用工作空间。当前分发配置使用正式 IAM `https://iam.leisora.icu`、工作区 API `https://termlume.leisora.icu` 和公共客户端 `termlume-desktop`，回调地址为 `http://127.0.0.1:47831/callback/`，允许 `openid profile email offline_access`。正式服务器的 DNS、HTTPS、IAM 客户端登记和已有 Docker 数据库接入步骤见 [正式部署](docs/production.md)；协议与会话说明见 [Aegis-IAM 对接](docs/aegis-iam.md)。
 
-桌面端当前版本为 **0.9.3**，本地安装包为 `artifacts/TermLume-0.9.3-win-x64-Setup.exe`，校验值见同目录 `.sha256` 文件。桌面端变更见 [变更记录](CHANGELOG.md)。工作区服务端已迁移至 **ABP Framework，版本 0.9.0**，兼容此桌面端，见 [服务端更新说明](docs/releases/0.9.0.md)。本地构建尚未上传 GitHub Releases。
+桌面端当前版本为 **0.10.0**，本地安装包为 `artifacts/TermLume-0.10.0-win-x64-Setup.exe`，校验值见同目录 `.sha256` 文件。桌面端变更见 [变更记录](CHANGELOG.md)。工作区服务端已迁移至 **ABP Framework，版本 0.9.0**，兼容此桌面端，见 [服务端更新说明](docs/releases/0.9.0.md)。本地构建尚未上传 GitHub Releases。
 
 ## 正式环境部署
 
@@ -46,19 +46,19 @@ Invoke-RestMethod http://127.0.0.1:18741/healthz
 
 ### 下载安装包（Windows）
 
-v0.9.3 在使用过程中遇到 IAM 短时校验异常时，会保留有效会话并重试。会话过期、授权被撤销或主动退出登录后，工作区仍会锁定。每次启动时，必须先通过身份验证才能进入工作区。运行新版安装包即可升级并保留个人数据。当前源码构建使用正式 IAM 和工作区 API 地址；正式 API 上线并完成客户端登记后即可使用。本机测试的地址覆盖方法见 [开发联调](docs/postgresql.md)。
+从 0.9.x 升级时，先结束正在进行的传输，退出 TermLume，再手动运行 0.10.0 安装包。安装程序会保留个人数据。本次无需更新 IAM、工作区 API 或数据库。当前构建使用正式服务地址，本机测试的地址覆盖方法见 [开发联调](docs/postgresql.md)。
 
 | 项目 | 说明 |
 | --- | --- |
-| 当前版本 | v0.9.3 |
+| 当前版本 | v0.10.0 |
 | 下载位置 | [GitHub Releases → Assets](https://github.com/JasonZcl/TermLume/releases) |
-| 安装包文件名 | `TermLume-0.9.3-win-x64-Setup.exe` |
+| 安装包文件名 | `TermLume-0.10.0-win-x64-Setup.exe` |
 | 安装包大小 | 以安装包文件属性为准 |
 | 目标平台 | Windows 10 / 11，win-x64 安装包 |
 | .NET 环境 | 已内置，不需要另外安装 .NET Runtime 或 SDK |
 | WebView2 环境 | 已安装则复用；缺少时需要联网安装 Microsoft 官方运行时 |
 
-1. 本地测试使用 `artifacts/TermLume-0.9.3-win-x64-Setup.exe`；正式发布后可从 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 对应版本 **Assets** 下载。`Source code (zip)` / `Source code (tar.gz)` 是源码，不是安装包。
+1. 本地测试使用 `artifacts/TermLume-0.10.0-win-x64-Setup.exe`；正式发布后可从 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 对应版本 **Assets** 下载。`Source code (zip)` / `Source code (tar.gz)` 是源码，不是安装包。
 2. 保存远端工作并正常退出旧版 TermLume，然后双击安装包，选择简体中文或 English，按提示安装。
 3. 安装完成后，从开始菜单打开 TermLume；安装器默认不自动启动应用。初始程序目录为 `%LOCALAPPDATA%\Programs\TermLume`，也可以在安装时修改。
 4. 升级时直接运行新安装包，无需手动卸载；安装器会先静默卸载已登记的旧版程序，再安装新版本。主机、分组、语言、快捷键、已知主机、日志和缓存保存在独立的 `%LOCALAPPDATA%\TermLume`，自动卸载始终保留这些数据。
@@ -67,15 +67,22 @@ v0.9.3 在使用过程中遇到 IAM 短时校验异常时，会保留有效会�
 
 ### 校验安装包
 
-v0.9.3 的 SHA-256 随安装包输出在 `.exe.sha256` 文件中，每次重新构建后均重新生成。
+v0.10.0 的 SHA-256 随安装包输出在 `.exe.sha256` 文件中，每次重新构建后均重新生成。
 
 在下载的安装包所在目录打开 PowerShell，运行以下命令，将输出的 `Hash` 与对应版本的校验值比较（大小写不影响比较）：
 
 ```powershell
-Get-FileHash -LiteralPath ./TermLume-0.9.3-win-x64-Setup.exe -Algorithm SHA256
+Get-FileHash -LiteralPath ./TermLume-0.10.0-win-x64-Setup.exe -Algorithm SHA256
 ```
 
 应用和安装包目前未使用代码签名证书，Windows 可能提示发布者未知。校验值用于核对文件完整性，不能代替发布者数字签名。
+
+## 检查更新和恢复连接
+
+- **查找新版本**。从 0.10.0 起，进入工作区后默认每 24 小时向 GitHub 查询一次正式版。可在「设置 → 关于」手动检查或关闭自动检查。发现适合当前平台的新版本后，可查看说明、稍后处理、跳过该版本或在浏览器打开发布页。请自行下载和安装，检查失败不会中断工作区。
+- **在原标签重连 SSH**。终端断开后点击「重新连接」或按 `Ctrl+Shift+R`。原有输出仍可查看，重连会启动新的远端会话。客户端不会重新执行历史命令，远端任务能否继续取决于服务器和任务本身。
+- **网络中断后重试**。在「设置 → 连接设置」开启「自动重连」，默认关闭。遇到可重试的网络故障时，SSH 和 SFTP 依次等待 3、5、10、20、30 秒，最多连续重试 5 次，可随时取消。每次仍需确认凭据。主动断开、密码错误或主机指纹不符时不会自动重试。
+- **调整超时**。连接超时默认 20 秒，保活间隔默认 25 秒，SFTP 操作超时默认 30 秒。保活间隔填 0 可关闭保活。这些选项只保存在本机，对新连接生效。
 
 ## 当前功能
 
@@ -98,7 +105,7 @@ Get-FileHash -LiteralPath ./TermLume-0.9.3-win-x64-Setup.exe -Algorithm SHA256
 - 紫灰色紧凑工作台、可折叠侧栏、顶部终端标签与自定义窗口控制；主机支持单击选择、双击或 Enter 连接。
 - 鼠标拖动窗口四边 / 四角缩放，保留原生缩放命中区；SFTP 中间分隔条可拖动调整双栏宽度，双击恢复均分。
 - 统一的原生密码 / 私钥口令弹窗：紫灰卡片、圆角输入框、焦点高亮、Caps Lock 提醒，支持 Enter 连接和 Esc 取消。
-- 分类设置中心：外观、终端、快捷键、数据与安全、关于；终端外观实时预览，支持强调色、卡片密度和侧栏状态保存。
+- 设置中心包含账号、外观、终端、连接设置、快捷键、数据与安全和关于。终端外观可实时预览，支持保存强调色、卡片密度和侧栏状态。
 - 按平台提供 18 项应用快捷键：Windows 使用 Ctrl 方案，macOS 使用 Command 方案；可录制修改、停用、还原，带冲突及系统保留键检查，重启后保留。
 - 简体中文 / English 即时切换，覆盖工作台、设置、SFTP、已知主机、日志和原生认证 / 指纹提示；语言偏好自动保存。
 - 终端字体、11–24 px 字号、行高、光标样式 / 闪烁及 1,000–50,000 行滚动历史可配置，应用到已打开的终端。
@@ -110,8 +117,8 @@ Get-FileHash -LiteralPath ./TermLume-0.9.3-win-x64-Setup.exe -Algorithm SHA256
 
 | 设备 | 构建命令（在 `desktop` 目录中） | 生成文件 |
 | --- | --- | --- |
-| Apple Silicon | `npm run dist:mac:arm64` | `TermLume-0.9.3-macOS-arm64.dmg` / `.zip` |
-| Intel | `npm run dist:mac:x64` | `TermLume-0.9.3-macOS-x64.dmg` / `.zip` |
+| Apple Silicon | `npm run dist:mac:arm64` | `TermLume-0.10.0-macOS-arm64.dmg` / `.zip` |
+| Intel | `npm run dist:mac:x64` | `TermLume-0.10.0-macOS-x64.dmg` / `.zip` |
 
 - **安装与升级**：打开 DMG，将 `TermLume.app` 拖入「应用程序」。更新前正常退出旧版本，再替换应用；个人配置放在独立目录，不随 `.app` 覆盖。内置 .NET 后端，使用者无需另外安装 .NET 或 WebView2。
 - **界面与操作**：保留主机、分组、命令片段、已知主机、日志、中英文切换与 SSH / SFTP 功能；使用 macOS 红黄绿窗口按钮、可缩放窗口、原生文件选择框及独立密码弹窗。可从 Finder 拖入普通文件上传，双栏间拖放上传 / 下载；不支持从远端面板直接拖出到 Finder。
@@ -149,12 +156,12 @@ dotnet run --project TermLume.Windows
 发布框架依赖版。目标设备需要 .NET 11 Desktop Runtime（11.0.1 或更新补丁）和 WebView2 Runtime。
 
 ```powershell
-dotnet publish TermLume.Windows/TermLume.Windows.csproj -c Release -r win-x64 --self-contained false -o "$env:TEMP/TermLume-framework-dependent-v0.9.3"
+dotnet publish TermLume.Windows/TermLume.Windows.csproj -c Release -r win-x64 --self-contained false -o "$env:TEMP/TermLume-framework-dependent-v0.10.0"
 ```
 
 ## Windows 安装包
 
-运行本地 `artifacts/TermLume-0.9.3-win-x64-Setup.exe`，或在正式发布后从 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 下载对应安装包，再双击安装。支持简体中文 / English 安装及卸载界面，默认仅为当前 Windows 用户安装，无需管理员权限；可选桌面快捷方式，也可从开始菜单打开。安装包内置 .NET，目标电脑无需另外安装 .NET Desktop Runtime。缺少 WebView2 Runtime 时，安装器使用带 Microsoft 数字签名的官方引导程序联网安装；离线电脑请提前安装 WebView2 Evergreen Runtime。运行时安装失败会中止应用安装，不继续更新程序文件。不自动启动应用，避免意外创建连接。
+运行本地 `artifacts/TermLume-0.10.0-win-x64-Setup.exe`，或在正式发布后从 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 下载对应安装包，再双击安装。支持简体中文 / English 安装及卸载界面，默认仅为当前 Windows 用户安装，无需管理员权限；可选桌面快捷方式，也可从开始菜单打开。安装包内置 .NET，目标电脑无需另外安装 .NET Desktop Runtime。缺少 WebView2 Runtime 时，安装器使用带 Microsoft 数字签名的官方引导程序联网安装；离线电脑请提前安装 WebView2 Evergreen Runtime。运行时安装失败会中止应用安装，不继续更新程序文件。不自动启动应用，避免意外创建连接。
 
 - **升级 / 重装**：直接运行新安装包，无需手动卸载。安装器按固定产品标识识别当前用户已登记的旧版，先检查运行状态、路径、版本和 WebView2 前置条件，再使用旧版自己的卸载器静默移除程序文件，最后安装新版本。自动卸载始终保留个人数据，旧版卸载失败或卸载器缺失时停止安装；也支持选择新程序目录，旧目录内非安装器创建的文件会保留。主机、分组、设置、信任记录、日志和缓存仍保存在 `%LOCALAPPDATA%\TermLume`，不会覆盖或初始化。阻止降级，包括通过更改安装目录绕过版本检查。只处理当前用户已登记的同一产品，不搜索或删除其他账号、便携副本及下载的旧安装包。新文件安装阶段失败不会自动恢复已卸载的旧版程序，可修复问题后重新运行同版或更新安装包；个人数据继续保留。
 - **先关闭应用**：安装 / 卸载前请保存远端工作并正常退出 TermLume。检测到运行中的实例会要求先关闭，不强制结束 SSH 会话、不自动重启应用。
@@ -201,7 +208,7 @@ dotnet run --project tests/TermLume.SecurityTests -c Release -p:SelfContained=tr
 片段前端回归测试只依赖 Node.js，使用模拟终端与桥接，不连接真实主机：
 
 ```powershell
-node --test tests/snippets.test.cjs
+node --test tests/*.test.cjs desktop/tests/*.test.cjs
 ```
 
 覆盖目标选择、命令预览转义、单行无回车填入、多行确认执行、取消不发送、断线和会话替换保护，以及控制字符拒绝。
@@ -274,6 +281,7 @@ node --test tests/snippets.test.cjs
 5. 单击选择文件，Ctrl+单击或勾选复选框进行多选，点击「上传」或「下载」。队列显示方向、字节进度和结果，可取消排队中或传输中的任务；每个 SFTP 连接串行执行操作，长传输期间目录刷新可能等待。
    也可将左栏文件拖到右栏上传，将右栏文件拖到左栏下载；拖到文件夹行时以该文件夹为目标，否则使用当前目录。支持多选后一起拖动，目标区域高亮并提示操作，拖放只复制、不移动源文件。「此电脑」背景不能接收下载，但可直接拖到实际磁盘行。可从 Windows 资源管理器直接拖入文件到右栏上传；原生端仅接受 WebView2 提供的真实 File 对象并逐项校验，不接受网页伪造的本地路径，不会改变左栏浏览位置。
 6. 右栏支持新建文件夹、单项重命名和确认删除。删除不经过回收站，只允许普通文件、链接本身或空目录，不递归删除。传输期间禁止修改该连接的远端文件。
+7. 断线重连后，SFTP 会尝试回到原目录。对双栏中失败或已取消的传输，连接到原主机后点击「重新传输」，从头复制到原目标，不覆盖同名文件。外部拖入的文件需再次拖入。
 
 安全与范围：仅传输普通文件，不递归传输文件夹、不跟随文件符号链接；本地目录联接和重解析点不可浏览。本地同名或远端同名文件一律拒绝覆盖，请先重命名或选择其他目录。临时文件在成功后重命名为正式文件，失败 / 取消时尝试清理；网络中断、断电或强制退出可能留下 `.termlume-*.part`，请核对后手动清理。取消接收 / 写入会在当前网络操作返回后生效。拖放下载的目标是应用内左栏，不支持直接拖出到资源管理器；外部拖入需要支持 `postMessageWithAdditionalObjects` 的 WebView2 Runtime。暂不支持断点续传、权限编辑和文件夹递归传输。单目录最多 10,000 项，队列最多 100 个活动任务。关闭 SFTP 会取消其传输，但不影响 SSH 终端；退出应用会提示并断开全部连接。
 
@@ -311,7 +319,7 @@ SFTP 活动会记录连接结果、文件操作类型、传输方向和完成字
 
 ## 当前范围
 
-当前支持真实 SSH 终端与 SFTP 文件管理。暂不包含跳板机、代理、端口转发、SSH agent、键盘交互 / MFA、密钥生成和自动更新；不承诺支持所有 SSH / SFTP 服务器或认证配置。
+当前支持真实 SSH 终端与 SFTP 文件管理。暂不包含跳板机、代理、端口转发、SSH agent、键盘交互 / MFA、密钥生成和静默安装更新。具体兼容性取决于服务器和认证配置。
 
 ## 项目结构
 

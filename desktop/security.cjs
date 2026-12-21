@@ -5,7 +5,7 @@ const path = require('node:path');
 const pageUrl = 'termlume://app/index.html';
 const credentialUrl = 'termlume://app/credential.html';
 const authenticationOperations = ['authStatus', 'authLogin', 'authCancel', 'authLogout'];
-const allowedOperations = new Set(['workspace', 'workspaceSync', 'importLegacyWorkspace', 'workspaceAdmin', 'selectWorkspace', 'retryPendingChanges', 'discardPendingChanges', 'exportWorkspace', 'importWorkspace', 'adoptTrustReference', 'knownHosts', 'logs', 'clearLogs', 'exportLogs', 'window', 'saveGroup', 'saveHost', 'deleteHost', 'favorite', 'saveSnippet', 'deleteSnippet', 'preferences', 'forgetKey', 'pickKey', 'connect', 'disconnect', 'input', 'resize', 'ack', 'copy', 'paste', 'sftpConnect', 'sftpDefaultLocal', 'sftpPickLocal', 'sftpLocalList', 'sftpCancel', 'sftpDisconnect', 'sftpList', 'sftpTransfer', 'sftpMutate']);
+const allowedOperations = new Set(['workspace', 'workspaceSync', 'importLegacyWorkspace', 'workspaceAdmin', 'selectWorkspace', 'retryPendingChanges', 'discardPendingChanges', 'exportWorkspace', 'importWorkspace', 'adoptTrustReference', 'knownHosts', 'logs', 'clearLogs', 'exportLogs', 'window', 'saveGroup', 'saveHost', 'deleteHost', 'favorite', 'saveSnippet', 'deleteSnippet', 'preferences', 'connectionSettings', 'updates', 'forgetKey', 'pickKey', 'connect', 'disconnect', 'input', 'resize', 'ack', 'copy', 'paste', 'sftpConnect', 'sftpDefaultLocal', 'sftpPickLocal', 'sftpLocalList', 'sftpCancel', 'sftpDisconnect', 'sftpList', 'sftpTransfer', 'sftpMutate']);
 
 function trustedFrame(event, contents, url = pageUrl) {
   return Boolean(contents && !contents.isDestroyed() && event.sender === contents && event.senderFrame === contents.mainFrame && event.senderFrame.url === url);
@@ -16,6 +16,12 @@ function authorizationUrl(raw) {
   if (url.username || url.password || url.hash || url.pathname !== '/oauth/authorize' ||
     !(url.protocol === 'https:' || url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))) throw new Error('Invalid login URL');
   return url.href;
+}
+
+function releaseUrl(tag) {
+  if (typeof tag !== 'string' || !/^v?(?:0|[1-9]\d{0,9})(?:\.(?:0|[1-9]\d{0,9})){2}$/.test(tag))
+    throw new Error('Invalid release tag');
+  return 'https://github.com/JasonZcl/TermLume/releases/tag/' + tag;
 }
 
 function validateRequest(request, drop = false) {
@@ -37,4 +43,4 @@ function resourcePath(rawUrl, webRoot, desktopRoot) {
   return target;
 }
 
-module.exports = { pageUrl, credentialUrl, trustedFrame, validateRequest, resourcePath, authorizationUrl };
+module.exports = { pageUrl, credentialUrl, trustedFrame, validateRequest, resourcePath, authorizationUrl, releaseUrl };

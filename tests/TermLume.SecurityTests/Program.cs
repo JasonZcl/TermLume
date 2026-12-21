@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
@@ -28,6 +30,13 @@ async Task RejectAsync(Func<Task> action, string description)
     try { await action(); }
     catch (IOException) { Check(true, description); return; }
     throw new InvalidOperationException("FAILED: " + description);
+}
+static async Task<ConnectionFailure> FailedConnectionAsync(Func<Task> connect)
+{
+    try { await connect().WaitAsync(TimeSpan.FromSeconds(15)); }
+    catch (Exception error) when (error is Renci.SshNet.Common.SshException or SocketException or IOException)
+    { return ConnectionFailure.Classify(error); }
+    throw new InvalidOperationException("Expected the synthetic connection to fail");
 }
 Check(Environment.Version == new Version(11, 0, 1), "Regressions execute on the pinned .NET 11.0.1 runtime");
 
@@ -135,6 +144,7 @@ try
         try { error = await ended.Task.WaitAsync(TimeSpan.FromSeconds(15)); }
         catch (TimeoutException) { Console.Error.WriteLine($"Flood timeout: buffered={stream.Length}, output={outputCount}, ended={endCount}"); throw; }
         Check(error?.Contains("安全缓冲", StringComparison.Ordinal) == true, "A flood closes the session even while the frontend ACK is withheld");
+        Check(flooded.Failure is { Code: "buffer_limit", Retryable: false }, "The receive limit cannot trigger a reconnect loop");
         Check(stream.Length <= SshSession.MaximumBufferedOutput, "Receive buffering never exceeds the configured cap");
         await Task.Delay(100);
         Check(endCount == 1 && outputCount == 1, "Flood shutdown emits one ending event and does not flood the frontend");
@@ -179,6 +189,7 @@ try
     Check(!(await sftp.ListAsync("/")).Entries.Any(entry => entry.Name == "renamed.txt"), "SFTP rename and delete retain their behavior");
     healthy.Write("finish\n");
     Check(await healthyEnded.Task.WaitAsync(TimeSpan.FromSeconds(10)) is null, "A normal terminal EOF remains a normal closure");
+    Check(healthy.Failure is null, "A clean shell exit cannot trigger automatic reconnect");
     lock (echo) Check(echo.ToString().EndsWith("最后一行 ✓\n", StringComparison.Ordinal), "Normal EOF preserves trailing buffered output");
     foreach (var encrypted in new[] { false, true })
     {
@@ -200,7 +211,49 @@ try
         unresponsive.Output += _ => { };
         await unresponsive.ConnectAsync(80, 24).WaitAsync(TimeSpan.FromSeconds(15));
         Check((await unresponsiveEnded.Task.WaitAsync(TimeSpan.FromSeconds(35)))?.Contains("响应超时", StringComparison.Ordinal) == true, "Missing renderer ACKs also time out when output stays below the receive cap");
+        Check(unresponsive.Failure is { Code: "renderer_timeout", Retryable: false }, "An unresponsive renderer is not a transport timeout");
     }
+
+    var options = new ConnectionSettings { KeepAliveSeconds = 0, ConnectTimeoutSeconds = 5, SftpTimeoutSeconds = 5, AutoReconnect = true };
+    var passwordChecks = Path.Combine(root, "password-checks.bin");
+    var beforeChecks = new FileInfo(passwordChecks).Length;
+    using (var untrusted = new SshSession(Server("echo"), "test-only", _ => false, options))
+        Check(await FailedConnectionAsync(() => untrusted.ConnectAsync(80, 24)) is { Code: "host_key", Retryable: false },
+            "SSH never retries a rejected fingerprint");
+    using (var untrusted = new SftpSession(Server("sftp"), "test-only", _ => false, options))
+        Check(await FailedConnectionAsync(untrusted.ConnectAsync) is { Code: "host_key", Retryable: false },
+            "SFTP never retries a rejected fingerprint");
+    Check(new FileInfo(passwordChecks).Length == beforeChecks, "A rejected host key prevents password submission");
+    using (var rejected = new SshSession(Server("echo"), "invalid-test-password", _ => true, options))
+        Check(await FailedConnectionAsync(() => rejected.ConnectAsync(80, 24)) is { Code: "authentication", Retryable: false } &&
+            new FileInfo(passwordChecks).Length == beforeChecks + 1, "A refused password cannot be replayed by automatic reconnect");
+
+    // 只接收本机回环 TCP 连接，不发送 SSH 握手，验证配置的超时确实用于建连。
+    using (var listener = new TcpListener(IPAddress.Loopback, 0))
+    {
+        listener.Start(1);
+        var silentHost = Server("silent");
+        silentHost.Port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var pending = new SshSession(silentHost, "test-only", _ => false, options);
+        var failure = FailedConnectionAsync(() => pending.ConnectAsync(80, 24));
+        using var peer = await listener.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Check(await failure is { Code: "timeout", Retryable: true }, "A silent SSH handshake times out within the configured connection budget");
+    }
+
+    // 最后停止回环服务器，模拟已连接的 SSH 和 SFTP 同时失去底层网络。
+    using var liveSsh = new SshSession(Server("echo"), "test-only", _ => true, options);
+    using var liveSftp = new SftpSession(Server("sftp"), "test-only", _ => true, options);
+    var sshLost = new TaskCompletionSource<ConnectionFailure?>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var sftpLost = new TaskCompletionSource<ConnectionFailure?>(TaskCreationOptions.RunContinuationsAsynchronously);
+    liveSsh.Ended += _ => sshLost.TrySetResult(liveSsh.Failure);
+    liveSftp.Ended += () => sftpLost.TrySetResult(liveSftp.Failure);
+    await liveSsh.ConnectAsync(80, 24).WaitAsync(TimeSpan.FromSeconds(15));
+    await liveSftp.ConnectAsync().WaitAsync(TimeSpan.FromSeconds(15));
+    await fixture.StandardInput.WriteLineAsync("stop");
+    await fixture.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+    await Task.WhenAll(sshLost.Task, sftpLost.Task).WaitAsync(TimeSpan.FromSeconds(10));
+    Check(await sshLost.Task is { Code: "network_lost", Retryable: true }, "An established SSH transport loss permits reconnect");
+    Check(await sftpLost.Task is { Code: "network_lost", Retryable: true }, "An established SFTP transport loss permits reconnect");
     Console.WriteLine($"{passed} security regressions passed. Isolated data: {root}");
 }
 finally

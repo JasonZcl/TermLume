@@ -84,6 +84,31 @@ app.on('browser-window-created', (_event, window) => {
       await window.webContents.executeJavaScript("settingsSection = 'account'; showView('settings')");
       assert.equal(await window.webContents.executeJavaScript("document.querySelector('[data-collab=export]') !== null && document.querySelector('[data-collab=activityToggle]') !== null"), true);
       await captureCurrentPage(window, 'account-0.8.png');
+      const evaluate = expression => window.webContents.executeJavaScript(expression);
+      const waitFor = async expression => {
+        for (let i = 0; i < 100; i++) {
+          if (await evaluate(expression)) return;
+          await new Promise(resolve => setTimeout(resolve, 30));
+        }
+        assert.fail('Timed out waiting for: ' + expression);
+      };
+      await evaluate("settingsSection = 'connections'; renderSettings()");
+      assert.equal(await evaluate("$('#connection-keepAliveSeconds').value"), '25');
+      await evaluate("$('#auto-reconnect').click()");
+      await waitFor('!savingConnectionSettings && connectionSettings.autoReconnect');
+      await evaluate("$('#connection-keepAliveSeconds').value = '0'; $('#connection-keepAliveSeconds').dispatchEvent(new Event('change'))");
+      await waitFor('!savingConnectionSettings && connectionSettings.keepAliveSeconds === 0');
+      assert.equal(await evaluate("request('connectionSettings').then(value => value.keepAliveSeconds)"), 0);
+      await captureCurrentPage(window, 'connections.png');
+      await evaluate("$('#connection-defaults').click()");
+      await waitFor('!savingConnectionSettings && connectionSettings.autoReconnect && connectionSettings.keepAliveSeconds === 25');
+      await evaluate("$('#auto-reconnect').click()");
+      await waitFor('!savingConnectionSettings && !connectionSettings.autoReconnect');
+      await evaluate("settingsSection = 'about'; renderSettings()");
+      await waitFor("!updateBusy && !!updateState && $('#automatic-updates').checked");
+      await evaluate("$('#automatic-updates').click()");
+      await waitFor('!updateBusy && !updateState.automatic');
+      await captureCurrentPage(window, 'updates.png');
 
       assert.equal(await window.webContents.executeJavaScript("JSON.stringify(workspace.hosts)"), '[]');
       await window.webContents.executeJavaScript("showView('settings'); settingsSection = 'privacy'; renderSettings();");
@@ -92,6 +117,10 @@ app.on('browser-window-created', (_event, window) => {
       assert.ok(cachePath.endsWith(path.sep + 'workspace.json'));
       await window.webContents.executeJavaScript("updatePreferences({ language: 'en' })");
       assert.equal(await window.webContents.executeJavaScript('document.documentElement.lang'), 'en');
+      for (const section of ['connections', 'about']) {
+        await evaluate("settingsSection = '" + section + "'; renderSettings()");
+        assert.doesNotMatch(await evaluate("$('.settings-content').innerText"), /[\u3400-\u9fff]/);
+      }
       assert.equal(await window.webContents.executeJavaScript("(async () => JSON.stringify(await request('sftpDefaultLocal')).includes('computer:'))()"), true);
       assert.equal(await window.webContents.executeJavaScript(`(async () => {
         const saved = await request('saveHost', { name: 'Synthetic cancelled host', address: '127.0.0.1', port: 9, username: 'synthetic', authType: 'password', group: 'Test', note: '', privateKeyPath: '' });

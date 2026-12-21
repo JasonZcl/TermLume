@@ -11,7 +11,7 @@ const shortcutDefinitions = [
   { id: 'closeTab', get label() { return t('关闭当前会话'); }, get description() { return t('关闭前确认，不会直接终止连接'); }, get group() { return t('终端'); }, binding: 'Ctrl+Shift+KeyW', terminalOnly: true },
   { id: 'nextTab', get label() { return t('下一个标签'); }, get description() { return t('在工作空间与终端标签间循环'); }, get group() { return t('导航'); }, binding: 'Ctrl+Tab' },
   { id: 'previousTab', get label() { return t('上一个标签'); }, get description() { return t('按相反方向切换标签'); }, get group() { return t('导航'); }, binding: 'Ctrl+Shift+Tab' },
-  { id: 'reconnect', get label() { return t('重新连接'); }, get description() { return t('为当前主机打开一个新连接'); }, get group() { return t('终端'); }, binding: 'Ctrl+Shift+KeyR', terminalOnly: true },
+  { id: 'reconnect', get label() { return t('重新连接'); }, get description() { return t('在原标签重连，保留终端历史'); }, get group() { return t('终端'); }, binding: 'Ctrl+Shift+KeyR', terminalOnly: true },
   { id: 'copy', get label() { return t('复制终端选区'); }, get description() { return t('复制选中的文本，不发送远端命令'); }, get group() { return t('终端'); }, binding: 'Ctrl+Shift+KeyC', terminalOnly: true },
   { id: 'paste', get label() { return t('粘贴到终端'); }, get description() { return t('粘贴可能包含换行，请先检查来源'); }, get group() { return t('终端'); }, binding: 'Ctrl+Shift+KeyV', terminalOnly: true },
   { id: 'clearTerminal', get label() { return t('清空终端显示'); }, get description() { return t('只清除本地显示，不执行 clear 命令'); }, get group() { return t('终端'); }, binding: 'Ctrl+Shift+KeyL', terminalOnly: true },
@@ -93,8 +93,11 @@ function updatePreferences(patch) {
 function updatePreferenceStatus() {
   const status = $('#preferences-status');
   if (!status) return;
-  status.textContent = preferencesError ? t('保存失败：') + t(preferencesError) : preferencesPending ? t('正在保存更改…') : t('所有更改已保存在此设备');
-  status.classList.toggle('save-error', Boolean(preferencesError));
+  const local = settingsSection === 'connections';
+  const error = local ? connectionSettingsError : preferencesError;
+  const saving = local ? savingConnectionSettings : preferencesPending;
+  status.textContent = error ? t('保存失败：') + t(error) : saving ? t('正在保存更改…') : t('所有更改已保存在此设备');
+  status.classList.toggle('save-error', Boolean(error));
 }
 
 function renderSettingsPreservingFocus() {
@@ -180,9 +183,15 @@ async function runShortcut(action) {
       if (next) showSession(next); else showView(currentView, currentGroup);
       break;
     }
-    case 'reconnect': if (session) await connectHost(session.host.id); break;
+    case 'reconnect': await reconnectSession(activeSession); break;
     case 'copy': if (session?.terminal.hasSelection()) await request('copy', { text: session.terminal.getSelection() }); break;
-    case 'paste': if (session?.status === 'connected') session.terminal.paste(await request('paste')); break;
+    case 'paste': {
+      if (session?.status !== 'connected') break;
+      const id = activeSession;
+      const text = await request('paste');
+      if (activeSession === id && sessions.get(id) === session && session.status === 'connected') session.terminal.paste(text);
+      break;
+    }
     case 'clearTerminal': session?.terminal.clear(); break;
     case 'snippets': toggleSnippets(); break;
     case 'toggleSidebar': {

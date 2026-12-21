@@ -79,7 +79,7 @@ dotnet build TermLume.DesktopBackend/TermLume.DesktopBackend.csproj -c Release
 # 配置隔离的测试 Python 环境后执行，具体步骤见根目录 README
 dotnet run --project tests/TermLume.SecurityTests -c Release -p:SelfContained=true
 dotnet run --project tests/TermLume.PortableTests -c Release -r win-x64
-node --test tests/snippets.test.cjs
+node --test tests/*.test.cjs desktop/tests/*.test.cjs
 npm --prefix desktop test
 npm --prefix desktop run test:backend
 npm --prefix desktop run test:desktop

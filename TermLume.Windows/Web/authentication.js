@@ -73,6 +73,10 @@ function lockWorkspace() {
   resetCollaboration();
   $('#workspace-sync-notice')?.classList.add('hidden');
   ready = false;
+  cancelAllReconnects();
+  resetSftpConnection();
+  resetUpdates();
+  connectionSettingsError = '';
   renderValidationNotice();
   document.body.classList.add('authentication-required');
   $('.sidebar').inert = true;
@@ -114,12 +118,14 @@ async function unlockWorkspace() {
     const sync = await request('workspaceSync');
     if (!authenticationState.isAuthenticated || generation !== authenticationGeneration) return;
     workspaceSyncState = sync;
+    connectionSettings = sync.connectionSettings ?? defaultConnectionSettings;
     ready = true;
     renderValidationNotice();
     document.body.classList.remove('authentication-required');
     $('.sidebar').inert = false; $('.main').inert = false;
     refreshWorkspace(value);
     showView('hosts');
+    initializeUpdates();
     if (sync.legacyImportAvailable && sync.connected && !legacyImportOffered) {
       legacyImportOffered = true;
       try { await importLegacyWorkspace(); } catch (error) { toast(error.message, true); }

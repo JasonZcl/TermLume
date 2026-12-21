@@ -1,5 +1,6 @@
 using Renci.SshNet;
 using Renci.SshNet.Common;
+using Renci.SshNet.Messages.Transport;
 using Renci.SshNet.Security;
 using TermLume.Shared.Models;
 
@@ -13,24 +14,48 @@ public sealed class SshAuthentication : IDisposable
 {
     private readonly PrivateKeyFile? key;
     private readonly AuthenticationMethod method;
+    private volatile bool rejectedHostKey;
     public ConnectionInfo Connection { get; }
 
-    public SshAuthentication(HostProfile host, string secret)
+    public SshAuthentication(HostProfile host, string secret, ConnectionSettings? settings = null)
     {
+        settings ??= new();
+        settings.Validate();
         if (host.AuthType == "key")
         {
             key = string.IsNullOrEmpty(secret) ? new PrivateKeyFile(host.PrivateKeyPath) : new PrivateKeyFile(host.PrivateKeyPath, secret);
             method = new PrivateKeyAuthenticationMethod(host.Username, new ModernPrivateKeySource(key));
         }
         else method = new PasswordAuthenticationMethod(host.Username, secret);
-        Connection = new ConnectionInfo(host.Address, host.Port, host.Username, method) { Timeout = TimeSpan.FromSeconds(20) };
+        Connection = new ConnectionInfo(host.Address, host.Port, host.Username, method)
+        {
+            Timeout = TimeSpan.FromSeconds(settings.ConnectTimeoutSeconds)
+        };
     }
+
+    internal void Configure(BaseClient client, ConnectionSettings settings, Func<HostKeyEventArgs, bool> verifyHostKey)
+    {
+        client.KeepAliveInterval = settings.KeepAliveInterval;
+        client.HostKeyReceived += (_, args) =>
+        {
+            args.CanTrust = verifyHostKey(args);
+            if (!args.CanTrust) rejectedHostKey = true;
+        };
+    }
+
+    internal ConnectionFailure FailureFor(Exception error) =>
+        rejectedHostKey ? ConnectionFailure.HostKeyRejected : ConnectionFailure.Classify(error);
 
     internal async Task ConnectAsync(BaseClient client, CancellationToken cancellationToken)
     {
         try
         {
             await Task.Run(() => client.ConnectAsync(cancellationToken), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (rejectedHostKey)
+        {
+            // 回调明确拒绝身份时，即使底层同时报连接中断也不得自动重试。
+            throw new SshConnectionException(ConnectionFailure.HostKeyRejected.Message, DisconnectReason.HostKeyNotVerifiable, error);
         }
         catch (SshAuthenticationException error) when (method is PasswordAuthenticationMethod)
         {

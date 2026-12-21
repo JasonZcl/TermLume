@@ -89,7 +89,7 @@ public sealed partial class WorkspaceController
     {
         var generation = CurrentGeneration;
         if (sftpSessions.Count >= 4) throw new InvalidOperationException("最多同时打开 4 个 SFTP 连接。");
-        var host = GetHost(payload.GetProperty("hostId").GetString()!);
+        var host = GetConnectionHost(payload);
         var id = Guid.NewGuid().ToString("N");
         Record("sftp.connecting", "开始建立 SFTP 连接。", host, id);
         try
@@ -112,7 +112,7 @@ public sealed partial class WorkspaceController
         async Task<object> ConnectAttemptAsync(string secret)
         {
             if (sftpSessions.Count >= 4) throw new OperationCanceledException("连接已取消或会话数量已达上限。");
-            var session = new SftpSession(host, secret, key => VerifyHostKey(host, key, id, generation));
+            var session = new SftpSession(host, secret, key => VerifyHostKey(host, key, id, generation), connectionSettings);
             var connected = false;
             var ended = false;
             session.Ended += () => Dispatcher.BeginInvoke(() =>
@@ -121,7 +121,8 @@ public sealed partial class WorkspaceController
                 if (shuttingDown || !connected || sftpSessions.GetValueOrDefault(id) != session) return;
                 DisconnectSftp(id);
                 Record("sftp.connectionLost", "SFTP 连接意外断开，未完成的传输已取消。", host, id, level: "error");
-                Post(new { type = "sftpEnded", sessionId = id, error = "SFTP 连接已断开，请重新连接。" });
+                Post(new { type = "sftpEnded", sessionId = id, error = session.Failure?.Message ?? "SFTP 连接已断开，请重新连接。",
+                    retryable = session.Failure?.Retryable ?? false, connectionError = session.Failure?.Code });
             });
             sftpSessions.Add(id, session);
             try
