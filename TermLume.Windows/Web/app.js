@@ -299,6 +299,7 @@ bridge?.addEventListener('message', event => {
     if (session?.status === 'connecting' && !session.stopping) {
       session.status = 'connected';
       session.connectedAt = performance.now();
+      syncPtySize(session);
       renderTabs(); updateTerminalToolbar(); updateFooter();
     }
   } else if (message.type === 'ended') {
@@ -584,11 +585,17 @@ function createTerminalTab(host, restored = false) {
     if (session.status === 'connected' && !session.stopping && sessions.get(sessionId) === session)
       request('input', { sessionId, data }).catch(error => { if (sessions.get(sessionId) === session) toast(error.message, true); });
   });
-  terminal.onResize(({ cols, rows }) => {
-    if (session.status === 'connected' && !session.stopping && sessions.get(session.id) === session)
-      request('resize', { sessionId: session.id, columns: cols, rows }).catch(() => {});
-  });
+  terminal.onResize(() => syncPtySize(session));
   return session;
+}
+
+// 登录和主机确认期间窗口可能已经改变。连接就绪时补发最新尺寸，避免事件和回复重复发送。
+function syncPtySize(session) {
+  if (session.status !== 'connected' || session.stopping || sessions.get(session.id) !== session) return;
+  const { cols, rows } = session.terminal;
+  if (session.ptySize?.columns === cols && session.ptySize.rows === rows) return;
+  session.ptySize = { columns: cols, rows };
+  request('resize', { sessionId: session.id, ...session.ptySize }).catch(() => {});
 }
 
 async function reconnectSession(previousId, automatic = false) {
@@ -627,7 +634,8 @@ async function startConnection(session) {
   terminal.writeln(t('\x1b[90m正在准备 SSH 连接，请在系统对话框中输入凭据…\x1b[0m'));
   let result;
   try {
-    result = await request('connect', { hostId: host.id, expectedTarget: host, route: host.localRoute, sessionId: id, columns: terminal.cols, rows: terminal.rows });
+    session.ptySize = { columns: terminal.cols, rows: terminal.rows };
+    result = await request('connect', { hostId: host.id, expectedTarget: host, route: host.localRoute, sessionId: id, ...session.ptySize });
   } catch (error) {
     if (sessions.get(id) !== session || session.stopping || session.status === 'closed') return;
     session.status = 'closed';
@@ -640,6 +648,7 @@ async function startConnection(session) {
   if (sessions.get(id) !== session || session.stopping || session.status === 'closed') return;
   session.status = 'connected';
   session.connectedAt ??= performance.now();
+  syncPtySize(session);
   refreshWorkspace(result.workspace);
   renderTabs(); updateTerminalToolbar(); updateFooter();
   if (activeSession === id) { fitActiveTerminal(); if (!document.querySelector('dialog[open], #terminal-search')) terminal.focus(); }

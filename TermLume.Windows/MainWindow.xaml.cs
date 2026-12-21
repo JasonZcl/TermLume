@@ -23,6 +23,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        WindowWorkArea.Attach(this, WindowContent);
         Loaded += InitializeAsync;
         Closing += OnClosing;
         StartupClose.Click += (_, _) => Close();

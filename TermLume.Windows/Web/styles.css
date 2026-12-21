@@ -301,7 +301,8 @@ body[data-platform="macos"] { font-family: -apple-system, BlinkMacSystemFont, 'S
 .snippet-panel-empty { padding: 48px 10px; text-align: center; line-height: 1.8; }
 .snippet-panel-empty > .icon { width: 28px; height: 28px; color: #8087b9; }
 @media (max-width: 920px) { .terminal-toolbar { gap: 8px; padding: 0 10px; } .terminal-toolbar > div { gap: 5px; } #terminal-endpoint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
-.terminal-pane { position: absolute; inset: 0; padding: 14px 10px 4px 17px; }
+/* FitAddon 按父元素的计算宽高分配字符网格，须排除内边距和分屏标题占用的空间。 */
+.terminal-pane { position: absolute; inset: 0; box-sizing: content-box; padding: 14px 10px 4px 17px; }
 .xterm { height: 100%; }
 .xterm-viewport { border-radius: 0 !important; }
 

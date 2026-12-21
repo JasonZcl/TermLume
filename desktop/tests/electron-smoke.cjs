@@ -104,6 +104,26 @@ async function exerciseRoutes(window, evaluate, waitFor) {
   assert.doesNotMatch(await evaluate(button + '.title'), /SOCKS5/);
 }
 
+async function assertTerminalFits(evaluate, count) {
+  // Let ResizeObserver and xterm's renderer run before measuring the actual cell grid.
+  const panes = await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+    const footer = $('.statusbar').getBoundingClientRect();
+    resolve([...document.querySelectorAll('.terminal-pane:not(.hidden)')].map(pane => {
+      const host = pane.querySelector('.xterm').getBoundingClientRect();
+      const grid = pane.querySelector('.xterm-screen').getBoundingClientRect();
+      return { width: grid.width, height: grid.height,
+        bottom: Math.min(footer.top, host.bottom, innerHeight) - grid.bottom,
+        right: Math.min(host.right, innerWidth) - grid.right };
+    }));
+  })))`);
+  assert.equal(panes.length, count);
+  for (const pane of panes) {
+    assert.ok(pane.width > 0 && pane.height > 0, 'terminal grid must be rendered');
+    assert.ok(pane.bottom >= -1, 'last terminal row clipped by ' + -pane.bottom + 'px');
+    assert.ok(pane.right >= -1, 'last terminal column clipped by ' + -pane.right + 'px');
+  }
+}
+
 async function exerciseTerminalLayout(window, evaluate, waitFor) {
   // Use the actual browser widgets, worker and per-account layout store, with no SSH sockets.
   assert.equal(await evaluate('sessions.size'), 0);
@@ -132,6 +152,12 @@ async function exerciseTerminalLayout(window, evaluate, waitFor) {
     testSplit.first.terminal.writeln('fixture second');
   })()`);
   try {
+    await assertTerminalFits(evaluate, 1);
+    const [width, height] = window.getContentSize();
+    window.setContentSize(width - 68, height - 52);
+    await assertTerminalFits(evaluate, 1);
+    window.setContentSize(width, height);
+    await assertTerminalFits(evaluate, 1);
     const openMenu = async index => {
       await evaluate(`$('.tab.active .tab-options').click(); $('#tab-menu [data-menu="${index}"]').click()`);
     };
@@ -148,6 +174,7 @@ async function exerciseTerminalLayout(window, evaluate, waitFor) {
     await evaluate("$('#editor-form').requestSubmit()");
     await waitFor("!$('#editor-dialog').open && $('#terminals').dataset.split === 'columns'");
     await waitFor("testSplit.first.terminal.cols > 1 && testSplit.first.terminal.cols < 80 && testSplit.first.terminal.rows > 2");
+    await assertTerminalFits(evaluate, 2);
     assert.ok(await evaluate(`(() => {
       const [a, b] = [...sessions.values()].map(s => s.pane.getBoundingClientRect());
       return a.width > 100 && b.width > 100 && a.right <= b.left + 1;
@@ -167,6 +194,7 @@ async function exerciseTerminalLayout(window, evaluate, waitFor) {
     await evaluate("closeTerminalSearch(); $('[data-action=splitRows]').click()");
     await waitFor("$('#terminals').dataset.split === 'rows'");
     await evaluate("for (let i = 0; i < 2; i++) $('#split-handle').dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowUp'}))");
+    await assertTerminalFits(evaluate, 2);
     assert.ok(await evaluate(`(() => {
       const [a, b] = [...sessions.values()].map(s => s.pane.getBoundingClientRect());
       return a.height > 60 && a.height < b.height && a.bottom <= b.top + 1;

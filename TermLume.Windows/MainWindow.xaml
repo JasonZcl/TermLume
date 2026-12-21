@@ -16,18 +16,8 @@
         <shell:WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0"
                             CornerRadius="8" UseAeroCaptionButtons="False" />
     </shell:WindowChrome.WindowChrome>
-    <Grid>
-        <Grid.Style>
-            <Style TargetType="Grid">
-                <!-- 为原生缩放命中区留出空间，防止 WebView2 吞掉窗口边缘的鼠标事件。 -->
-                <Setter Property="Margin" Value="6" />
-                <Style.Triggers>
-                    <DataTrigger Binding="{Binding WindowState, RelativeSource={RelativeSource AncestorType=Window}}" Value="Maximized">
-                        <Setter Property="Margin" Value="0" />
-                    </DataTrigger>
-                </Style.Triggers>
-            </Style>
-        </Grid.Style>
+    <!-- 普通窗口为缩放命中区留边。最大化时按当前显示器的实际可用区域调整。 -->
+    <Grid x:Name="WindowContent" Margin="6" UseLayoutRounding="True">
         <wv2:WebView2 x:Name="Browser" DefaultBackgroundColor="#1E1E2F" AllowExternalDrop="True" />
         <TextBlock x:Name="StartupMessage" Text="{local:Translate '正在准备你的工作空间…'}" HorizontalAlignment="Center"
                    TextWrapping="Wrap" Margin="40" TextAlignment="Center"

@@ -37,7 +37,7 @@ function desktop(autoReconnect = true) {
       cols = 80; rows = 24; history = ''; options = {};
       loadAddon() {} open() {} focus() {} dispose() { this.disposed = true; }
       onData(callback) { this.type = callback; }
-      onResize(callback) { this.resize = callback; }
+      onResize(callback) { this.resize = size => { Object.assign(this, size); callback(size); }; }
       write(text, ack) { this.history += text; if (ack) this.ack = ack; }
       writeln(text) { this.write(text + '\n'); }
       paste(text) { this.type(text); }
@@ -89,6 +89,35 @@ function desktop(autoReconnect = true) {
     state: () => document.querySelector('#terminal-state').textContent
   };
 }
+
+test('PTY uses the final size after resizing during SSH setup without replaying events on the reply', async () => {
+  for (const connectedEvent of [true, false]) {
+    const page = desktop(false);
+    const opening = page.context.connectHost(page.host.id);
+    const call = page.latest('connect');
+    const { sessionId, columns, rows } = call.payload;
+    const { terminal } = page.sessions.get(sessionId);
+    assert.deepEqual([columns, rows], [80, 24]);
+    terminal.resize({ cols: 90, rows: 28 });
+    terminal.resize({ cols: 180, rows: 49 });
+    assert.equal(page.commands('resize').length, 0);
+    if (connectedEvent) {
+      page.notify({ type: 'connected', sessionId });
+      assert.equal(page.commands('resize').length, 1);
+    }
+    page.reply(call);
+    await opening;
+    assert.deepEqual(page.commands('resize').map(call => ({ ...call.payload })), [
+      { sessionId, columns: 180, rows: 49 }
+    ]);
+  }
+});
+
+test('an unchanged PTY size needs no extra resize when the connection opens', async () => {
+  const page = desktop(false);
+  await page.connect();
+  assert.equal(page.commands('resize').length, 0);
+});
 
 test('reconnect keeps tab position, history and live keyboard routing with all twelve tabs occupied', async () => {
   const page = desktop(false);
