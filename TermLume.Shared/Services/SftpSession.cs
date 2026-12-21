@@ -19,11 +19,11 @@ public sealed class SftpSession : IDisposable
     public HostProfile Host { get; }
     public event Action? Ended;
 
-    public SftpSession(HostProfile host, string secret, Func<HostKeyEventArgs, bool> verifyHostKey, ConnectionSettings? settings = null)
+    public SftpSession(HostProfile host, string secret, Func<HostKeyEventArgs, bool> verifyHostKey, ConnectionSettings? settings = null, SshTransport? transport = null)
     {
         Host = host;
         settings ??= new();
-        authentication = new SshAuthentication(host, secret, settings);
+        authentication = new SshAuthentication(host, secret, settings, transport);
         client = new SftpClient(authentication.Connection)
         {
             OperationTimeout = TimeSpan.FromSeconds(settings.SftpTimeoutSeconds)

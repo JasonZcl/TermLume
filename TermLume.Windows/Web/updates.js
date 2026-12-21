@@ -76,7 +76,7 @@ async function runUpdateAction(action, options = {}) {
     else if (action !== 'automatic' || !latest) $('#desktop-update-notice')?.remove();
   } catch {
     if (generation !== updateGeneration || !ready || action === 'automatic') return;
-    toast(t(action === 'open' ? '无法打开发布页面。' : action === 'check' ? '检查更新失败，请稍后重试。' : '无法保存更新设置。'), true);
+    toast(action === 'open' ? '无法打开发布页面。' : action === 'check' ? '检查更新失败，请稍后重试。' : '无法保存更新设置。', true);
   } finally {
     if (generation === updateGeneration && ready) {
       updateBusy = false;

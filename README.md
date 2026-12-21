@@ -4,12 +4,12 @@ TermLume 是一款支持 Windows 与 macOS 的 SSH / SFTP 桌面客户端，提�
 
 | 组件 | 版本 / 技术 | 职责 |
 | --- | --- | --- |
-| 桌面客户端 | 0.10.0；Windows WPF / macOS Electron | SSH / SFTP、本机凭据与信任、工作区界面和离线草稿 |
+| 桌面客户端 | 0.11.1；Windows WPF / macOS Electron | SSH / SFTP、本机凭据与信任、工作区界面和离线草稿 |
 | 工作区 API | 0.9.0；ABP Framework 10.7.1 / .NET 11 | 业务权限、配置同步、团队协作和服务端审计 |
 | PostgreSQL | 独立 `termlume` 业务库 | 保存所有账号和工作区的业务数据，通过 RLS 隔离 |
 | Aegis-IAM | 同级目录中的独立项目 | 登录、会话、令牌签发与撤销 |
 
-SSH / SFTP 由桌面端直接连接目标服务器；工作区 API 负责业务数据同步。使用软件需要可达的 IAM 和工作区 API，本机回环地址用于当前电脑联调。变更记录见 [CHANGELOG](CHANGELOG.md)，安全边界见 [SECURITY](SECURITY.md)，开发与提交约定见 [CONTRIBUTING](CONTRIBUTING.md)。
+桌面端通过直连、跳板机或代理建立 SSH / SFTP 连接。工作区 API 负责业务数据同步。使用软件需要可达的 IAM 和工作区 API。变更记录见 [CHANGELOG](CHANGELOG.md)，安全边界见 [SECURITY](SECURITY.md)，开发与提交约定见 [CONTRIBUTING](CONTRIBUTING.md)。
 
 历史修复及验证结果见 [2026-11-20 安全检查](docs/security-review-2026-11-20.md)，本次正式部署准备的验证结果见 [正式部署指南](docs/production.md)，建议提交描述见 [提交说明](docs/commit-message.md)。
 
@@ -19,7 +19,7 @@ SSH / SFTP 由桌面端直接连接目标服务器；工作区 API 负责业务�
 
 启动后必须先通过 Aegis-IAM 登录，才能使用工作空间。当前分发配置使用正式 IAM `https://iam.leisora.icu`、工作区 API `https://termlume.leisora.icu` 和公共客户端 `termlume-desktop`，回调地址为 `http://127.0.0.1:47831/callback/`，允许 `openid profile email offline_access`。正式服务器的 DNS、HTTPS、IAM 客户端登记和已有 Docker 数据库接入步骤见 [正式部署](docs/production.md)；协议与会话说明见 [Aegis-IAM 对接](docs/aegis-iam.md)。
 
-桌面端当前版本为 **0.10.0**，本地安装包为 `artifacts/TermLume-0.10.0-win-x64-Setup.exe`，校验值见同目录 `.sha256` 文件。桌面端变更见 [变更记录](CHANGELOG.md)。工作区服务端已迁移至 **ABP Framework，版本 0.9.0**，兼容此桌面端，见 [服务端更新说明](docs/releases/0.9.0.md)。本地构建尚未上传 GitHub Releases。
+桌面端当前版本为 **0.11.1**，本地安装包为 `artifacts/TermLume-0.11.1-win-x64-Setup.exe`，校验值见同目录 `.sha256` 文件。桌面端变更见 [变更记录](CHANGELOG.md)。工作区服务端已迁移至 **ABP Framework，版本 0.9.0**，兼容此桌面端，见 [服务端更新说明](docs/releases/0.9.0.md)。本地构建尚未上传 GitHub Releases。
 
 ## 正式环境部署
 
@@ -46,19 +46,19 @@ Invoke-RestMethod http://127.0.0.1:18741/healthz
 
 ### 下载安装包（Windows）
 
-从 0.9.x 升级时，先结束正在进行的传输，退出 TermLume，再手动运行 0.10.0 安装包。安装程序会保留个人数据。本次无需更新 IAM、工作区 API 或数据库。当前构建使用正式服务地址，本机测试的地址覆盖方法见 [开发联调](docs/postgresql.md)。
+从旧版升级时，先结束正在进行的传输，退出 TermLume，再手动运行 0.11.1 安装包。安装程序会保留个人数据。本次无需更新 IAM、工作区 API 或数据库。当前构建使用正式服务地址，本机测试的地址覆盖方法见 [开发联调](docs/postgresql.md)。
 
 | 项目 | 说明 |
 | --- | --- |
-| 当前版本 | v0.10.0 |
+| 当前版本 | v0.11.1 |
 | 下载位置 | [GitHub Releases → Assets](https://github.com/JasonZcl/TermLume/releases) |
-| 安装包文件名 | `TermLume-0.10.0-win-x64-Setup.exe` |
+| 安装包文件名 | `TermLume-0.11.1-win-x64-Setup.exe` |
 | 安装包大小 | 以安装包文件属性为准 |
 | 目标平台 | Windows 10 / 11，win-x64 安装包 |
 | .NET 环境 | 已内置，不需要另外安装 .NET Runtime 或 SDK |
 | WebView2 环境 | 已安装则复用；缺少时需要联网安装 Microsoft 官方运行时 |
 
-1. 本地测试使用 `artifacts/TermLume-0.10.0-win-x64-Setup.exe`；正式发布后可从 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 对应版本 **Assets** 下载。`Source code (zip)` / `Source code (tar.gz)` 是源码，不是安装包。
+1. 本地测试使用 `artifacts/TermLume-0.11.1-win-x64-Setup.exe`；正式发布后可从 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 对应版本 **Assets** 下载。`Source code (zip)` / `Source code (tar.gz)` 是源码，不是安装包。
 2. 保存远端工作并正常退出旧版 TermLume，然后双击安装包，选择简体中文或 English，按提示安装。
 3. 安装完成后，从开始菜单打开 TermLume；安装器默认不自动启动应用。初始程序目录为 `%LOCALAPPDATA%\Programs\TermLume`，也可以在安装时修改。
 4. 升级时直接运行新安装包，无需手动卸载；安装器会先静默卸载已登记的旧版程序，再安装新版本。主机、分组、语言、快捷键、已知主机、日志和缓存保存在独立的 `%LOCALAPPDATA%\TermLume`，自动卸载始终保留这些数据。
@@ -67,15 +67,33 @@ Invoke-RestMethod http://127.0.0.1:18741/healthz
 
 ### 校验安装包
 
-v0.10.0 的 SHA-256 随安装包输出在 `.exe.sha256` 文件中，每次重新构建后均重新生成。
+v0.11.1 的 SHA-256 随安装包输出在 `.exe.sha256` 文件中，每次重新构建后均重新生成。
 
 在下载的安装包所在目录打开 PowerShell，运行以下命令，将输出的 `Hash` 与对应版本的校验值比较（大小写不影响比较）：
 
 ```powershell
-Get-FileHash -LiteralPath ./TermLume-0.10.0-win-x64-Setup.exe -Algorithm SHA256
+Get-FileHash -LiteralPath ./TermLume-0.11.1-win-x64-Setup.exe -Algorithm SHA256
 ```
 
 应用和安装包目前未使用代码签名证书，Windows 可能提示发布者未知。校验值用于核对文件完整性，不能代替发布者数字签名。
+
+## 使用跳板机、代理和端口转发
+
+在「所有主机」中，将鼠标移到已保存的目标主机卡片，点击链环图标 **连接方式**。同一台主机的 SSH 和 SFTP 使用相同设置。选择「直接连接」可取消跳板或代理。修改只影响后续连接。
+
+| 使用场景 | 操作 |
+| --- | --- |
+| 内网主机需要跳板机 | 先把跳板机添加为一台可直接连接的主机，再打开目标主机的「连接方式」，选择「SSH 跳板机」并保存。连接时先确认跳板机的凭据和指纹，再确认目标主机。 |
+| 通过代理连接 | 选择 SOCKS5 或 HTTP CONNECT，填写代理主机名或 IP 和端口。仅支持无需认证的代理。 |
+| 本机访问远端服务 | 建立 SSH 终端后，在顶部点击「端口转发」，填写本地端口、目标主机、目标端口并开启。 |
+
+例如，SSH 服务器本机的 PostgreSQL 已监听 `127.0.0.1:5432`，可将本地端口设为 `15432`，目标主机填 `127.0.0.1`，目标端口填 `5432`。此时本机数据库工具连接 `127.0.0.1:15432` 即可，仍需数据库凭据。目标地址由 SSH 服务器访问，若服务在 Docker 内，需填写从 SSH 服务器可达的地址和端口。
+
+每个 SSH 会话最多开启 8 条 TCP 转发，本地端口范围为 1024–65535。关闭转发面板后仍可使用，点击「停止」或断开 SSH 即结束。重连后需手动重新开启。跳板和本地转发都需要对应 SSH 服务器允许 TCP 转发。开启监听后如无法访问，请检查远端转发权限以及目标服务是否可达。
+
+连接方式仅保存在本机当前账号的对应工作区。换设备后需单独配置。跳板机被移除或主机地址变化时，请先核对最新配置，再打开「连接方式」重新保存。
+
+如果提示无法读取 `connection-routes.json`，客户端会在请求凭据前停止连接。请退出应用，检查当前工作区数据目录中的文件权限，或从本机备份恢复该文件。移走文件会使该工作区的主机恢复默认直连，重新连接前务必先配置需要的跳板机或代理。
 
 ## 检查更新和恢复连接
 
@@ -117,8 +135,8 @@ Get-FileHash -LiteralPath ./TermLume-0.10.0-win-x64-Setup.exe -Algorithm SHA256
 
 | 设备 | 构建命令（在 `desktop` 目录中） | 生成文件 |
 | --- | --- | --- |
-| Apple Silicon | `npm run dist:mac:arm64` | `TermLume-0.10.0-macOS-arm64.dmg` / `.zip` |
-| Intel | `npm run dist:mac:x64` | `TermLume-0.10.0-macOS-x64.dmg` / `.zip` |
+| Apple Silicon | `npm run dist:mac:arm64` | `TermLume-0.11.1-macOS-arm64.dmg` / `.zip` |
+| Intel | `npm run dist:mac:x64` | `TermLume-0.11.1-macOS-x64.dmg` / `.zip` |
 
 - **安装与升级**：打开 DMG，将 `TermLume.app` 拖入「应用程序」。更新前正常退出旧版本，再替换应用；个人配置放在独立目录，不随 `.app` 覆盖。内置 .NET 后端，使用者无需另外安装 .NET 或 WebView2。
 - **界面与操作**：保留主机、分组、命令片段、已知主机、日志、中英文切换与 SSH / SFTP 功能；使用 macOS 红黄绿窗口按钮、可缩放窗口、原生文件选择框及独立密码弹窗。可从 Finder 拖入普通文件上传，双栏间拖放上传 / 下载；不支持从远端面板直接拖出到 Finder。
@@ -156,12 +174,12 @@ dotnet run --project TermLume.Windows
 发布框架依赖版。目标设备需要 .NET 11 Desktop Runtime（11.0.1 或更新补丁）和 WebView2 Runtime。
 
 ```powershell
-dotnet publish TermLume.Windows/TermLume.Windows.csproj -c Release -r win-x64 --self-contained false -o "$env:TEMP/TermLume-framework-dependent-v0.10.0"
+dotnet publish TermLume.Windows/TermLume.Windows.csproj -c Release -r win-x64 --self-contained false -o "$env:TEMP/TermLume-framework-dependent-v0.11.1"
 ```
 
 ## Windows 安装包
 
-运行本地 `artifacts/TermLume-0.10.0-win-x64-Setup.exe`，或在正式发布后从 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 下载对应安装包，再双击安装。支持简体中文 / English 安装及卸载界面，默认仅为当前 Windows 用户安装，无需管理员权限；可选桌面快捷方式，也可从开始菜单打开。安装包内置 .NET，目标电脑无需另外安装 .NET Desktop Runtime。缺少 WebView2 Runtime 时，安装器使用带 Microsoft 数字签名的官方引导程序联网安装；离线电脑请提前安装 WebView2 Evergreen Runtime。运行时安装失败会中止应用安装，不继续更新程序文件。不自动启动应用，避免意外创建连接。
+运行本地 `artifacts/TermLume-0.11.1-win-x64-Setup.exe`，或在正式发布后从 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 下载对应安装包，再双击安装。支持简体中文 / English 安装及卸载界面，默认仅为当前 Windows 用户安装，无需管理员权限；可选桌面快捷方式，也可从开始菜单打开。安装包内置 .NET，目标电脑无需另外安装 .NET Desktop Runtime。缺少 WebView2 Runtime 时，安装器使用带 Microsoft 数字签名的官方引导程序联网安装；离线电脑请提前安装 WebView2 Evergreen Runtime。运行时安装失败会中止应用安装，不继续更新程序文件。不自动启动应用，避免意外创建连接。
 
 - **升级 / 重装**：直接运行新安装包，无需手动卸载。安装器按固定产品标识识别当前用户已登记的旧版，先检查运行状态、路径、版本和 WebView2 前置条件，再使用旧版自己的卸载器静默移除程序文件，最后安装新版本。自动卸载始终保留个人数据，旧版卸载失败或卸载器缺失时停止安装；也支持选择新程序目录，旧目录内非安装器创建的文件会保留。主机、分组、设置、信任记录、日志和缓存仍保存在 `%LOCALAPPDATA%\TermLume`，不会覆盖或初始化。阻止降级，包括通过更改安装目录绕过版本检查。只处理当前用户已登记的同一产品，不搜索或删除其他账号、便携副本及下载的旧安装包。新文件安装阶段失败不会自动恢复已卸载的旧版程序，可修复问题后重新运行同版或更新安装包；个人数据继续保留。
 - **先关闭应用**：安装 / 卸载前请保存远端工作并正常退出 TermLume。检测到运行中的实例会要求先关闭，不强制结束 SSH 会话、不自动重启应用。
@@ -268,7 +286,9 @@ node --test tests/*.test.cjs desktop/tests/*.test.cjs
 
 在「设置 → 外观 → 界面语言」中选择「简体中文」或「English」；英文路径为「Settings → Appearance → Interface language」。切换立即生效，重启后保留，不会断开 SSH / SFTP 连接、重建终端或清空传输队列。旧配置默认使用简体中文，保存失败时保留上一次成功的语言。
 
-仅翻译应用界面及系统生成的提示；用户填写的主机名、分组名、备注、命令片段、文件名、路径和远端终端输出保持原样。内置「未分组」只改变显示名称，不改写原分组值；历史日志在展示时翻译，日志原文、事件 ID 和导出内容不改写。日期显示随界面语言切换，时区不变。Windows 系统文件选择框、系统消息框按钮以及第三方组件返回的原始错误可能遵循系统 / 组件语言。
+登录和同步异常、SSH 和 SFTP 错误、连接方式与端口转发提示、表单校验、凭据窗口及软件确认按钮都会跟随所选语言。常见系统与第三方组件错误会转为相应的操作提示。操作系统自带的文件选择器等窗口，其内置按钮仍由系统决定语言。
+
+用户填写的主机名、分组名、备注、命令片段、文件名、路径和远端终端输出保持原样。内置「未分组」只改变显示名称。历史日志在展示时翻译，日志原文、事件 ID、导出内容和已写入的终端历史不改写。日期显示随界面语言切换，时区不变。
 
 中文源文案作为稳定键，英文资源统一位于 `TermLume.Windows/Web/locales/en.json`，前端和原生 WPF 共用同一词典。前端使用 `t()` 处理普通提示、`msg` 处理带参数的提示、`ui` / `uiHtml()` 只翻译模板静态部分，不翻译插入的用户数据。语言偏好存入 `workspace.json` 的 `preferences.language`，支持 `zh-CN` / `en`；未知的旧值回退为中文，不会在加载时静默覆盖原配置。
 
@@ -313,13 +333,13 @@ SFTP 活动会记录连接结果、文件操作类型、传输方向和完成字
 - 同一地址和端口已有身份时，未信任的新密钥算法同样阻止连接，不会重新弹出首次信任提示；核验服务器变更后，需在已知主机中显式移除该端点旧记录再重新登记。已有多算法信任记录仍可正常核验。
 - 单个终端的 SSH 接收缓冲在分配前限制为 4 MiB，包含 PTY 建立阶段；超限仅断开对应会话。界面单批输出确认超过 30 秒也会断开连接，防止无响应界面长期占用连接资源。
 - WebView2 只加载本地虚拟域名资源，禁止外部导航、弹窗、下载和权限申请；页面采用 CSP，不从 CDN 加载脚本。终端输出交由 xterm.js 解析，不插入 HTML。
-- macOS 使用隔离、沙箱化的 Electron 页面，只加载随应用分发的 `termlume://app/` 资源；原生桥校验主窗口与主 frame、操作白名单和消息上限。后端通过子进程标准输入 / 输出通信，仅在账号登录期间开启 IPv4 回环回调端口；密码由独立受限窗口交给连接后端，不注入主工作台。
+- macOS 使用隔离、沙箱化的 Electron 页面，只加载随应用分发的 `termlume://app/` 资源。原生桥校验主窗口与主 frame、操作白名单和消息上限。后端通过子进程标准输入 / 输出通信。登录回调、跳板机通道和手动开启的本地转发会使用 IPv4 回环端口。密码由独立受限窗口交给连接后端，不注入主工作台。
 - 将配置备份到安全位置。应用退出后可复制 / 恢复 `workspace.json`。损坏的配置会阻止启动，不会被静默覆盖。
 - 账号登录、续期、资料校验和退出会请求配置的 Aegis-IAM 服务；访问和 ID 令牌仅保存在后端内存，刷新凭据安全保存在 Windows 凭据管理器 / macOS 钥匙串。正常关闭后重新打开会自动向 IAM 验证并恢复会话；退出登录会清除本机凭据并请求服务端撤销。主机和片段通过工作区 API 同步；活动日志按账号设置上传有限元数据，不含遥测。WebView2 Runtime 自身由 Microsoft 管理。
 
 ## 当前范围
 
-当前支持真实 SSH 终端与 SFTP 文件管理。暂不包含跳板机、代理、端口转发、SSH agent、键盘交互 / MFA、密钥生成和静默安装更新。具体兼容性取决于服务器和认证配置。
+当前支持真实 SSH 终端、SFTP 文件管理、单跳 SSH、免认证代理和本地 TCP 转发。暂不包含多跳、代理账号认证、远程或动态转发、SSH agent、键盘交互 / MFA、密钥生成和静默安装更新。具体兼容性取决于服务器和认证配置。
 
 ## 项目结构
 

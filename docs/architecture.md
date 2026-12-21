@@ -18,7 +18,13 @@ TermLume.Shared → HTTPS / 本机 HTTP → TermLume.Api → PostgreSQL
 - `TermLume.Shared` 是 `net11.0` 类库，由 Windows 应用和后端通过 `ProjectReference` 共享模型、服务与请求处理。
 - **业务 API**：`TermLume.Api` 基于 ABP Framework 10.7.1，通过 `TermLumeApiModule` 配置服务与管线、Autofac 注入 `WorkspaceAppService`，由显式 MVC 控制器保持 `/v1/workspace` 桌面协议。标准认证处理器验证 Aegis 访问令牌与实时授权，再由应用服务按账号访问 PostgreSQL。它与桌面后台进程是独立服务，数据库凭据只存在于服务器配置。
 - **Windows 入口**：`TermLume.Windows` 是 WPF / WebView2 应用，负责窗口、系统剪贴板、文件选择和原生对话框。
-- **macOS 入口**：`desktop` 负责 Electron 窗口与系统能力；`TermLume.DesktopBackend` 只负责启动核心、JSON Lines 通信和工作区线程调度，除账号登录期间的 IPv4 回环回调外，不启动本地网络服务。
+- **macOS 入口**由 `desktop` 负责 Electron 窗口与系统能力。`TermLume.DesktopBackend` 负责启动核心、JSON Lines 通信和工作区线程调度。账号登录回调、跳板机通道和用户开启的本地转发按需使用 IPv4 回环端口。
+
+## 连接方式与转发
+
+`WorkspaceController.Routes.cs` 在当前账号和工作区目录读取 `connection-routes.json`。它将界面提交的目标、跳板或代理与本地记录及当前主机配置逐项核对。配置独立于同步队列和导出数据，SSH 与 SFTP 共用校验逻辑。
+
+`SshTransport` 为单次连接管理跳板机客户端和临时回环通道。目标密码重试可复用已认证的跳板机，目标信任记录仍使用原始地址和端口。代理模式由 SSH.NET 处理 SOCKS5 或 HTTP CONNECT。用户手动开启的转发由 `SshSession` 持有，跟随该会话关闭。重连更换会话标识，不继承转发规则。
 
 ## 核心目录
 

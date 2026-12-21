@@ -1,3 +1,6 @@
+import base64
+import hashlib
+import json
 import logging
 import os
 import posixpath
@@ -12,11 +15,13 @@ import paramiko
 logging.getLogger("paramiko").setLevel(logging.CRITICAL)
 root = Path(sys.argv[1]).resolve()
 long_lived = sys.argv[2:] == ["--long-lived"]
+routes = sys.argv[2:] == ["--routes"]
 remote = root / "remote"
 remote.mkdir()
 password_checks = root / "password-checks.bin"
 password_checks.touch()
 host_key = paramiko.RSAKey.generate(2048)
+jump_key = paramiko.RSAKey.generate(2048) if routes else None
 host_key.write_private_key_file(str(root / "client.key"))
 host_key.write_private_key_file(str(root / "client-encrypted.key"), password="synthetic-passphrase")
 stopped = threading.Event()
@@ -81,7 +86,8 @@ class FixtureSftp(paramiko.SFTPServerInterface):
 
 
 class FixtureServer(paramiko.ServerInterface):
-    def __init__(self):
+    def __init__(self, jump=False):
+        self.jump = jump
         self.username = ""
         self.ready = threading.Event()
 
@@ -90,6 +96,8 @@ class FixtureServer(paramiko.ServerInterface):
         with password_checks.open("ab") as counter:
             counter.write(b".")
         self.username = username
+        if self.jump:
+            return paramiko.AUTH_SUCCESSFUL if (username, password) == ("jump", "jump-test-only") else paramiko.AUTH_FAILED
         if username == "publickey-only":
             return paramiko.AUTH_FAILED
         return paramiko.AUTH_SUCCESSFUL if password == "test-only" else paramiko.AUTH_FAILED
@@ -101,10 +109,20 @@ class FixtureServer(paramiko.ServerInterface):
 
     def check_auth_publickey(self, username, key):
         self.username = username
-        return paramiko.AUTH_SUCCESSFUL if key == host_key else paramiko.AUTH_FAILED
+        return paramiko.AUTH_SUCCESSFUL if not self.jump and key == host_key else paramiko.AUTH_FAILED
 
     def check_channel_request(self, kind, channel_id):
-        return paramiko.OPEN_SUCCEEDED if kind == "session" else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+        if not self.jump and kind == "session" and (not routes or not self.ready.is_set()):
+            return paramiko.OPEN_SUCCEEDED
+        return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+
+    def check_channel_direct_tcpip_request(self, chanid, origin, destination):
+        # 跳板只通到本进程的 SSH，目标主机只通到本进程的回显端口。
+        if routes and (self.jump or (self.username == "echo" and self.ready.is_set())):
+            target = listener if self.jump else echo_listener
+            if destination == target.getsockname():
+                return paramiko.OPEN_SUCCEEDED
+        return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
 
     def check_channel_pty_request(self, *arguments):
         return True
@@ -132,12 +150,42 @@ def flood(channel):
         print(f"Flood attempted bytes: {32 * 1024 * 1024 - remaining}", flush=True)
 
 
-def serve(connection):
+def relay(peer, target, name):
+    # 只使用监听套接字自身的地址，绝不按客户端传入的地址发起连接。
+    def copy(source, sink):
+        try:
+            while data := source.recv(65536):
+                sink.sendall(data)
+        except (OSError, EOFError):
+            pass
+        finally:
+            for stream in (source, sink):
+                try:
+                    stream.shutdown(socket.SHUT_RDWR)
+                except (OSError, EOFError):
+                    pass
+
+    with peer, socket.create_connection(target.getsockname(), timeout=60) as remote_socket:
+        with (root / f"{name}.bin").open("ab") as counter:
+            counter.write(b".")
+        threading.Thread(target=copy, args=(peer, remote_socket), daemon=True).start()
+        copy(remote_socket, peer)
+
+
+def accept_tunnels(transport, jump):
+    target, name = (listener, "jump") if jump else (echo_listener, "forward")
+    while transport.is_active() and not stopped.is_set():
+        channel = transport.accept(0.25)
+        if channel is not None:
+            threading.Thread(target=relay, args=(channel, target, name), daemon=True).start()
+
+
+def serve(connection, jump=False):
     transport = paramiko.Transport(connection)
     transports.append(transport)
-    transport.add_server_key(host_key)
+    transport.add_server_key(jump_key if jump else host_key)
     transport.set_subsystem_handler("sftp", paramiko.SFTPServer, FixtureSftp)
-    server = FixtureServer()
+    server = FixtureServer(jump)
     original_send = transport._send_user_message
     delayed = False
 
@@ -153,16 +201,21 @@ def serve(connection):
     transport._send_user_message = send
     try:
         transport.start_server(server=server)
+        if jump:
+            accept_tunnels(transport, True)
+            return
         channel = transport.accept(15)
         if channel is None:
             return
         # 长连接测试需跨过 IAM 定时校验，避免测试服务器先因空闲断开。
-        channel.settimeout(150 if long_lived else 15)
+        channel.settimeout(150 if long_lived or routes else 15)
         if server.username in ("sftp", "startup-flood"):
             stopped.wait(150 if long_lived else 45)
             return
         if not server.ready.wait(150 if long_lived else 15):
             return
+        if routes and server.username == "echo":
+            threading.Thread(target=accept_tunnels, args=(transport, False), daemon=True).start()
         if server.username == "quiet":
             channel.sendall(b"renderer-ack-timeout")
             stopped.wait(45)
@@ -197,20 +250,92 @@ def watch_stdin():
     stopped.set()
 
 
-listener = socket.socket()
-listener.bind(("127.0.0.1", 0))
-listener.listen(8)
-listener.settimeout(0.25)
+def serve_local(connection, name):
+    # 两种代理均仅支持无认证、到本测试目标的唯一请求。
+    destination = listener.getsockname()
+    address, port = destination
+    with connection:
+        connection.settimeout(60)
+        if name == "echo":
+            while data := connection.recv(65536):
+                connection.sendall(data)
+            return
+        with connection.makefile("rb") as request:
+            if name == "socks5":
+                greeting = request.read(2)
+                if len(greeting) != 2 or greeting[0] != 5 or 0 not in request.read(greeting[1]):
+                    return
+                connection.sendall(b"\x05\x00")
+                if request.read(3) != b"\x05\x01\x00":
+                    return
+                kind = request.read(1)
+                if kind == b"\x01":
+                    if request.read(4) != socket.inet_aton(address):
+                        return
+                elif kind != b"\x03" or request.read(1 + len(address)) != bytes([len(address)]) + address.encode():
+                    return
+                if request.read(2) != port.to_bytes(2, "big"):
+                    return
+                connection.sendall(b"\x05\x00\x00\x01" + socket.inet_aton(address) + port.to_bytes(2, "big"))
+            elif name == "http":
+                authority = f"CONNECT {address}:{port} HTTP/1.".encode()
+                if request.readline(512) not in (authority + b"0\r\n", authority + b"1\r\n"):
+                    return
+                for _ in range(32):
+                    header = request.readline(512)
+                    if header == b"\r\n":
+                        break
+                    if not header.endswith(b"\r\n") or b"authorization:" in header.lower():
+                        return
+                else:
+                    return
+                connection.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            else:
+                return
+        relay(connection, listener, name)
+
+
+def listen():
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(8)
+    sock.settimeout(0.25)
+    return sock
+
+
+def accept_connections(sock, handler, *args):
+    while not stopped.is_set():
+        try:
+            connection, _ = sock.accept()
+        except socket.timeout:
+            continue
+        except OSError:
+            return
+        threading.Thread(target=handler, args=(connection, *args), daemon=True).start()
+
+
+listener = listen()
+listeners = {"target": listener}
+if routes:
+    def fingerprint(key):
+        digest = hashlib.sha256(key.asbytes()).digest()
+        return "SHA256:" + base64.b64encode(digest).decode().rstrip("=")
+
+    listeners.update({name: listen() for name in ("jump", "echo", "socks5", "http")})
+    echo_listener = listeners["echo"]
+    for name in ("jump", "echo", "socks5", "http"):
+        handler = (serve, True) if name == "jump" else (serve_local, name)
+        threading.Thread(target=accept_connections, args=(listeners[name], *handler), daemon=True).start()
+    manifest = {name: sock.getsockname()[1] for name, sock in listeners.items()}
+    manifest.update(jumpKey=fingerprint(jump_key), targetKey=fingerprint(host_key))
+    (root / "routes.tmp").write_text(json.dumps(manifest))
+    (root / "routes.tmp").rename(root / "routes.json")
 (root / "port.txt").write_text(str(listener.getsockname()[1]))
 threading.Thread(target=watch_stdin, daemon=True).start()
 try:
-    while not stopped.is_set():
-        try:
-            connection, _ = listener.accept()
-        except socket.timeout:
-            continue
-        threading.Thread(target=serve, args=(connection,), daemon=True).start()
+    accept_connections(listener, serve)
 finally:
-    listener.close()
+    for sock in listeners.values():
+        sock.close()
     for transport in transports:
         transport.close()

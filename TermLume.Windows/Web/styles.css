@@ -142,9 +142,15 @@ body[data-platform="macos"] { font-family: -apple-system, BlinkMacSystemFont, 'S
 .host-card-actions .icon-button { width: 25px; height: 27px; padding: 5px; }
 .host-card-actions .icon-button .icon { width: 14px; height: 14px; }
 .host-card:hover .host-card-actions > button, .host-card:focus-within .host-card-actions > button { opacity: 1; pointer-events: auto; }
-.host-card:hover .host-identity, .host-card:focus-within .host-identity { max-width: calc(100% - 190px); }
+.host-card:hover .host-identity, .host-card:focus-within .host-identity { max-width: calc(100% - 216px); }
 .host-card:hover .host-address, .host-card:focus-within .host-address { display: none; }
 .host-card-actions > .favorite-on { opacity: 1; pointer-events: auto; }
+.host-card-actions > .host-route.has-route { opacity: 1; pointer-events: auto; color: var(--accent, #a9a0f5); }
+.host-card:has(.host-route.has-route):not(:hover):not(:focus-within) .host-identity { max-width: calc(100% - 155px); }
+.route-explanation, .route-warning { font-size: 12px; line-height: 1.7; margin: 0; color: var(--muted, #b6b5cd); }
+.route-warning { color: #ecbd78; }
+.route-grid select { max-width: 100%; }
+.route-grid .field { min-width: 0; }
 .favorite-on { color: #e9c279 !important; }
 .favorite-on .icon { fill: #e9c27925; }
 .host-delete:hover { color: #f3a6b1; }
@@ -155,7 +161,7 @@ body[data-platform="macos"] { font-family: -apple-system, BlinkMacSystemFont, 'S
 .host-grid.list { grid-template-columns: 1fr; }
 .host-grid.list .host-card { border-radius: 9px; height: 62px; }
 .host-grid.list .host-identity { width: 360px; max-width: calc(100% - 320px); }
-.host-grid.list .host-group-label { display: inline-block; color: #9696b3; font-size: 10px; margin-left: auto; margin-right: 145px; max-width: 120px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.host-grid.list .host-group-label { display: inline-block; color: #9696b3; font-size: 10px; margin-left: auto; margin-right: 180px; max-width: 120px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .host-grid.list .host-card-actions > button { opacity: 1; pointer-events: auto; }
 .host-grid.list .host-address { display: inline; }
 .host-grid.list .host-card .connect-button > span { display: inline; }

@@ -2,6 +2,9 @@
 
 const { spawn } = require('node:child_process');
 const { StringDecoder } = require('node:string_decoder');
+const { DesktopError } = require('./security.cjs');
+
+const serviceStopped = () => new DesktopError('SSH 服务已停止，请重新打开 TermLume。', 'SSH service stopped');
 
 class Backend {
   constructor(executable, dataDirectory, onEvent, onHostRequest, onFailure) {
@@ -16,8 +19,8 @@ class Backend {
       if (this.stopped) return;
       this.stopped = true;
       clearTimeout(startupTimer);
-      this.rejectReady(new Error('SSH service stopped'));
-      for (const item of this.pending.values()) { clearTimeout(item.timer); item.reject(new Error('SSH service stopped')); }
+      this.rejectReady(serviceStopped());
+      for (const item of this.pending.values()) { clearTimeout(item.timer); item.reject(serviceStopped()); }
       this.pending.clear();
       onFailure();
     };
@@ -59,10 +62,11 @@ class Backend {
 
   async request(request, nativePaths) {
     await this.ready;
-    if (this.stopped || this.pending.size >= 256) throw new Error('SSH service unavailable or busy');
+    if (this.stopped) throw serviceStopped();
+    if (this.pending.size >= 256) throw new DesktopError('SSH 服务繁忙，请稍后重试。');
     const id = `native-${++this.counter}`;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error('SSH service request timed out')); }, 610000);
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new DesktopError('操作等待超时，请检查连接状态。')); }, 610000);
       this.pending.set(id, { resolve, reject, timer, id: request.id });
       this.send({ id, op: request.op, payload: request.payload, ...(nativePaths ? { nativePaths } : {}) });
     });

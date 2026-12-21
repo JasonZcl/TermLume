@@ -17,6 +17,7 @@ public sealed partial class WorkspaceController
         public HostProfile Host { get; } = host;
         public DateTimeOffset? ConnectedAt { get; set; }
         public bool Closed { get; set; }
+        public CancellationTokenSource? Pending { get; set; }
         public long? Duration => ConnectedAt is { } connected ? Math.Max(0, (long)(DateTimeOffset.UtcNow - connected).TotalSeconds) : null;
     }
 
@@ -37,6 +38,7 @@ public sealed partial class WorkspaceController
         // 主动断开和远端断开可能先后到达，同一会话只记录一次结束事件。
         if (!sessionActivity.Remove(sessionId, out var activity)) return;
         activity.Closed = true;
+        activity.Pending?.Cancel();
         Record(eventName, message, activity.Host, sessionId, level, duration: activity.Duration);
     }
 

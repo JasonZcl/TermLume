@@ -82,7 +82,7 @@ function renderCollaboration() {
   if (data && collaborationTab === 'history') content = data.map(item => collaborationCard(`${t('版本')} ${item.revision}`, `${activityTime(item.createdAt)} · ${item.actor || '—'} · ${item.operation}`, collabButton(context.canWrite ? '查看与恢复' : '查看版本', 'history', `data-revision="${item.revision}"`))).join('');
   if (data && collaborationTab === 'devices') content = data.map(item => collaborationCard(item.name, `${item.platform} · ${item.version} · ${t('最近访问')} ${activityTime(item.lastSeen)}${item.current ? ' · ' + t('当前设备') : ''}${item.active ? '' : ' · ' + t('已撤销')}`, collabButton('重命名', 'deviceRename', `data-id="${escapeHtml(item.id)}" data-name="${escapeHtml(item.name)}"`) + (item.active ? collabButton('撤销设备', 'deviceRevoke', `data-id="${escapeHtml(item.id)}"`, true) : ''))).join('');
   if (data && ['activity', 'audit'].includes(collaborationTab)) {
-    content = data.entries.map(item => collaborationTab === 'audit' ? collaborationCard(item.summary, `${activityTime(item.createdAt)} · ${item.actor || '—'} · ${item.action}`) : collaborationCard(item.entry.hostName || item.entry.event, `${activityTime(item.entry.timestamp)} · ${item.deviceName} · ${t('客户端上报')}`, '', `<code class="collaboration-fingerprint">${escapeHtml([item.entry.event, item.entry.address, item.entry.username].filter(Boolean).join(' · '))}</code>`)).join('');
+    content = data.entries.map(item => collaborationTab === 'audit' ? collaborationCard(t(item.summary), `${activityTime(item.createdAt)} · ${item.actor || '—'} · ${item.action}`) : collaborationCard(item.entry.hostName || item.entry.event, `${activityTime(item.entry.timestamp)} · ${item.deviceName} · ${t('客户端上报')}`, '', `<code class="collaboration-fingerprint">${escapeHtml([item.entry.event, item.entry.address, item.entry.username].filter(Boolean).join(' · '))}</code>`)).join('');
     content += `<div class="collaboration-pagination">${collabButton('上一页', 'previous', remoteLogOffset ? '' : 'disabled')}<span>${remoteLogOffset / 50 + 1}</span>${collabButton('下一页', 'next', data.hasMore ? '' : 'disabled')}${collaborationTab === 'activity' ? collabButton('清空云端个人日志', 'clearActivity', '', true) : ''}</div>`;
   }
   if (data && collaborationTab === 'trust') content = data.map(item => collaborationCard(serverEndpoint(item.entry.address, item.entry.port), `${item.entry.algorithm} · ${item.publishedBy || '—'} · ${activityTime(item.createdAt)}`, collabButton('核验并采用到本机', 'adopt', `data-endpoint="${escapeHtml(item.entry.endpoint)}"`) + (context.canManage ? collabButton('移除参考', 'removeTrust', `data-endpoint="${escapeHtml(item.entry.endpoint)}"`, true) : ''), `<code class="collaboration-fingerprint">${escapeHtml(item.entry.fingerprint)}</code>`)).join('');
@@ -126,7 +126,7 @@ document.addEventListener('click', async event => {
     switch (action) {
       case 'reload': await reloadCollaboration(); break;
       case 'refresh': await refreshWorkspaceSynchronization(); break;
-      case 'export': if (await request('exportWorkspace')) toast(t('工作区草稿已导出，不含私钥路径与本机信任。')); break;
+      case 'export': if (await request('exportWorkspace')) toast('工作区草稿已导出，不含私钥路径与本机信任。'); break;
       case 'import':
         if (await confirmAction(t('导入工作区？'), t('将合并文件中的配置。相同标识存在不同内容时会拒绝导入，请先导出备份。'))) { refreshWorkspace(await request('importWorkspace')); await refreshWorkspaceSynchronization(); }
         break;
@@ -134,9 +134,9 @@ document.addEventListener('click', async event => {
         if (await confirmAction(t(action === 'retry' ? '重试待同步修改？' : '放弃待同步修改？'), t(action === 'retry' ? '会读取最新配置，再将本机待同步操作应用到最新版本。请先导出草稿留存。' : '会移除尚未确认的本机操作并读取服务端最新配置；已经提交的操作不会回退。请先导出草稿留存。'))) { refreshWorkspace(await request(action === 'retry' ? 'retryPendingChanges' : 'discardPendingChanges')); await refreshWorkspaceSynchronization(); }
         break;
       case 'select': await switchWorkspace(id); break;
-      case 'create': collabTextEditor('新建共享工作区', '工作区名称', async name => { const item = await adminRequest('workspace.create', { name }); await reloadCollaboration(); toast(t('共享工作区已创建，请点击切换使用。')); }); break;
+      case 'create': collabTextEditor('新建共享工作区', '工作区名称', async name => { const item = await adminRequest('workspace.create', { name }); await reloadCollaboration(); toast('共享工作区已创建，请点击切换使用。'); }); break;
       case 'rename': collabTextEditor('重命名工作区', '工作区名称', async name => { await adminRequest('workspace.rename', { name }); await refreshWorkspaceSynchronization(); await reloadCollaboration(); }, workspaceSyncState.context?.name); break;
-      case 'join': collabTextEditor('加入共享工作区', '一次性邀请码', async code => { await adminRequest('workspace.join', { code }); await reloadCollaboration(); toast(t('已加入工作区，请点击切换使用。')); }, '', 64); break;
+      case 'join': collabTextEditor('加入共享工作区', '一次性邀请码', async code => { await adminRequest('workspace.join', { code }); await reloadCollaboration(); toast('已加入工作区，请点击切换使用。'); }, '', 64); break;
       case 'delete': case 'leave':
         if (await confirmAction(t(action === 'delete' ? '删除共享工作区？' : '退出共享工作区？'), t(action === 'delete' ? '所有成员都会失去访问权限，云端配置和历史版本将删除。请先导出备份。' : '你将失去此工作区的访问权限。再次加入需要新的邀请。'))) {
           await adminRequest(action === 'delete' ? 'workspace.delete' : 'workspace.leave');
@@ -150,7 +150,7 @@ document.addEventListener('click', async event => {
           openEditor(editorHeader(t('成员邀请码'), t('请仅分享给预期成员，使用一次后失效。'), 'INVITATION') + `<div class="form-grid"><div class="field full"><textarea readonly rows="3" aria-label="${escapeHtml(t('成员邀请码'))}">${escapeHtml(invite.code)}</textarea></div></div><div id="form-error" class="form-error"></div><div class="dialog-footer">${collabButton('复制邀请码', 'copyInvite', `data-code="${escapeHtml(invite.code)}"`)}<button type="button" class="primary-button" data-action="closeEditor">${escapeHtml(t('关闭'))}</button></div>`, async () => {});
           await reloadCollaboration();
         }); break;
-      case 'copyInvite': await request('copy', { text: button.dataset.code }); toast(t('邀请码已复制')); break;
+      case 'copyInvite': await request('copy', { text: button.dataset.code }); toast('邀请码已复制'); break;
       case 'revokeInvite': await adminRequest('workspace.revokeInvite', { id }); await reloadCollaboration(); break;
       case 'removeMember': case 'transfer':
         if (await confirmAction(t(action === 'transfer' ? '转让所有权？' : '移除此成员？'), t(action === 'transfer' ? '该成员将成为唯一所有者，你将成为管理员。只有新所有者可以再次转让或删除工作区。' : '该成员将无法访问工作区，在线连接会在下一次检查时关闭。'))) { await adminRequest(action === 'transfer' ? 'workspace.transfer' : 'workspace.removeMember', { id }); await refreshWorkspaceSynchronization(); await reloadCollaboration(); }
@@ -168,9 +168,9 @@ document.addEventListener('click', async event => {
       case 'previous': remoteLogOffset = Math.max(0, remoteLogOffset - 50); await reloadCollaboration(); break;
       case 'next': remoteLogOffset += 50; await reloadCollaboration(); break;
       case 'clearActivity': if (await confirmAction(t('清空云端个人日志？'), t('删除当前工作区中此账号上报的日志，服务端审计保留。本机现有记录不会再次上传。'))) { await adminRequest('activity.clear'); remoteLogOffset = 0; await reloadCollaboration(); } break;
-      case 'publish': if (await confirmAction(t('发布指纹参考？'), t('请确认已通过可信渠道核验此指纹。其他成员采用时仍须单独核验。'))) { await adminRequest('trust.publish', { endpoint }); toast(t('指纹参考已发布')); } break;
+      case 'publish': if (await confirmAction(t('发布指纹参考？'), t('请确认已通过可信渠道核验此指纹。其他成员采用时仍须单独核验。'))) { await adminRequest('trust.publish', { endpoint }); toast('指纹参考已发布'); } break;
       case 'removeTrust': if (await confirmAction(t('移除指纹参考？'), t('将移除工作区中的参考记录，各设备已保存的本机信任仍需分别管理。'))) { await adminRequest('trust.remove', { endpoint }); await reloadCollaboration(); } break;
-      case 'adopt': if (await request('adoptTrustReference', { endpoint })) toast(t('已核验并保存到本机信任')); break;
+      case 'adopt': if (await request('adoptTrustReference', { endpoint })) toast('已核验并保存到本机信任'); break;
       case 'activityToggle': await adminRequest('activity.settings', { enabled: !workspaceSyncState.activitySyncEnabled }); await refreshWorkspaceSynchronization(); break;
     }
   } catch (error) { toast(error.message, true); }

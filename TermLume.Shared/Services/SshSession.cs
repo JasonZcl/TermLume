@@ -9,7 +9,7 @@ using TermLume.Shared.Models;
 namespace TermLume.Shared.Services;
 
 /// <summary>管理单个 SSH PTY、串行输入队列和带渲染确认的输出读取流程。</summary>
-public sealed class SshSession : IDisposable
+public sealed partial class SshSession : IDisposable
 {
     public const int MaximumBufferedOutput = ShellStream.MaximumReadBufferLength;
     private readonly SshClient client;
@@ -26,10 +26,11 @@ public sealed class SshSession : IDisposable
     public event Action<string?>? Ended;
     public ConnectionFailure? Failure { get; private set; }
 
-    public SshSession(HostProfile host, string secret, Func<HostKeyEventArgs, bool> verifyHostKey, ConnectionSettings? settings = null)
+    public SshSession(HostProfile host, string secret, Func<HostKeyEventArgs, bool> verifyHostKey, ConnectionSettings? settings = null,
+        SshTransport? transport = null)
     {
         settings ??= new();
-        authentication = new SshAuthentication(host, secret, settings);
+        authentication = new SshAuthentication(host, secret, settings, transport);
         client = new SshClient(authentication.Connection);
         authentication.Configure(client, settings, verifyHostKey);
         client.ErrorOccurred += (_, args) => End(authentication.FailureFor(args.Exception));
@@ -136,6 +137,7 @@ public sealed class SshSession : IDisposable
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;
         lifetime.Cancel();
         input.Writer.TryComplete();
+        CloseForwards();
         shell?.Dispose();
         client.Dispose();
         authentication.Dispose();

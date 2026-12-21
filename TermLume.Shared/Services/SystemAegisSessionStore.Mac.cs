@@ -48,7 +48,7 @@ public sealed partial class SystemAegisSessionStore
 
     private static void CheckMacStatus(int status)
     {
-        if (status != 0) throw new IOException("无法访问 macOS 钥匙串（状态 " + status + "）。");
+        if (status != 0) throw new IOException("无法访问 macOS 钥匙串，请检查访问权限。", status);
     }
 
     private static byte[]? MacRead(string target)

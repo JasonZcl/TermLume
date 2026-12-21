@@ -33,10 +33,24 @@
     element('reveal').textContent = visible ? text('隐藏', 'Hide') : text('显示', 'Show');
     element('reveal').setAttribute('aria-pressed', String(visible));
   });
-  const finish = value => {
-    element('submit').disabled = true;
+  const finish = async value => {
+    if (element('submit').disabled) return;
+    element('submit').disabled = element('cancel').disabled = true;
     element('secret').value = '';
-    return window.credential.submit(value);
+    element('prompt-error').hidden = true;
+    try { await window.credential.submit(value); }
+    catch {
+      if (value === null) return window.close();
+      element('cancel').disabled = element('submit').disabled = false;
+      element('secret').type = 'password';
+      element('reveal').textContent = text('显示', 'Show');
+      element('reveal').setAttribute('aria-pressed', 'false');
+      element('prompt-error').textContent = exit
+        ? text('无法确认退出，请重试。', 'Could not confirm quitting. Try again.')
+        : text('无法提交凭据，请重新输入。', 'Could not submit credentials. Please enter them again.');
+      element('prompt-error').hidden = false;
+      (exit ? element('cancel') : element('secret')).focus();
+    }
   };
   element('cancel').addEventListener('click', () => finish(null));
   document.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); finish(null); } });
@@ -50,4 +64,16 @@
     }
     element('cancel').focus();
   } else element('secret').focus();
-})().catch(() => window.close());
+})().catch(() => {
+  const english = window.credential?.language === 'en';
+  document.documentElement.lang = english ? 'en' : 'zh-CN';
+  document.getElementById('form').hidden = true;
+  const message = document.getElementById('description');
+  message.textContent = english ? 'Could not open this dialog. Close it and try again.' : '无法加载此对话框，请关闭后重试。';
+  const close = document.createElement('button');
+  close.className = 'secondary';
+  close.textContent = english ? 'Close' : '关闭';
+  close.addEventListener('click', () => window.close());
+  message.after(close);
+  close.focus();
+});

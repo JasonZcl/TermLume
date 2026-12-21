@@ -70,7 +70,7 @@ public sealed partial class WorkspaceController
                 host.Send(new { type = "workspaceAccessLost" });
             }
             catch (IOException error) when (error is not (WorkspaceAccessException or WorkspaceConflictException or WorkspacePermissionException) && File.Exists(Path.Combine(scopedStore.DirectoryPath, "workspace.json")))
-            { RequireAuthenticationGeneration(generation); synchronizationError = error.Message; }
+            { RequireAuthenticationGeneration(generation); synchronizationError = UserMessages.From(error, "workspaceSync"); }
             RequireAuthenticationGeneration(generation);
             store = scopedStore;
             outbox = nextOutbox;
@@ -85,7 +85,7 @@ public sealed partial class WorkspaceController
             synchronizationAvailable = snapshot is not null;
             if (synchronizationAvailable) synchronizationError = null;
             loadedAccount = key;
-            Localization.Language = workspace.Preferences.Language;
+            ApplyDevicePreferences(workspace.Preferences);
             if (snapshot is not null && outbox.Pending.Count > 0 && !outbox.Conflict) await DrainOutboxAsync(generation);
             Record("workspace.loaded", "已打开当前账号的工作区。", category: "application");
         }
@@ -113,10 +113,7 @@ public sealed partial class WorkspaceController
         workspaceRevision = snapshot.Revision;
         synchronizationAvailable = true;
         synchronizationError = null;
-        Localization.Language = next.Preferences.Language;
-        // 登录页启动语言属于当前设备设置，账号业务数据仍存放在各自目录中。
-        try { File.WriteAllText(Path.Combine(dataDirectory, "device-preferences.json"), JsonSerializer.Serialize(next.Preferences, WorkspaceStore.JsonOptions)); }
-        catch (IOException) { }
+        ApplyDevicePreferences(next.Preferences);
         host.Send(new { type = "workspaceSyncChanged", state = SynchronizationState() });
     }
 
@@ -131,8 +128,25 @@ public sealed partial class WorkspaceController
         workspace = next;
         workspaceRevision = outbox.Confirmed.Revision;
         workspaceContext = outbox.Confirmed.Context ?? workspaceContext;
-        Localization.Language = next.Preferences.Language;
+        ApplyDevicePreferences(next.Preferences);
         host.Send(new { type = "workspaceSyncChanged", state = SynchronizationState() });
+    }
+
+    // 启动页与原生窗口使用同一份本机偏好。离线保存语言后也要在重启和登录前生效。
+    private void ApplyDevicePreferences(Preferences preferences)
+    {
+        Localization.Language = preferences.Language;
+        var file = Path.Combine(dataDirectory, "device-preferences.json");
+        var temporary = file + ".tmp";
+        try
+        {
+            File.WriteAllText(temporary, JsonSerializer.Serialize(preferences, WorkspaceStore.JsonOptions));
+            File.Move(temporary, file, true);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // 账号目录中的偏好已保存，本机启动缓存写入失败不影响当前语言。
+        }
     }
 
     // 调用方持有 workspaceGate；每次确认响应后先更新写前日志，再更新展示缓存。
@@ -156,28 +170,28 @@ public sealed partial class WorkspaceController
             catch (WorkspaceConflictException error)
             {
                 RequireAuthenticationGeneration(generation);
-                outbox.Conflict = true; outbox.Save(); synchronizationAvailable = true; synchronizationError = error.Message;
+                outbox.Conflict = true; outbox.Save(); synchronizationAvailable = true; synchronizationError = UserMessages.From(error, "workspaceSync");
                 host.Send(new { type = "workspaceSyncChanged", state = SynchronizationState() });
                 return;
             }
             catch (WorkspacePermissionException error)
             {
                 RequireAuthenticationGeneration(generation);
-                outbox.Conflict = true; outbox.Save(); synchronizationError = error.Message;
+                outbox.Conflict = true; outbox.Save(); synchronizationError = UserMessages.From(error, "workspaceSync");
                 host.Send(new { type = "workspaceSyncChanged", state = SynchronizationState() });
                 return;
             }
             catch (InvalidDataException error)
             {
                 RequireAuthenticationGeneration(generation);
-                outbox.Conflict = true; outbox.Save(); synchronizationError = error.Message;
+                outbox.Conflict = true; outbox.Save(); synchronizationError = UserMessages.From(error, "workspaceSync");
                 host.Send(new { type = "workspaceSyncChanged", state = SynchronizationState() });
                 throw;
             }
             catch (IOException error) when (error is not WorkspaceAccessException)
             {
                 RequireAuthenticationGeneration(generation);
-                synchronizationAvailable = false; synchronizationError = error.Message;
+                synchronizationAvailable = false; synchronizationError = UserMessages.From(error, "workspaceSync");
                 host.Send(new { type = "workspaceSyncChanged", state = SynchronizationState() });
                 return;
             }
@@ -226,7 +240,7 @@ public sealed partial class WorkspaceController
                 throw;
             }
             catch (IOException error) when (error is not (WorkspaceAccessException or WorkspaceConflictException))
-            { RequireAuthenticationGeneration(generation); synchronizationAvailable = false; synchronizationError = error.Message; host.Send(new { type = "workspaceSyncChanged", state = SynchronizationState() }); }
+            { RequireAuthenticationGeneration(generation); synchronizationAvailable = false; synchronizationError = UserMessages.From(error, "workspaceSync"); host.Send(new { type = "workspaceSyncChanged", state = SynchronizationState() }); }
             RequireAuthenticationGeneration(generation);
             if (previousRevision != workspaceRevision || previousContext != workspaceContext) host.Send(new { type = "workspaceChanged", workspace });
             return workspace;
@@ -326,6 +340,7 @@ public sealed partial class WorkspaceController
     private object SynchronizationState() => new
     {
         enabled = synchronization.Enabled, connected = synchronizationAvailable, revision = workspaceRevision, connectionSettings,
+        routes = VisibleRoutes(),
         activitySyncEnabled = synchronization.Enabled && loadedAccount is not null && ActivitySynchronizationEnabled,
         context = workspaceContext, pending = outbox?.Pending.Count ?? 0, conflict = outbox?.Conflict ?? false,
         error = synchronizationError, legacyImportAvailable = LegacyImportAvailable,
@@ -374,7 +389,7 @@ public sealed partial class WorkspaceController
         catch (Exception error) when (error is IOException or InvalidDataException or OperationCanceledException)
         {
             if (error is WorkspaceAccessException) throw;
-            if (generation == CurrentGeneration && !signingOut) synchronizationError = error.Message;
+            if (generation == CurrentGeneration && !signingOut) synchronizationError = UserMessages.From(error, "workspaceSync");
             // 最近连接时间同步失败不终止已经通过身份校验的 SSH 连接。
         }
     }

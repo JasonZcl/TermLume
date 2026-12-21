@@ -80,7 +80,7 @@ async function loadActivityLogs() {
   if (logsLoading) return;
   logsLoading = true;
   try { logSnapshot = await request('logs'); }
-  catch (error) { logSnapshot.error = t('无法刷新日志：') + t(error.message); }
+  catch (error) { logSnapshot.error = error.message; logSnapshot.refreshFailed = true; }
   finally {
     logsLoaded = true; logsLoading = false;
     if (currentView === 'logs' && !activeSession) keepActivityFocus(renderActivityLogs);
@@ -108,7 +108,7 @@ function renderActivityLogs() {
   $('#page').innerHTML = heading('ACTIVITY & SECURITY', t('日志'), t('本机连接与安全事件；跨设备日志和服务端审计可分别查看。'), uiHtml('<div class="activity-actions"><button class="secondary-button" data-action="refreshLogs">刷新</button><button class="secondary-button" data-action="exportLogs">导出筛选结果</button><button class="danger-button" data-action="clearLogs">清空日志</button></div>')) + ui`
     <div class="collaboration-quick-links"><button class="secondary-button" data-collab-tab="activity">跨设备日志</button><button class="secondary-button" data-collab-tab="audit">服务端审计</button></div>
     <div class="activity-notice">${icon('lock')}<p>最多保留最近 ${logSnapshot.limit} 条事件，不记录密码、私钥内容、终端输入或输出。<br>日志包含主机地址、用户名和安全指纹，导出或分享前请检查。关闭程序或移除信任不会删除历史日志。</p></div>
-    ${logSnapshot.error ? `<div class="activity-warning" role="alert">${escapeHtml(t(logSnapshot.error))}</div>` : ''}
+    ${logSnapshot.error ? `<div class="activity-warning" role="alert">${escapeHtml(logSnapshot.refreshFailed ? t('无法刷新日志：{0}', t(logSnapshot.error)) : t(logSnapshot.error))}</div>` : ''}
     <div class="activity-filters log-filters"><label class="activity-search">搜索日志<input id="log-search" placeholder="主机、地址、事件或会话 ID" value="${escapeHtml(logFilters.query)}" autocomplete="off"></label><label>级别<select id="log-level">${options({ all: t('全部级别'), ...logLevelNames }, logFilters.level)}</select></label><label>类型<select id="log-category">${options({ all: t('全部类型'), ...logCategoryNames }, logFilters.category)}</select></label><label>时间<select id="log-period">${options({ all: t('全部时间'), today: t('今天'), 7: t('最近 7 天'), 30: t('最近 30 天') }, logFilters.period)}</select></label></div>
     <div class="activity-list-heading"><span id="log-counter"></span><span>本地时间 · 最新事件在前</span></div><div id="log-results" aria-live="polite"></div><div id="log-pagination" class="log-pagination"></div>`;
   $('#log-search').addEventListener('input', event => { logFilters.query = event.target.value; logPage = 1; renderLogResults(); });

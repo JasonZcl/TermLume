@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using TermLume.DesktopBackend;
 using TermLume.Shared.Application;
+using TermLume.Shared.Services;
 
 Console.InputEncoding = Encoding.UTF8;
 Console.OutputEncoding = new UTF8Encoding(false);
@@ -13,10 +14,11 @@ if (args.Length != 2 || args[0] != "--data-dir" || !Path.IsPathFullyQualified(ar
 using var dispatcher = new ThreadDispatcher();
 var rpc = new DesktopRpc();
 WorkspaceController controller;
+Localization.Language = Localization.LoadLanguage(args[1]);
 try { controller = new WorkspaceController(Path.GetFullPath(args[1]), rpc, dispatcher); }
 catch (Exception exception)
 {
-    rpc.Send(new { type = "fatal", error = exception.Message });
+    rpc.Send(new { type = "fatal", error = Localization.Text(UserMessages.From(exception, "startup")) });
     return 1;
 }
 var requests = 0;
@@ -42,7 +44,7 @@ _ = Task.Run(async () =>
                 catch (Exception exception)
                 {
                     var id = request.TryGetProperty("id", out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-                    rpc.Send(new { type = "reply", id, ok = false, error = exception.Message });
+                    rpc.Send(new { type = "reply", id, ok = false, error = UserMessages.From(exception) });
                 }
                 finally { Interlocked.Decrement(ref requests); }
             });

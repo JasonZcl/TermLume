@@ -76,17 +76,17 @@ async function sftpConnect(automatic = false) {
   requireConnectionValidation();
   const generation = authenticationGeneration;
   const host = workspace.hosts.find(item => item.id === sftpState.hostId);
-  if (!host) throw new Error(t('该主机已被删除。'));
+  if (!host) throw new Error('该主机已被删除。');
   const sameTarget = sameConnectionTarget(sftpState.target, host);
   if (automatic && (!sameTarget || !sftpState.retry)) return;
   cancelSftpReconnect();
   if (!sameTarget) sftpState.resumePath = null;
-  sftpState.target = { ...host };
+  sftpState.target = connectionSnapshot(host);
   sftpState.attempt = automatic ? sftpState.attempt + 1 : 0;
   sftpState.connecting = true;
   sftpRenderIfVisible();
   try {
-    const result = await request('sftpConnect', { hostId: host.id, expectedTarget: sftpState.target });
+    const result = await request('sftpConnect', { hostId: host.id, expectedTarget: sftpState.target, route: sftpState.target.localRoute });
     if (generation !== authenticationGeneration || !ready) return;
     const pane = sftpState.remote;
     pane.revision++; pane.busy = false;
@@ -116,8 +116,12 @@ function renderSftp() {
   const connected = !!sftpState.sessionId;
   // 连接期间始终显示建立该会话时的目标。远端改名、删除或修改地址不应替换当前目标。
   const choices = connected || sftpState.connecting ? [sftpState.target] : workspace.hosts;
+  const via = item => {
+    const route = Object.hasOwn(item, 'localRoute') ? item.localRoute : workspaceSyncState.routes?.[item.id];
+    return route ? ' · ' + escapeHtml(routeName(route)) : '';
+  };
   $('#page').innerHTML = ui`<div class="sftp-heading"><div><span class="eyebrow">FILES, SIDE BY SIDE</span><h1>SFTP 文件传输</h1><p>本地与远端，并肩协作。</p></div><span class="sftp-security">${icon('shield')}SSH 加密 · 指纹校验</span></div>
-    <div class="sftp-connection"><span class="sftp-connection-icon">${icon('server')}</span><div class="sftp-host-field"><label for="sftp-host">远端主机</label><select id="sftp-host" ${connected || sftpState.connecting ? 'disabled' : ''}><option value="">选择已保存的主机</option>${choices.map(item => `<option value="${escapeHtml(item.id)}" ${item.id === sftpState.hostId ? 'selected' : ''}>${escapeHtml(item.name)} · ${escapeHtml(item.username)}@${escapeHtml(item.address.includes(':') ? '[' + item.address + ']' : item.address)}:${item.port}</option>`).join('')}</select></div><span class="sftp-connection-state ${connected ? 'online' : ''}"><span class="status-dot"></span>${sftpState.connecting ? t('正在连接…') : connected ? t('SFTP 已连接') : t('尚未连接')}</span><button class="${connected ? 'secondary-button' : 'primary-button'}" data-action="sftpConnection" ${sftpState.connecting || (!connected && !host) ? 'disabled' : ''}>${icon(connected ? 'close' : 'bolt')}${connected ? t('断开连接') : t('连接主机')}</button></div>
+    <div class="sftp-connection"><span class="sftp-connection-icon">${icon('server')}</span><div class="sftp-host-field"><label for="sftp-host">远端主机</label><select id="sftp-host" ${connected || sftpState.connecting ? 'disabled' : ''}><option value="">选择已保存的主机</option>${choices.map(item => `<option value="${escapeHtml(item.id)}" ${item.id === sftpState.hostId ? 'selected' : ''}>${escapeHtml(item.name)} · ${escapeHtml(item.username)}@${escapeHtml(item.address.includes(':') ? '[' + item.address + ']' : item.address)}:${item.port}${via(item)}</option>`).join('')}</select></div><span class="sftp-connection-state ${connected ? 'online' : ''}"><span class="status-dot"></span>${sftpState.connecting ? t('正在连接…') : connected ? t('SFTP 已连接') : t('尚未连接')}</span><button class="${connected ? 'secondary-button' : 'primary-button'}" data-action="sftpConnection" ${sftpState.connecting || (!connected && !host) ? 'disabled' : ''}>${icon(connected ? 'close' : 'bolt')}${connected ? t('断开连接') : t('连接主机')}</button></div>
     <div id="sftp-retry" class="hidden"><span role="status"></span><button class="subtle-button" data-action="sftpStopRetry">取消重连</button></div>
     <div class="sftp-panes" style="--sftp-left:${sftpState.paneRatio}fr;--sftp-right:${1 - sftpState.paneRatio}fr"><section class="sftp-pane" id="sftp-local" aria-label="本地文件"></section><div class="sftp-pane-divider" role="separator" aria-label="调整文件面板宽度" aria-orientation="vertical" aria-valuemin="30" aria-valuemax="70" aria-valuenow="${Math.round(sftpState.paneRatio * 100)}" tabindex="0" title="左右拖动调整宽度；双击复原">${icon('transfer')}</div><section class="sftp-pane" id="sftp-remote" aria-label="远端文件"></section></div>
     <div class="sftp-safety-note">${icon('lock')}左右拖动文件即可上传 / 下载，也可拖入资源管理器中的文件 · 同名不覆盖 · 不传输文件夹或链接</div><section class="sftp-transfers" id="sftp-transfers" aria-label="传输队列"></section>`;
@@ -237,9 +241,9 @@ async function sftpStartTransfer(side) {
 
 async function sftpQueueEntries(side, entries, destination, sessionId) {
   if (!entries.length) return;
-  if (sftpActiveJobs().length + entries.length > 100) throw new Error(t('传输队列最多 100 个活动任务，请等待部分任务结束。'));
+  if (sftpActiveJobs().length + entries.length > 100) throw new Error('传输队列最多 100 个活动任务，请等待部分任务结束。');
   for (const entry of entries) {
-    if (sessionId !== sftpState.sessionId) throw new Error(t('SFTP 会话已切换，请重新拖动文件。'));
+    if (sessionId !== sftpState.sessionId) throw new Error('SFTP 会话已切换，请重新拖动文件。');
     await queueSftpFile({ direction: side === 'local' ? 'upload' : 'download', path: side === 'local' ? destination : entry.path, localPath: side === 'local' ? entry.path : destination });
   }
 }
@@ -281,7 +285,7 @@ function sftpNameEditor(action) {
   openEditor(editorHeader(action === 'mkdir' ? t('新建远端文件夹') : t('重命名远端项目'), t('不会覆盖已存在的同名项目。'), 'REMOTE FILES') + ui`<div class="field"><label for="sftp-name">名称</label><input id="sftp-name" name="name" maxlength="240" value="${escapeHtml(action === 'rename' ? entry.name : '')}" required autofocus></div>${editorFooter(action === 'mkdir' ? t('创建文件夹') : t('保存名称'))}`, async form => {
     const name = String(new FormData(form).get('name') || '');
     await request('sftpMutate', { sessionId, action, path: action === 'mkdir' ? directory : entry.path, name });
-    sftpLoad('remote', directory); toast(action === 'mkdir' ? t('文件夹已创建') : t('已重命名'));
+    sftpLoad('remote', directory); toast(action === 'mkdir' ? '文件夹已创建' : '已重命名');
   });
 }
 
@@ -342,7 +346,7 @@ document.addEventListener('click', async event => {
     else if (action === 'sftpDelete') {
       const entry = sftpSelected('remote')[0], sessionId = sftpState.sessionId, path = sftpState.remote.listing.path;
       if (entry && await confirmAction(t('删除远端项目？'), msg`将永久删除「${entry.name}」。不经过回收站；目录必须为空，不会递归删除。`)) {
-        await request('sftpMutate', { sessionId, action: 'delete', path: entry.path }); await sftpLoad('remote', path); toast(t('远端项目已删除'));
+        await request('sftpMutate', { sessionId, action: 'delete', path: entry.path }); await sftpLoad('remote', path); toast('远端项目已删除');
       }
     }
   } catch (error) { toast(error.message, true); }
@@ -406,7 +410,7 @@ function onSftpEnded(message) {
   sftpState.resumePath = intentional ? null : pane.listing?.path;
   if (performance.now() - sftpState.connectedAt >= 30000) sftpState.attempt = 0;
   pane.revision++; pane.busy = false; pane.listing = null; pane.selected.clear();
-  pane.error = intentional ? '' : message.error || t('SFTP 连接已断开，请重新连接。');
+  pane.error = intentional ? '' : message.error || 'SFTP 连接已断开，请重新连接。';
   if (!intentional && message.retryable === true) scheduleSftpReconnect();
   updateFooter(); sftpRenderIfVisible();
   if (!intentional) toast(pane.error, true);
@@ -479,19 +483,19 @@ document.addEventListener('drop', async event => {
   const fileDrag = drag || [...(event.dataTransfer?.types || [])].includes('Files');
   if (!fileDrag) return;
   event.preventDefault(); sftpDrag = null; sftpClearDropTarget();
-  if (!target) { if (sftpVisible()) toast(sftpState.sessionId ? t('请拖到另一侧的文件列表或文件夹；下载时需选择磁盘或文件夹。') : t('请先连接 SFTP 主机，再拖动文件。'), true); return; }
+  if (!target) { if (sftpVisible()) toast(sftpState.sessionId ? '请拖到另一侧的文件列表或文件夹；下载时需选择磁盘或文件夹。' : '请先连接 SFTP 主机，再拖动文件。', true); return; }
   try {
     if (target.external) {
       // 外部拖入只转交真实 File 对象；普通文件和路径边界由原生端再次校验。
       const items = [...event.dataTransfer.items];
-      if (items.some(item => item.webkitGetAsEntry?.()?.isDirectory)) throw new Error(t('暂不支持拖入文件夹，请打开文件夹后拖入普通文件。'));
+      if (items.some(item => item.webkitGetAsEntry?.()?.isDirectory)) throw new Error('暂不支持拖入文件夹，请打开文件夹后拖入普通文件。');
       const files = [...event.dataTransfer.files];
-      if (!files.length || files.length + sftpActiveJobs().length > 100) throw new Error(t('请拖入普通文件，队列最多 100 个活动任务。'));
+      if (!files.length || files.length + sftpActiveJobs().length > 100) throw new Error('请拖入普通文件，队列最多 100 个活动任务。');
       const jobs = await request('sftpDropUpload', { sessionId: sftpState.sessionId, path: target.path }, files);
       for (const job of jobs) if (!sftpState.jobs.has(job.id)) sftpState.jobs.set(job.id, job);
       if (sftpVisible()) renderSftpQueue();
     } else {
-      if (event.dataTransfer.getData(sftpDragType) !== drag.token) throw new Error(t('拖放已失效，请重新拖动文件。'));
+      if (event.dataTransfer.getData(sftpDragType) !== drag.token) throw new Error('拖放已失效，请重新拖动文件。');
       await sftpQueueEntries(drag.side, drag.entries, target.path, drag.sessionId);
     }
   } catch (error) { toast(error.message, true); }

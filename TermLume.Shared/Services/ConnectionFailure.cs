@@ -20,8 +20,9 @@ public sealed record ConnectionFailure(string Code, string Message, bool Retryab
     {
         return error switch
         {
-            OperationCanceledException => new("cancelled", error.Message),
-            SshAuthenticationException => new("authentication", error.Message),
+            OperationCanceledException => new("cancelled", UserMessages.From(error)),
+            ProxyException => new("proxy", "代理连接失败，请核对代理类型、地址和端口，并确认代理允许免密连接。"),
+            SshAuthenticationException => new("authentication", UserMessages.From(error)),
             SshConnectionException { DisconnectReason: DisconnectReason.HostKeyNotVerifiable } => HostKeyRejected,
             SshConnectionException { DisconnectReason: DisconnectReason.AuthenticationCanceledByUser
                 or DisconnectReason.NoMoreAuthenticationMethodsAvailable or DisconnectReason.IllegalUserName } =>
@@ -38,7 +39,7 @@ public sealed record ConnectionFailure(string Code, string Message, bool Retryab
             SocketException socket => ClassifySocket(socket.SocketErrorCode),
             IOException { InnerException: SocketException socket } => ClassifySocket(socket.SocketErrorCode),
             SshException { InnerException: SocketException socket } => ClassifySocket(socket.SocketErrorCode),
-            _ => new("connection_failed", error.Message)
+            _ => new("connection_failed", UserMessages.From(error, "connect"))
         };
     }
 

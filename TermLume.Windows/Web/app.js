@@ -14,6 +14,7 @@ let activeSession = null;
 let query = '';
 let listView = false;
 let toastTimer;
+let currentToast = null;
 let editorSubmit = null;
 let editorGeneration = 0;
 let editorWorkspaceRevision = 0;
@@ -63,11 +64,11 @@ document.addEventListener('click', async event => {
       case 'resetShortcut': {
         const binding = validateShortcut(id, defaultShortcuts[id]);
         await updatePreferences({ shortcuts: { ...preferenceValues().shortcuts, [id]: binding } });
-        toast(t('已恢复默认快捷键')); break;
+        toast('已恢复默认快捷键'); break;
       }
       case 'resetAllShortcuts':
         if (await confirmAction(t('恢复默认快捷键？'), t('所有自定义快捷键都将恢复为 Windows 默认方案。其他设置不受影响。'))) {
-          await updatePreferences({ shortcuts: { ...defaultShortcuts } }); toast(t('所有快捷键已恢复默认'));
+          await updatePreferences({ shortcuts: { ...defaultShortcuts } }); toast('所有快捷键已恢复默认');
         }
         break;
       case 'knownHosts': showView('knownHosts'); break;
@@ -75,26 +76,26 @@ document.addEventListener('click', async event => {
       case 'refreshLogs': await loadActivityLogs(); break;
       case 'copyFingerprint': {
         const entry = knownHostRecords.find(item => item.endpoint === button.dataset.endpoint);
-        if (entry) { await request('copy', { text: entry.fingerprint }); toast(t('指纹已复制，请通过可信渠道核验')); }
+        if (entry) { await request('copy', { text: entry.fingerprint }); toast('指纹已复制，请通过可信渠道核验'); }
         break;
       }
       case 'logDetails': openLogDetails(id); break;
       case 'copyLog': {
         const entry = logSnapshot.entries.find(item => item.id === id);
-        if (entry) { await request('copy', { text: JSON.stringify(entry, null, 2) }); toast(t('日志详情已复制')); }
+        if (entry) { await request('copy', { text: JSON.stringify(entry, null, 2) }); toast('日志详情已复制'); }
         break;
       }
       case 'logPrevious': logPage = Math.max(1, logPage - 1); renderLogResults(); break;
       case 'logNext': logPage++; renderLogResults(); break;
       case 'exportLogs': {
         button.disabled = true;
-        try { if (await request('exportLogs', { ids: filteredLogs().map(entry => entry.id) })) toast(t('日志已导出，分享前请检查主机地址等信息')); }
+        try { if (await request('exportLogs', { ids: filteredLogs().map(entry => entry.id) })) toast('日志已导出，分享前请检查主机地址等信息'); }
         finally { button.disabled = false; }
         break;
       }
       case 'clearLogs':
         if (await confirmAction(t('清空全部日志？'), t('将永久删除本机的全部连接与安全事件日志，而不仅是当前筛选结果。不会删除主机配置和信任记录。'))) {
-          logSnapshot = await request('clearLogs'); logPage = 1; renderPage(); toast(t('日志已清空'));
+          logSnapshot = await request('clearLogs'); logPage = 1; renderPage(); toast('日志已清空');
         }
         break;
       case 'sort': sortRecent = !sortRecent; renderPage(); break;
@@ -107,7 +108,7 @@ document.addEventListener('click', async event => {
         else {
           const latest = [...sessions.entries()].reverse().find(([, session]) => session.status === 'connected');
           if (latest) showSession(latest[0]);
-          else { showView('hosts'); toast(t('选择一台主机后打开终端，也可以双击主机直接连接')); }
+          else { showView('hosts'); toast('选择一台主机后打开终端，也可以双击主机直接连接'); }
         }
         break;
       }
@@ -116,8 +117,9 @@ document.addEventListener('click', async event => {
       case 'newGroup': openGroupEditor(); break;
       case 'newHost': openHostEditor(); break;
       case 'editHost': if (host) openHostEditor(host); break;
+      case 'route': if (host) openRouteEditor(host); break;
       case 'deleteHost':
-        if (host && await confirmAction(t('删除主机？'), msg`将从工作空间移除「${host.name}」。已打开的会话不会断开。`)) { refreshWorkspace(await request('deleteHost', { id })); toast(t('主机已删除')); }
+        if (host && await confirmAction(t('删除主机？'), msg`将从工作空间移除「${host.name}」。已打开的会话不会断开。`)) { refreshWorkspace(await request('deleteHost', { id })); toast('主机已删除'); }
         break;
       case 'favorite': refreshWorkspace(await request('favorite', { id })); break;
       case 'grid': case 'list': listView = action === 'list'; renderPage(); break;
@@ -138,7 +140,7 @@ document.addEventListener('click', async event => {
       case 'deleteSnippet':
         if (snippet && await confirmAction(t('删除命令片段？'), msg`将永久删除「${snippet.name}」。`)) refreshWorkspace(await request('deleteSnippet', { id }));
         break;
-      case 'copySnippet': if (snippet) { await request('copy', { text: snippet.command }); toast(t('命令已复制')); } break;
+      case 'copySnippet': if (snippet) { await request('copy', { text: snippet.command }); toast('命令已复制'); } break;
       case 'insertSnippet': {
         if (snippet) openSnippetLauncher(snippet);
         break;
@@ -146,11 +148,25 @@ document.addEventListener('click', async event => {
       case 'forgetKey':
         if (await confirmAction(t('移除服务器信任？'), msg`目标：${button.dataset.endpoint}\n\n下次连接将重新请求确认指纹。请务必先通过可信渠道核验新指纹；移除记录不会断开现有会话。`)) {
           refreshWorkspace(await request('forgetKey', { endpoint: button.dataset.endpoint }));
-          await loadKnownHosts(); toast(t('已移除信任，下次连接请重新核验指纹'));
+          await loadKnownHosts(); toast('已移除信任，下次连接请重新核验指纹');
         }
         break;
     }
   } catch (error) { toast(error.message, true); }
+});
+
+$('#editor-form').addEventListener('invalid', event => {
+  event.preventDefault();
+  const field = event.target;
+  if (field !== event.currentTarget.querySelector(':invalid')) return;
+  field.setAttribute('aria-invalid', 'true');
+  $('#form-error').textContent = validationHint(field);
+  field.focus();
+}, true);
+$('#editor-form').addEventListener('input', event => {
+  if (!event.target.hasAttribute('aria-invalid')) return;
+  event.target.removeAttribute('aria-invalid');
+  $('#form-error').textContent = '';
 });
 
 $('#editor-form').addEventListener('submit', async event => {
@@ -161,7 +177,7 @@ $('#editor-form').addEventListener('submit', async event => {
   const generation = editorGeneration;
   $('#form-error').textContent = '';
   try {
-    if (editorWorkspaceId !== (workspaceSyncState.context?.id || null) || workspaceSyncState.revision !== editorWorkspaceRevision) throw new Error(t('工作区已更新，请先复制草稿内容，再关闭编辑窗口并重新打开。'));
+    if (editorWorkspaceId !== (workspaceSyncState.context?.id || null) || workspaceSyncState.revision !== editorWorkspaceRevision) throw new Error('工作区已更新，请先复制草稿内容，再关闭编辑窗口并重新打开。');
     await editorSubmit(event.target); if (generation === editorGeneration) $('#editor-dialog').close(); }
   catch (error) { if (generation === editorGeneration) $('#form-error').textContent = t(error.message); else toast(error.message, true); }
   finally { button.disabled = false; }
@@ -184,7 +200,7 @@ document.addEventListener('dblclick', event => {
 
 // 用请求 ID 关联异步回复；附加文件对象走原生桥接，不把真实文件路径交给页面声明。
 function request(op, payload = {}, additionalObjects = null) {
-  if (!bridge) return Promise.reject(new Error(t('请从 TermLume 桌面应用打开此工作空间。')));
+  if (!bridge) return Promise.reject(new Error('请从 TermLume 桌面应用打开此工作空间。'));
   const id = crypto.randomUUID();
   return new Promise((resolve, reject) => {
     // 超时只结束页面等待，不代表原生连接或传输已取消；取消须发送相应操作。
@@ -195,15 +211,20 @@ function request(op, payload = {}, additionalObjects = null) {
       pending.delete(id);
       if (op === 'connect' && sessions.has(payload.sessionId))
         request('disconnect', { sessionId: payload.sessionId }).catch(() => {});
-      reject(new Error(t('操作等待超时，请检查连接状态。')));
+      reject(new Error('操作等待超时，请检查连接状态。'));
     }, timeoutMs);
     pending.set(id, { resolve, reject, timeout, generation: authenticationGeneration, op });
     try {
       if (additionalObjects) {
-        if (!bridge.postMessageWithAdditionalObjects) throw new Error(t('当前 WebView2 版本不支持外部拖入，请更新 WebView2 或在左侧选择文件上传。'));
+        if (!bridge.postMessageWithAdditionalObjects) throw new Error('当前 WebView2 版本不支持外部拖入，请更新 WebView2 或在左侧选择文件上传。');
         bridge.postMessageWithAdditionalObjects({ id, op, payload }, additionalObjects);
       } else bridge.postMessage({ id, op, payload });
-    } catch (error) { clearTimeout(timeout); pending.delete(id); reject(error); }
+    } catch (error) {
+      clearTimeout(timeout);
+      pending.delete(id);
+      const known = Object.hasOwn(englishMessages, error?.message);
+      reject(new Error(known ? error.message : '无法与桌面服务通信，请重新打开 TermLume。'));
+    }
   });
 }
 
@@ -215,7 +236,7 @@ bridge?.addEventListener('message', event => {
     lockWorkspace(); resetCollaboration();
     const generation = authenticationGeneration;
     unlockWorkspace().then(() => {
-      if (generation === authenticationGeneration && ready) toast(t('你已失去原工作区权限，已返回个人工作区。'), true);
+      if (generation === authenticationGeneration && ready) toast('你已失去原工作区权限，已返回个人工作区。', true);
     }).catch(error => {
       if (generation !== authenticationGeneration) return;
       authenticationError = error.message; renderAuthentication();
@@ -234,6 +255,8 @@ bridge?.addEventListener('message', event => {
     onSftpProgress(message.job);
   } else if (message.type === 'activityChanged') {
     scheduleLogRefresh();
+  } else if (message.type === 'forwardingError') {
+    forwardError(message);
   } else if (message.type === 'knownHostsChanged') {
     knownHostRecords = message.records; knownHostsLoaded = true;
     if (!activeSession && currentView === 'knownHosts') keepActivityFocus(renderPage);
@@ -244,13 +267,15 @@ bridge?.addEventListener('message', event => {
     if (!callback) return;
     clearTimeout(callback.timeout);
     pending.delete(message.id);
-    if (callback.generation !== authenticationGeneration && !['authStatus', 'authLogin', 'authCancel', 'authLogout', 'status', 'window', 'shutdown'].includes(callback.op)) { callback.reject(new Error(t('工作区已切换，请重试。'))); return; }
+    if (callback.generation !== authenticationGeneration && !['authStatus', 'authLogin', 'authCancel', 'authLogout', 'status', 'window', 'shutdown'].includes(callback.op)) { callback.reject(new Error('工作区已切换，请重试。')); return; }
     if (message.ok) callback.resolve(message.result);
     else {
       if (message.errorCode === 'authentication_required' && callback.generation === authenticationGeneration) {
         receiveAuthentication({ ...authenticationState, isAuthenticated: false, user: null, expiresAt: null });
       }
-      callback.reject(Object.assign(new Error(message.error), { retryable: message.retryable === true }));
+      callback.reject(Object.assign(new Error(message.error || '操作失败，请稍后重试。'), {
+        retryable: message.retryable === true, language: message.language
+      }));
     }
   } else if (message.type === 'output') {
     // 在 xterm.js 完成写入后确认，配合原生读取线程形成输出背压。
@@ -278,13 +303,17 @@ bridge?.addEventListener('message', event => {
   }
 });
 
-function toast(message, error = false) {
-  message = t(message);
+function refreshToast() {
+  if (currentToast) $('#toast').textContent = t(currentToast.message, ...currentToast.values);
+}
+
+function toast(message, error = false, ...values) {
+  currentToast = { message, values };
   clearTimeout(toastTimer);
   const element = $('#toast');
-  element.textContent = message;
+  refreshToast();
   element.className = error ? 'visible error' : 'visible';
-  toastTimer = setTimeout(() => element.className = '', error ? 6500 : 3500);
+  toastTimer = setTimeout(() => { currentToast = null; element.className = ''; }, error ? 6500 : 3500);
 }
 
 function viewLabel() {
@@ -333,6 +362,7 @@ function showView(view, group = null) {
   currentView = view;
   currentGroup = group;
   activeSession = null;
+  if (typeof refreshForwarding === 'function') refreshForwarding();
   query = '';
   $('#page-scroll').classList.remove('hidden');
   $('#terminal-workspace').classList.add('hidden');
@@ -405,12 +435,13 @@ function renderHosts() {
   }
   target.innerHTML = `<div class="host-grid ${listView ? 'list' : ''}">${hosts.map(host => {
     const online = [...sessions.values()].some(session => session.host.id === host.id && session.status === 'connected');
+    const route = workspaceSyncState.routes?.[host.id];
     const details = `${host.username}@${host.address}:${host.port}\n${groupLabel(host.group)} · ${host.authType === 'key' ? t('私钥认证') : t('密码认证')}${host.note ? '\n' + host.note : ''}`;
     return ui`<article class="host-card ${selectedHostId === host.id ? 'selected' : ''}" data-action="selectHost" data-id="${escapeHtml(host.id)}" tabindex="0" aria-label="选择主机 ${escapeHtml(host.name)}" title="${escapeHtml(details)}">
       <div class="host-avatar ${['blue', 'purple', 'amber'].includes(host.color) ? host.color : 'mint'}">${icon('terminal')}${online ? '<span class="host-online-dot"></span>' : ''}</div>
       <div class="host-identity"><div class="host-name">${escapeHtml(host.name)}</div><div class="host-subtitle"><span>ssh, ${escapeHtml(host.username)}</span><span class="host-address">${escapeHtml(host.address)}${host.port === 22 ? '' : ':' + host.port}</span></div></div>
       <span class="host-group-label">${escapeHtml(groupLabel(host.group))}</span>
-      <div class="host-card-actions"><button class="icon-button host-favorite ${host.favorite ? 'favorite-on' : ''}" data-action="favorite" data-id="${escapeHtml(host.id)}" title="${host.favorite ? t('取消收藏') : t('收藏主机')}" aria-label="${host.favorite ? t('取消收藏') : t('收藏主机')}">${icon('star')}</button><button class="icon-button" data-action="editHost" data-id="${escapeHtml(host.id)}" title="编辑主机" aria-label="编辑主机">${icon('edit')}</button><button class="icon-button host-delete" data-action="deleteHost" data-id="${escapeHtml(host.id)}" title="删除主机" aria-label="删除主机">${icon('trash')}</button><button class="icon-button" data-action="openSftp" data-id="${escapeHtml(host.id)}" title="SFTP 文件传输" aria-label="打开 SFTP">${icon('folder')}</button><button class="connect-button" data-action="connect" data-id="${escapeHtml(host.id)}" title="连接到 ${escapeHtml(host.name)}">${icon('arrow')}<span>连接</span></button></div>
+      <div class="host-card-actions"><button class="icon-button host-favorite ${host.favorite ? 'favorite-on' : ''}" data-action="favorite" data-id="${escapeHtml(host.id)}" title="${host.favorite ? t('取消收藏') : t('收藏主机')}" aria-label="${host.favorite ? t('取消收藏') : t('收藏主机')}">${icon('star')}</button><button class="icon-button" data-action="editHost" data-id="${escapeHtml(host.id)}" title="编辑主机" aria-label="编辑主机">${icon('edit')}</button><button class="icon-button host-delete" data-action="deleteHost" data-id="${escapeHtml(host.id)}" title="删除主机" aria-label="删除主机">${icon('trash')}</button><button class="icon-button host-route ${route ? 'has-route' : ''}" data-action="route" data-id="${escapeHtml(host.id)}" title="${escapeHtml(t('连接方式') + ' · ' + routeName(route))}" aria-label="连接方式">${icon('link')}</button><button class="icon-button" data-action="openSftp" data-id="${escapeHtml(host.id)}" title="SFTP 文件传输" aria-label="打开 SFTP">${icon('folder')}</button><button class="connect-button" data-action="connect" data-id="${escapeHtml(host.id)}" title="连接到 ${escapeHtml(host.name)}">${icon('arrow')}<span>连接</span></button></div>
     </article>`;
   }).join('')}</div>`;
 }
@@ -421,9 +452,23 @@ function terminalTheme() {
 
 const reconnectDelays = [3, 5, 10, 20, 30];
 
-function sameConnectionTarget(previous, current) {
+function sameEndpoint(previous, current) {
   return !!previous && !!current && ['id', 'address', 'port', 'username', 'authType', 'privateKeyPath']
     .every(key => previous[key] === current[key]);
+}
+
+function connectionSnapshot(host) {
+  return { ...host, localRoute: workspaceSyncState.routes?.[host.id] ?? null };
+}
+
+function sameConnectionTarget(previous, current) {
+  if (!sameEndpoint(previous, current)) return false;
+  const route = previous.localRoute;
+  const next = Object.hasOwn(current, 'localRoute') ? current.localRoute : workspaceSyncState.routes?.[current.id];
+  if (JSON.stringify(route ?? null) !== JSON.stringify(next ?? null)) return false;
+  if (!route) return true;
+  if (!sameEndpoint(route.target, current)) return false;
+  return route.type !== 'jump' || sameEndpoint(route.jumpHost, workspace.hosts.find(h => h.id === route.jumpHost?.id));
 }
 
 // 凭据由原生窗口逐次询问。多台主机掉线时串行重试，避免叠加登录窗口。
@@ -481,8 +526,8 @@ function resetTerminalModes(session) {
 async function connectHost(hostId) {
   requireConnectionValidation();
   const host = workspace.hosts.find(item => item.id === hostId);
-  if (!host) throw new Error(t('该主机已被删除。'));
-  if (sessions.size >= 12) throw new Error(t('最多打开 12 个终端标签，请先关闭部分会话。'));
+  if (!host) throw new Error('该主机已被删除。');
+  if (sessions.size >= 12) throw new Error('最多打开 12 个终端标签，请先关闭部分会话。');
   const id = crypto.randomUUID();
   const terminal = new Terminal({ ...terminalOptions(), allowProposedApi: false, rightClickSelectsWord: true });
   const fit = new FitAddon.FitAddon();
@@ -491,7 +536,7 @@ async function connectHost(hostId) {
   pane.className = 'terminal-pane';
   pane.id = 'terminal-' + id;
   $('#terminals').append(pane);
-  const session = { id, host: { ...host }, terminal, fit, pane, status: 'connecting', attempt: 0, generation: authenticationGeneration };
+  const session = { id, host: connectionSnapshot(host), terminal, fit, pane, status: 'connecting', attempt: 0, generation: authenticationGeneration };
   sessions.set(id, session);
   showSession(id);
   terminal.open(pane);
@@ -513,10 +558,10 @@ async function reconnectSession(previousId, automatic = false) {
   if (!session || session.stopping || session.status === 'connecting' || !ready) return;
   requireConnectionValidation();
   if (automatic && !session.retry) return;
-  if (reconnectBusy()) throw new Error(t('正在建立其他连接，请稍后再试。'));
+  if (reconnectBusy()) throw new Error('正在建立其他连接，请稍后再试。');
   cancelReconnect(session);
   const host = workspace.hosts.find(item => item.id === session.host.id);
-  if (!host) throw new Error(t('该主机已被删除。'));
+  if (!host) throw new Error('该主机已被删除。');
   if (automatic && !sameConnectionTarget(session.host, host)) return;
   if (session.status === 'connected' && !await disconnectSession(previousId, true)) return;
   if (!ready || sessions.get(previousId) !== session || session.generation !== authenticationGeneration) return;
@@ -530,7 +575,7 @@ async function reconnectSession(previousId, automatic = false) {
   if (lastSnippetSession === previousId) lastSnippetSession = id;
   session.id = id;
   session.pane.id = 'terminal-' + id;
-  session.host = { ...host };
+  session.host = connectionSnapshot(host);
   session.status = 'connecting';
   session.attempt = automatic ? session.attempt + 1 : 0;
   session.connectedAt = null;
@@ -543,7 +588,7 @@ async function startConnection(session) {
   terminal.writeln(t('\x1b[90m正在准备 SSH 连接，请在系统对话框中输入凭据…\x1b[0m'));
   let result;
   try {
-    result = await request('connect', { hostId: host.id, expectedTarget: host, sessionId: id, columns: terminal.cols, rows: terminal.rows });
+    result = await request('connect', { hostId: host.id, expectedTarget: host, route: host.localRoute, sessionId: id, columns: terminal.cols, rows: terminal.rows });
   } catch (error) {
     if (sessions.get(id) !== session || session.stopping || session.status === 'closed') return;
     session.status = 'closed';
@@ -574,9 +619,13 @@ function showSession(id) {
 }
 
 function updateTerminalToolbar() {
+  if (typeof refreshForwarding === 'function') refreshForwarding();
   const session = sessions.get(activeSession);
   if (!session) return;
-  $('#terminal-endpoint').textContent = `${session.host.username}@${session.host.address}:${session.host.port}`;
+  const endpoint = $('#terminal-endpoint');
+  const via = session.host.localRoute ? ' · ' + routeName(session.host.localRoute) : '';
+  endpoint.textContent = `${session.host.username}@${session.host.address}:${session.host.port}${via}`;
+  endpoint.title = endpoint.textContent;
   updateConnectionState(session);
   $('#reconnect-button').classList.toggle('hidden', session.status !== 'closed');
   $('#cancel-reconnect-button').classList.toggle('hidden', !session.retry && !(session.status === 'connecting' && session.attempt > 0));
@@ -668,9 +717,9 @@ function confirmAction(title, description) {
 
 function parseQuickAddress(value) {
   const match = value.trim().replace(/^ssh\s+/i, '').match(/^(?:([^@\s]+)@)?(\[[a-fA-F0-9:.%]+\]|[^:\s/@]+)(?::(\d+))?$/);
-  if (!match) throw new Error(t('请输入 user@hostname:port，IPv6 请使用 [::1]:22 格式。'));
+  if (!match) throw new Error('请输入 user@hostname:port，IPv6 请使用 [::1]:22 格式。');
   const port = Number(match[3] || 22);
-  if (port < 1 || port > 65535) throw new Error(t('端口必须在 1–65535 之间。'));
+  if (port < 1 || port > 65535) throw new Error('端口必须在 1–65535 之间。');
   const address = match[2].replace(/^\[|\]$/g, '');
   return { name: address, address, username: match[1] || 'root', port };
 }
@@ -697,11 +746,11 @@ function openGroupEditor() {
     <div class="field full"><label for="group-name">分组名称</label><input id="group-name" name="name" placeholder="例如：生产环境、开发环境" maxlength="80" required autofocus><span class="field-hint">支持空分组，不需要填写服务器地址或登录信息。</span></div>
     </div>${editorFooter(t('创建分组'))}`, async form => {
     const name = String(new FormData(form).get('name') || '').trim();
-    if (!name) throw new Error(t('请填写分组名称。'));
-    if (workspaceGroups().includes(name)) throw new Error(t('该分组已存在，请使用其他名称。'));
+    if (!name) throw new Error('请填写分组名称。');
+    if (workspaceGroups().includes(name)) throw new Error('该分组已存在，请使用其他名称。');
     refreshWorkspace(await request('saveGroup', { name }));
     showView('hosts', name);
-    toast(t('分组已创建，可以稍后添加主机'));
+    toast('分组已创建，可以稍后添加主机');
   });
 }
 
@@ -720,7 +769,7 @@ function openHostEditor(initial = {}, group = currentGroup) {
     </div><div class="form-security">${icon('shield')}主机配置和备注会同步到工作区。请勿在备注中填写密码。</div>${editorFooter(t('保存主机'))}`, async form => {
     const values = Object.fromEntries(new FormData(form));
     refreshWorkspace(await request('saveHost', { ...host, ...values, port: Number(values.port) }));
-    toast(host.id ? t('主机配置已更新') : t('主机已添加，点击「连接」开始工作'));
+    toast(host.id ? '主机配置已更新' : '主机已添加，点击「连接」开始工作');
   });
   $('#host-auth').addEventListener('change', event => $('#key-field').classList.toggle('hidden', event.target.value !== 'key'));
 }
@@ -732,7 +781,7 @@ function renderSnippets() {
 function openSnippetEditor(snippet = {}) {
   openEditor(editorHeader(snippet.id ? t('编辑片段') : t('新建命令片段'), t('保存后，工作区成员可查看片段。请勿写入密码、令牌或私钥。'), 'COMMAND SNIPPET') + ui`<div class="form-grid"><div class="field full"><label for="snippet-name">名称</label><input id="snippet-name" name="name" required maxlength="100" value="${escapeHtml(snippet.name)}" placeholder="例如：查看磁盘空间" autofocus></div><div class="field full"><label for="snippet-command">命令</label><textarea class="command-textarea" id="snippet-command" name="command" required maxlength="20000" spellcheck="false" placeholder="df -h">${escapeHtml(snippet.command)}</textarea></div></div>${editorFooter(t('保存片段'))}`, async form => {
     refreshWorkspace(await request('saveSnippet', { ...snippet, ...Object.fromEntries(new FormData(form)) }));
-    toast(t('命令片段已保存'));
+    toast('命令片段已保存');
   });
 }
 

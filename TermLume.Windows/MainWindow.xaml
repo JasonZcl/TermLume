@@ -3,11 +3,11 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:local="clr-namespace:TermLume.Windows"
+        xmlns:local="clr-namespace:TermLume.Windows.Views"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         mc:Ignorable="d"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="TermLume · SSH 工作空间" Height="900" Width="1440"
+        Title="{local:Translate 'TermLume · SSH 工作空间'}" Height="900" Width="1440"
         MinHeight="680" MinWidth="1060" WindowStartupLocation="CenterScreen"
         Background="#1E1E2F" Foreground="#ECEEF2"
         Icon="Assets/TermLume.ico" WindowStyle="None" ResizeMode="CanResize">
@@ -29,9 +29,10 @@
             </Style>
         </Grid.Style>
         <wv2:WebView2 x:Name="Browser" DefaultBackgroundColor="#1E1E2F" AllowExternalDrop="True" />
-        <TextBlock x:Name="StartupMessage" Text="正在准备你的工作空间…" HorizontalAlignment="Center"
+        <TextBlock x:Name="StartupMessage" Text="{local:Translate '正在准备你的工作空间…'}" HorizontalAlignment="Center"
+                   TextWrapping="Wrap" Margin="40" TextAlignment="Center"
                    VerticalAlignment="Center" FontSize="16" Foreground="#A6ADB8" IsHitTestVisible="False" />
-        <Button x:Name="StartupClose" Content="关闭" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+        <Button x:Name="StartupClose" Content="{local:Translate '关闭'}" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                 Margin="20" Padding="18,7" Background="#414157" Foreground="#ECEEF2" BorderBrush="#575771" />
     </Grid>
 </Window>

@@ -11,10 +11,11 @@ let workspaceSyncState = { enabled: true, connected: false, legacyImportAvailabl
 let legacyImportOffered = false;
 
 function requireConnectionValidation() {
-  if (authenticationState.validationPending) throw new Error(t('正在重新验证登录，请稍后再试。'));
+  if (authenticationState.validationPending) throw new Error('正在重新验证登录，请稍后再试。');
 }
 
 function renderValidationNotice() {
+  if (typeof refreshForwarding === 'function') refreshForwarding();
   const status = $('#footer-status');
   if (!status) return;
   const pending = ready && authenticationState.isAuthenticated && authenticationState.validationPending === true;
@@ -172,8 +173,9 @@ async function restoreSession() {
     const [result] = await Promise.all([request('authStatus'), localeReady]);
     setUiLanguage(result.language);
     receiveAuthentication(result.authentication);
-    if (localeLoadError) toast(t('语言资源加载失败，请检查安装文件后重启应用。'), true);
+    if (localeLoadError) toast('语言资源加载失败，请检查安装文件后重启应用。', true);
   } catch (error) {
+    if (error.language) { await localeReady; setUiLanguage(error.language); }
     authenticationError = error.message;
     // 启动请求超时也能重新查询状态，无需先拿到 IAM 地址或发起浏览器登录。
     if (!authenticationState.issuer) authenticationState = { ...authenticationState, canRetrySession: true };
@@ -206,7 +208,7 @@ async function importLegacyWorkspace() {
   if (!ready || generation !== authenticationGeneration) return;
   workspaceSyncState = sync;
   refreshWorkspace(value);
-  toast(t('旧版本地数据已导入当前账号。'));
+  toast('旧版本地数据已导入当前账号。');
 }
 
 document.addEventListener('click', async event => {

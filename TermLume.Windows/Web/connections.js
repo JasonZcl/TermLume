@@ -69,7 +69,7 @@ function bindConnectionSettings() {
       const value = element.type === 'checkbox' ? element.checked : element.valueAsNumber;
       if (!element.checkValidity() || (key === 'keepAliveSeconds' && value !== 0 && value < 5)) {
         element.value = connectionSettings[key];
-        toast(t('请输入允许范围内的整数秒数。'), true);
+        toast('请输入允许范围内的整数秒数。', true);
         return;
       }
       if (value !== connectionSettings[key]) save({ ...connectionSettings, [key]: value });

@@ -14,23 +14,33 @@ public sealed class SshAuthentication : IDisposable
 {
     private readonly PrivateKeyFile? key;
     private readonly AuthenticationMethod method;
+    private SshTransport? transport;
     private volatile bool rejectedHostKey;
     public ConnectionInfo Connection { get; }
 
-    public SshAuthentication(HostProfile host, string secret, ConnectionSettings? settings = null)
+    public SshAuthentication(HostProfile host, string secret, ConnectionSettings? settings = null, SshTransport? transport = null)
     {
         settings ??= new();
         settings.Validate();
         if (host.AuthType == "key")
         {
-            key = string.IsNullOrEmpty(secret) ? new PrivateKeyFile(host.PrivateKeyPath) : new PrivateKeyFile(host.PrivateKeyPath, secret);
+            try { key = string.IsNullOrEmpty(secret) ? new PrivateKeyFile(host.PrivateKeyPath) : new PrivateKeyFile(host.PrivateKeyPath, secret); }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                throw new SshAuthenticationException(UserMessages.From(error, "privateKey"), error);
+            }
             method = new PrivateKeyAuthenticationMethod(host.Username, new ModernPrivateKeySource(key));
         }
         else method = new PasswordAuthenticationMethod(host.Username, secret);
-        Connection = new ConnectionInfo(host.Address, host.Port, host.Username, method)
+        Connection = transport switch
         {
-            Timeout = TimeSpan.FromSeconds(settings.ConnectTimeoutSeconds)
+            null => new ConnectionInfo(host.Address, host.Port, host.Username, method),
+            { Proxy: ProxyTypes.None } => new ConnectionInfo(transport.Host, transport.Port, host.Username, method),
+            _ => new ConnectionInfo(host.Address, host.Port, host.Username, transport.Proxy, transport.Host, transport.Port, "", "", method)
         };
+        Connection.Timeout = TimeSpan.FromSeconds(settings.ConnectTimeoutSeconds);
+        transport?.Retain();
+        this.transport = transport;
     }
 
     internal void Configure(BaseClient client, ConnectionSettings settings, Func<HostKeyEventArgs, bool> verifyHostKey)
@@ -71,6 +81,7 @@ public sealed class SshAuthentication : IDisposable
     {
         method.Dispose();
         key?.Dispose();
+        Interlocked.Exchange(ref transport, null)?.Release();
     }
 
     private sealed class ModernPrivateKeySource(PrivateKeyFile key) : IPrivateKeySource

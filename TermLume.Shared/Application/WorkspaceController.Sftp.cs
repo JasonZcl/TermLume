@@ -94,7 +94,7 @@ public sealed partial class WorkspaceController
         Record("sftp.connecting", "开始建立 SFTP 连接。", host, id);
         try
         {
-            return await ConnectWithCredentialsAsync(host, generation, true, ConnectAttemptAsync);
+            return await ConnectViaRouteAsync(host, payload, generation, id, true, ConnectAttemptAsync, accountCancellation.Token);
         }
         catch (OperationCanceledException)
         {
@@ -109,10 +109,10 @@ public sealed partial class WorkspaceController
             throw;
         }
 
-        async Task<object> ConnectAttemptAsync(string secret)
+        async Task<object> ConnectAttemptAsync(string secret, SshTransport? transport)
         {
             if (sftpSessions.Count >= 4) throw new OperationCanceledException("连接已取消或会话数量已达上限。");
-            var session = new SftpSession(host, secret, key => VerifyHostKey(host, key, id, generation), connectionSettings);
+            var session = new SftpSession(host, secret, key => VerifyHostKey(host, key, id, generation), connectionSettings, transport);
             var connected = false;
             var ended = false;
             session.Ended += () => Dispatcher.BeginInvoke(() =>
@@ -245,7 +245,7 @@ public sealed partial class WorkspaceController
         {
             if (!CanReport()) return;
             job.Status = exception is OperationCanceledException || job.Cancellation.IsCancellationRequested ? "cancelled" : "failed";
-            job.Error = job.Status == "cancelled" ? "传输已取消。" : exception.Message;
+            job.Error = job.Status == "cancelled" ? "传输已取消。" : UserMessages.From(exception, "sftpTransfer");
             Record("sftp." + job.Status, job.Status == "cancelled" ? "SFTP 文件传输已取消。" : "SFTP 文件传输失败。", session.Host, job.SessionId,
                 level: job.Status == "failed" ? "error" : "warning", details: new() { ["direction"] = job.Direction });
         }

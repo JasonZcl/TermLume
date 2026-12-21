@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using Microsoft.Win32;
 using TermLume.Shared.Abstractions;
@@ -18,23 +19,37 @@ internal sealed class WindowsWorkspaceHost(Window owner, Action<object> send) : 
     {
         owner.Dispatcher.VerifyAccess();
         var request = JsonSerializer.SerializeToElement(payload, WorkspaceStore.JsonOptions);
-        object? result = operation switch
+        try
         {
-            "credential" => RequestSecret(request),
-            "trustHost" => MessageBox.Show(owner, request.GetProperty("message").GetString(), request.GetProperty("title").GetString(),
-                MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes,
-            "securityNotice" => ShowSecurityNotice(request),
-            "pickFolder" => PickFolder(request),
-            "exportLogs" or "exportWorkspace" => PickLogExport(request),
-            "importWorkspace" => PickWorkspaceImport(request),
-            "openBrowser" => OpenBrowser(request),
-            "openRelease" => OpenRelease(request),
-            "copy" => Copy(request.GetProperty("text").GetString()!),
-            "paste" => Clipboard.ContainsText() ? Clipboard.GetText() : "",
-            "pickKey" => PickKey(),
-            _ => throw new InvalidOperationException("未知原生操作。")
-        };
-        return Task.FromResult(result is null ? default : (T?)result);
+            object? result = operation switch
+            {
+                "credential" => RequestSecret(request),
+                "trustHost" => ShowNotice(request, confirmTrust: true),
+                "securityNotice" => ShowNotice(request),
+                "pickFolder" => PickFolder(request),
+                "exportLogs" or "exportWorkspace" => PickLogExport(request),
+                "importWorkspace" => PickWorkspaceImport(request),
+                "openBrowser" => OpenBrowser(request),
+                "openRelease" => OpenRelease(request),
+                "copy" => Copy(request.GetProperty("text").GetString()!),
+                "paste" => Clipboard.ContainsText() ? Clipboard.GetText() : "",
+                "pickKey" => PickKey(),
+                _ => throw new InvalidOperationException("未知原生操作。")
+            };
+            return Task.FromResult(result is null ? default : (T?)result);
+        }
+        catch (Exception error) when (error is ExternalException or IOException or UnauthorizedAccessException or ArgumentException or UriFormatException)
+        {
+            // 系统错误可能包含完整路径、登录 URL 或与应用语言不同的系统提示。
+            throw new IOException(operation switch
+            {
+                "copy" or "paste" => "无法访问剪贴板，请稍后重试。",
+                "openBrowser" => "无法打开系统浏览器，请检查默认浏览器设置。",
+                "openRelease" => "无法打开发布页面。",
+                "pickFolder" or "pickKey" or "exportLogs" or "exportWorkspace" or "importWorkspace" => "无法打开文件选择窗口，请检查路径和访问权限。",
+                _ => "原生操作失败或已取消。"
+            }, error);
+        }
     }
 
     private static bool Copy(string text) { Clipboard.SetText(text); return true; }
@@ -48,9 +63,8 @@ internal sealed class WindowsWorkspaceHost(Window owner, Action<object> send) : 
     private static bool OpenBrowser(JsonElement request)
     {
         var raw = request.GetProperty("url").GetString() ?? "";
-        var uri = new Uri(raw, UriKind.Absolute);
         var issuer = new Uri(AegisOptions.Load().Issuer);
-        if (uri.GetLeftPart(UriPartial.Authority) != issuer.GetLeftPart(UriPartial.Authority) ||
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri) || uri.GetLeftPart(UriPartial.Authority) != issuer.GetLeftPart(UriPartial.Authority) ||
             uri.AbsolutePath != "/oauth/authorize" || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0)
             throw new InvalidDataException("登录地址无效。");
         Process.Start(new ProcessStartInfo(raw) { UseShellExecute = true });
@@ -73,10 +87,11 @@ internal sealed class WindowsWorkspaceHost(Window owner, Action<object> send) : 
         return dialog.ShowDialog() == true ? dialog.TakeSecret() : null;
     }
 
-    private bool ShowSecurityNotice(JsonElement request)
+    private bool ShowNotice(JsonElement request, bool confirmTrust = false)
     {
-        MessageBox.Show(owner, request.GetProperty("message").GetString(), request.GetProperty("title").GetString(), MessageBoxButton.OK, MessageBoxImage.Error);
-        return true;
+        var dialog = new NoticeDialog(owner, request.GetProperty("title").GetString()!,
+            request.GetProperty("message").GetString()!, confirmTrust);
+        return dialog.ShowDialog() == true || !confirmTrust;
     }
 
     private string? PickFolder(JsonElement request)

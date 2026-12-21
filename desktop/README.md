@@ -33,7 +33,7 @@ dotnet run --project ../tests/TermLume.AuthenticationTests -c Release -r osx-arm
 ```
 
 - `npm test` 验证原生桥的来源 / 操作 / 路径边界、Windows 和 Mac 快捷键，不启动真实桌面。
-- `test:backend` 在临时目录生成合成密钥和回环 SSH / SFTP 测试服务器，验证真实桥接、首次信任、认证取消、文件拖放入队、上传下载、日志导出保护、退出和重启后的数据保留。
+- `test:backend` 在临时目录生成合成密钥和回环 SSH / SFTP 测试服务器，验证真实桥接、首次信任、认证取消、文件拖放入队、上传下载、日志导出保护、退出和重启后的数据保留。连接测试另启本机跳板机、SOCKS5 和 HTTP CONNECT 代理，验证独立认证、目标切换拦截、端口冲突与转发清理。
 - `test:desktop` 用独立临时应用目录和隐藏窗口测试真实 Electron 自定义协议、沙箱、语言资源、设置路径和桥接；不读取真实工作空间，不连接服务器，也不显示日常应用窗口。
 - 可移植 C# 测试复用 Windows 的服务器身份、RSA SHA-2、输出洪泛、接收限额、ACK 超时与 SFTP 回归，补充本机文件路径与 Command 保留键检查。
 

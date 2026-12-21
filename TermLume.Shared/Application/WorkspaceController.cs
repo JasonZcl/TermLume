@@ -30,7 +30,6 @@ public sealed partial class WorkspaceController
         activityLog = new ActivityLogStore(dataDirectory);
         workspace = store.Load();
         connectionSettings = ConnectionSettings.Load(dataDirectory);
-        Localization.Language = workspace.Preferences.Language;
         if (authentication is not null) this.authentication = authentication;
         else
         {
@@ -47,10 +46,10 @@ public sealed partial class WorkspaceController
             if (File.Exists(bootstrapPath))
             {
                 try { workspace.Preferences = PreferenceSettings.Normalize(JsonSerializer.Deserialize<Preferences>(File.ReadAllText(bootstrapPath), WorkspaceStore.JsonOptions) ?? new Preferences()); }
-                catch (Exception error) when (error is IOException or JsonException) { }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
             }
-            Localization.Language = workspace.Preferences.Language;
         }
+        Localization.Language = workspace.Preferences.Language;
         authenticationTimer = new Timer(_ => Dispatcher.BeginInvoke(CheckAuthentication), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
         Record("application.started", "TermLume 已启动。", category: "application");
     }
@@ -86,6 +85,8 @@ public sealed partial class WorkspaceController
                 "workspace" => await RefreshWorkspaceAsync(generation),
                 "workspaceSync" => SynchronizationState(),
                 "connectionSettings" => ConfigureConnections(payload),
+                "connectionRoute" => ConfigureRoute(payload),
+                "forwarding" => await HandleForwardingAsync(payload, generation),
                 "updates" => await HandleUpdatesAsync(payload, generation),
                 "workspaceAdmin" => await AdministerWorkspaceAsync(payload, generation),
                 "selectWorkspace" => await SelectWorkspaceAsync(payload, generation, selected => requestGeneration = selected),
@@ -130,7 +131,8 @@ public sealed partial class WorkspaceController
             var failure = operation is "connect" or "sftpConnect" && !staleWorkspace &&
                 requestGeneration == activeGeneration && !signingOut && authentication.State is { IsAuthenticated: true, ValidationPending: false }
                 ? ConnectionFailure.Classify(exception) : null;
-            host.Send(new { type = "reply", id, ok = false, error = staleWorkspace ? "工作区已切换，请重试。" : failure?.Message ?? exception.Message,
+            host.Send(new { type = "reply", id, ok = false, error = staleWorkspace ? "工作区已切换，请重试。" : failure?.Message ?? UserMessages.From(exception, operation),
+                language = operation == "authStatus" ? Localization.Language : null,
                 retryable = failure?.Retryable ?? false, connectionError = failure?.Code,
                 errorCode = staleWorkspace || exception is WorkspaceContextChangedException ? "workspace_changed" : exception is AccountRequiredException or WorkspaceAccessException ? "authentication_required" : exception is WorkspaceConflictException ? "workspace_conflict" : exception is WorkspacePermissionException ? "workspace_forbidden" : null });
         }
@@ -153,7 +155,7 @@ public sealed partial class WorkspaceController
         return host.RequestAsync<bool>("copy", new { text });
     }
 
-    private async Task<object> ConnectWithCredentialsAsync(HostProfile host, long generation, bool sftp, Func<string, Task<object>> connect)
+    private async Task<object> ConnectWithCredentialsAsync(HostProfile host, long generation, bool sftp, Func<string, Task<object>> connect, bool isJump = false)
     {
         const int maxAttempts = 3;
         var target = ConnectionTarget(host);
@@ -163,7 +165,7 @@ public sealed partial class WorkspaceController
             if (ConnectionTarget(GetHost(host.Id)) != target) throw new InvalidOperationException(TargetChanged);
             var secret = await this.host.RequestAsync<string>("credential", new
             {
-                title = sftp ? Localization.Text("连接 SFTP · ") + host.Name : host.AuthType == "key" ? Localization.Text("解锁 SSH 私钥") : Localization.Text("连接到 ") + host.Name,
+                title = isJump ? Localization.Text("连接跳板机 · ") + host.Name : sftp ? Localization.Text("连接 SFTP · ") + host.Name : host.AuthType == "key" ? Localization.Text("解锁 SSH 私钥") : Localization.Text("连接到 ") + host.Name,
                 endpoint = $"{host.Username}@{host.Address}:{host.Port}",
                 key = host.AuthType == "key",
                 retry = attempt > 1,
@@ -341,7 +343,10 @@ public sealed partial class WorkspaceController
         sessionActivity.Add(sessionId, connectionActivity);
         try
         {
-            return await ConnectWithCredentialsAsync(host, generation, false, ConnectAttemptAsync);
+            using var pending = CancellationTokenSource.CreateLinkedTokenSource(accountCancellation.Token);
+            connectionActivity.Pending = pending;
+            try { return await ConnectViaRouteAsync(host, payload, generation, sessionId, false, ConnectAttemptAsync, pending.Token); }
+            finally { connectionActivity.Pending = null; }
         }
         catch (Exception exception)
         {
@@ -356,10 +361,10 @@ public sealed partial class WorkspaceController
             throw;
         }
 
-        async Task<object> ConnectAttemptAsync(string secret)
+        async Task<object> ConnectAttemptAsync(string secret, SshTransport? transport)
         {
             if (connectionActivity.Closed || sessions.Count >= 12) throw new OperationCanceledException("连接已取消或会话数量已达上限。");
-            var session = new SshSession(host, secret, key => VerifyHostKey(host, key, sessionId, generation), connectionSettings);
+            var session = new SshSession(host, secret, key => VerifyHostKey(host, key, sessionId, generation), connectionSettings, transport);
             sessions.Add(sessionId, session);
             session.Connected += () => Dispatcher.Invoke(() =>
             {

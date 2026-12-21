@@ -63,7 +63,12 @@ function applyPreferences() {
   sessions.forEach(session => Object.entries(terminalOptions()).forEach(([key, value]) => { session.terminal.options[key] = value; }));
   if (activeSession) requestAnimationFrame(fitActiveTerminal);
   refreshShortcutHints();
-  if (languageChanged) { renderSidebar(); renderTabs(); if (activeSession) updateTerminalToolbar(); else if (currentView !== 'settings') renderPage(); }
+  if (languageChanged) {
+    renderSidebar(); renderTabs(); refreshToast();
+    renderValidationNotice(); updateSynchronizationNotice();
+    if ($('#desktop-update-notice') && updateState?.available) showUpdateNotice(updateState.available.version);
+    if (activeSession) updateTerminalToolbar(); else if (currentView !== 'settings') renderPage();
+  }
 }
 
 // 串行保存，后一个改动基于前一个已保存结果合并；原生确认成功后才更新界面状态。
@@ -130,16 +135,16 @@ function normalizeShortcut(value) {
   let code = parts.pop();
   code = ({ NumpadAdd: 'Equal', NumpadSubtract: 'Minus' })[code] || code;
   const functionKey = /^F([1-9]|1[0-2])$/.test(code);
-  if (new Set(parts).size !== parts.length || parts.some(part => !['Ctrl', 'Alt', 'Shift', ...(isMacOS ? ['Meta'] : [])].includes(part)) || !functionKey && !parts.some(part => ['Ctrl', 'Alt', ...(isMacOS ? ['Meta'] : [])].includes(part)) || !/^(Key[A-Z]|Digit[0-9]|F([1-9]|1[0-2])|Comma|Period|Slash|Backslash|Semicolon|Quote|BracketLeft|BracketRight|Minus|Equal|Backquote|Tab|Space|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|ArrowLeft|ArrowRight|ArrowUp|ArrowDown)$/.test(code)) throw new Error(t('请使用 Ctrl / Alt 组合或 F1–F12 功能键；不支持 Windows 键或仅 Shift 加普通按键。'));
+  if (new Set(parts).size !== parts.length || parts.some(part => !['Ctrl', 'Alt', 'Shift', ...(isMacOS ? ['Meta'] : [])].includes(part)) || !functionKey && !parts.some(part => ['Ctrl', 'Alt', ...(isMacOS ? ['Meta'] : [])].includes(part)) || !/^(Key[A-Z]|Digit[0-9]|F([1-9]|1[0-2])|Comma|Period|Slash|Backslash|Semicolon|Quote|BracketLeft|BracketRight|Minus|Equal|Backquote|Tab|Space|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|ArrowLeft|ArrowRight|ArrowUp|ArrowDown)$/.test(code)) throw new Error('请使用 Ctrl / Alt 组合或 F1–F12 功能键；不支持 Windows 键或仅 Shift 加普通按键。');
   let binding = [...['Ctrl', 'Meta', 'Alt', 'Shift'].filter(part => parts.includes(part)), code].join('+');
   if (['Ctrl+Shift+Equal', 'Meta+Shift+Equal'].includes(binding)) binding = binding.replace('Shift+', '');
-  if (reservedShortcuts.has(binding)) throw new Error(t('该组合由 Windows、文本编辑或终端控制使用，请选择其他快捷键。'));
+  if (reservedShortcuts.has(binding)) throw new Error('该组合由 Windows、文本编辑或终端控制使用，请选择其他快捷键。');
   return binding;
 }
 
 // 按物理键位保存，避免输入法或键盘字符布局改变快捷键标识；原生端还会再次校验。
 function bindingFromEvent(event) {
-  if (!isMacOS && event.metaKey || event.getModifierState?.('AltGraph')) throw new Error(t('不支持 Windows 键或 AltGr，请使用 Ctrl / Alt 组合或功能键。'));
+  if (!isMacOS && event.metaKey || event.getModifierState?.('AltGraph')) throw new Error('不支持 Windows 键或 AltGr，请使用 Ctrl / Alt 组合或功能键。');
   return normalizeShortcut([event.ctrlKey && 'Ctrl', event.metaKey && 'Meta', event.altKey && 'Alt', event.shiftKey && 'Shift', event.code].filter(Boolean).join('+'));
 }
 
@@ -164,7 +169,7 @@ async function launchTerminal() {
   if (selectedHostId && workspace.hosts.some(host => host.id === selectedHostId)) return connectHost(selectedHostId);
   const latest = [...sessions.entries()].reverse().find(([, session]) => session.status === 'connected');
   if (latest) showSession(latest[0]);
-  else { showView('hosts'); toast(t('选择一台主机后打开终端，也可以双击主机直接连接')); }
+  else { showView('hosts'); toast('选择一台主机后打开终端，也可以双击主机直接连接'); }
 }
 
 async function runShortcut(action) {
@@ -201,7 +206,7 @@ async function runShortcut(action) {
     }
     case 'fontIncrease': case 'fontDecrease': case 'fontReset':
       await updatePreferences(preferences => ({ fontSize: action === 'fontReset' ? 14 : Math.max(11, Math.min(24, preferences.fontSize + (action === 'fontIncrease' ? 1 : -1))) }));
-      toast(msg`终端字号：${preferenceValues().fontSize} px`);
+      toast('终端字号：{0} px', false, preferenceValues().fontSize);
       break;
   }
 }
@@ -217,7 +222,7 @@ document.addEventListener('keydown', event => {
     renderShortcutCapture();
     return;
   }
-  if (!preferenceRuntimeReady || !ready || $('#editor-dialog').open || $('#confirm-dialog').open || event.defaultPrevented) return;
+  if (!preferenceRuntimeReady || !ready || document.querySelector('dialog[open]') || event.defaultPrevented) return;
   let binding;
   try { binding = bindingFromEvent(event); } catch { return; }
   const definition = shortcutDefinitions.find(item => preferenceValues().shortcuts[item.id] === binding);
@@ -242,7 +247,7 @@ function openShortcutEditor(action) {
     shortcutRecording.saving = true;
     try {
       await updatePreferences({ shortcuts: { ...preferenceValues().shortcuts, [action]: value } });
-      toast(value ? t('快捷键已更新') : t('该快捷键已停用'));
+      toast(value ? '快捷键已更新' : '该快捷键已停用');
     } finally { if (shortcutRecording) shortcutRecording.saving = false; }
   });
   renderShortcutCapture();

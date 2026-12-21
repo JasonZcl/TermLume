@@ -46,11 +46,12 @@ function desktop(autoReconnect = true) {
     setTimeout(callback, delay) { timers.set(++sequence, { callback, at: now + delay }); return sequence; },
     clearTimeout(id) { timers.delete(id); }, performance: { now: () => now },
     authenticationGeneration: 1, authenticationState: { isAuthenticated: true }, connectionSettings: { autoReconnect },
-    sftpState: {}, lastSnippetSession: null, renderSnippetPanel() {}, updateSynchronizationNotice() {},
+    sftpState: {}, workspaceSyncState: { routes: {} }, lastSnippetSession: null, renderSnippetPanel() {}, updateSynchronizationNotice() {},
     requireConnectionValidation() { if (context.authenticationState.validationPending) throw new Error('IAM pending'); }
   });
   const run = code => vm.runInContext(code, context);
   run(source('preferences.js'));
+  run(source('routes.js'));
   run(source('app.js').split('new ResizeObserver(')[0]);
   run('ready = true; applyPreferences = renderSidebar = renderPage = renderHosts = () => {}; confirmAction = async () => true;');
   const host = { id: 'alpha', address: 'test.local', port: 22, username: 'test', authType: 'password', name: 'Test' };
@@ -123,6 +124,27 @@ test('reconnect keeps tab position, history and live keyboard routing with all t
   terminal.resize({ cols: 90, rows: 30 });
   assert.equal(page.latest('input').payload.sessionId, current);
   assert.equal(page.latest('resize').payload.sessionId, current);
+});
+
+test('a changed or removed jump host and a route switch prevent automatic connection to a different endpoint', async () => {
+  for (const change of ['changed', 'removed', 'switched']) {
+    const page = desktop();
+    const hosts = page.run('workspace.hosts');
+    const jump = { ...page.host, id: 'bastion', address: 'jump.local' };
+    hosts.push(jump);
+    const route = { type: 'jump', jumpHost: { ...jump }, target: { ...page.host } };
+    page.context.workspaceSyncState.routes.alpha = route;
+    const id = await page.connect();
+    assert.equal(page.latest('connect').payload.route.jumpHost.address, jump.address);
+    page.end(id);
+    await page.advance(1);
+    if (change === 'changed') jump.address = 'other.local';
+    if (change === 'removed') hosts.pop();
+    if (change === 'switched') delete page.context.workspaceSyncState.routes.alpha;
+    await page.advance(15);
+    assert.equal(page.commands('connect').length, 1);
+    assert.equal(page.sessions.get(id).retry, null);
+  }
 });
 
 test('only explicit network errors retry, on the bounded 3/5/10/20/30 second schedule', async () => {

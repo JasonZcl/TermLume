@@ -18,6 +18,7 @@ public partial class MainWindow : Window
     private bool shuttingDown;
     private bool exitPromptOpen;
     private bool closeApproved;
+    private string windowLanguage = Localization.Language;
 
     public MainWindow()
     {
@@ -30,13 +31,12 @@ public partial class MainWindow : Window
 
     private async void InitializeAsync(object sender, RoutedEventArgs args)
     {
+        var startupLanguage = Localization.Language;
         try
         {
             controller = new WorkspaceController(WorkspaceStore.DataDirectory,
                 new WindowsWorkspaceHost(this, Post), new WindowsWorkspaceDispatcher(Dispatcher));
-            Title = Localization.Text("TermLume · SSH 工作空间");
-            StartupMessage.Text = Localization.Text("正在准备你的工作空间…");
-            StartupClose.Content = Localization.Text("关闭");
+            RefreshLanguage();
             var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(WorkspaceStore.DataDirectory, "WebView2"));
             if (shuttingDown) return;
             await Browser.EnsureCoreWebView2Async(environment);
@@ -46,6 +46,7 @@ public partial class MainWindow : Window
             core.SetVirtualHostNameToFolderMapping("termlume.local", Path.Combine(AppContext.BaseDirectory, "Web"), CoreWebView2HostResourceAccessKind.DenyCors);
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.AreDefaultContextMenusEnabled = false;
+            core.Settings.IsBuiltInErrorPageEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsPasswordAutosaveEnabled = false;
             core.Settings.IsGeneralAutofillEnabled = false;
@@ -58,21 +59,41 @@ public partial class MainWindow : Window
             core.WebMessageReceived += OnMessage;
             core.NavigationCompleted += (_, navigation) =>
             {
-                if (navigation.IsSuccess)
+                if (shuttingDown || StartupMessage.Visibility == Visibility.Collapsed) return;
+                if (navigation.IsSuccess && navigation.HttpStatusCode < 400)
                 {
                     StartupMessage.Visibility = Visibility.Collapsed;
                     StartupClose.Visibility = Visibility.Collapsed;
                 }
-                else StartupMessage.Text = Localization.Text("界面加载失败：") + navigation.WebErrorStatus;
+                else ShowStartupFailure(Localization.Text("无法加载工作区界面。请重启 TermLume，如果问题仍然存在，请重新安装。"));
             };
             Browser.Source = new Uri(AppOrigin + "/index.html");
         }
         catch (Exception exception)
         {
-            StartupMessage.Text = Localization.Text("启动失败：") + Localization.Text(exception.Message) + Localization.Text("\n请检查 WebView2 Runtime 与本地工作空间文件。");
-            StartupMessage.TextWrapping = TextWrapping.Wrap;
-            StartupMessage.Margin = new Thickness(40);
+            if (shuttingDown) return;
+            if (controller is null) Localization.Language = startupLanguage;
+            ShowStartupFailure(controller is null
+                ? Localization.Text("启动失败：") + Localization.Text(UserMessages.From(exception, "startup"))
+                : Localization.Text("无法启动工作区界面。请检查 WebView2 Runtime 是否已安装，并确认本机数据目录可写。"));
         }
+    }
+
+    private void ShowStartupFailure(string message)
+    {
+        // WebView2 的原生窗口会遮挡 WPF 控件，包括系统错误页加载失败的情况。
+        Browser.Visibility = Visibility.Collapsed;
+        StartupMessage.Text = message;
+        StartupMessage.Visibility = StartupClose.Visibility = Visibility.Visible;
+    }
+
+    private void RefreshLanguage()
+    {
+        if (windowLanguage == Localization.Language) return;
+        windowLanguage = Localization.Language;
+        Title = Localization.Text("TermLume · SSH 工作空间");
+        StartupMessage.Text = Localization.Text("正在准备你的工作空间…");
+        StartupClose.Content = Localization.Text("关闭");
     }
 
     private async void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
@@ -97,11 +118,12 @@ public partial class MainWindow : Window
             if (operation is "status" or "shutdown") throw new InvalidOperationException("未知操作。");
             var paths = operation == "sftpDropUpload" ? GetDroppedPaths(args.AdditionalObjects) : null;
             await controller.HandleAsync(request, paths);
-            Title = Localization.Text("TermLume · SSH 工作空间");
+            RefreshLanguage();
         }
         catch (Exception exception)
         {
-            Post(new { type = "reply", id = requestId, ok = false, error = exception.Message });
+            // 与工作区控制器保持一致，由网页按显示时的语言翻译安全的消息键。
+            Post(new { type = "reply", id = requestId, ok = false, error = UserMessages.From(exception) });
         }
     }
 
@@ -126,7 +148,9 @@ public partial class MainWindow : Window
 
     private void Post(object message)
     {
-        if (!shuttingDown && Browser.CoreWebView2 is not null) Browser.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(message, WorkspaceStore.JsonOptions));
+        if (shuttingDown || Browser.CoreWebView2 is null) return;
+        RefreshLanguage();
+        Browser.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(message, WorkspaceStore.JsonOptions));
     }
 
     private async void OnClosing(object? sender, CancelEventArgs args)
@@ -143,15 +167,15 @@ public partial class MainWindow : Window
             shuttingDown = true;
             try
             {
-                if (controller is not null) await controller.ShutdownAsync();
+                try { if (controller is not null) await controller.ShutdownAsync(); }
+                finally { Browser.Dispose(); }
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                MessageBox.Show(this, Localization.Text(exception.Message), "TermLume", MessageBoxButton.OK, MessageBoxImage.Warning);
+                new NoticeDialog(this, "TermLume", Localization.Text("关闭工作区时发生错误。请检查远端任务和文件传输状态。")).ShowDialog();
             }
             finally
             {
-                Browser.Dispose();
                 closeApproved = true;
                 _ = Dispatcher.BeginInvoke(Close);
             }

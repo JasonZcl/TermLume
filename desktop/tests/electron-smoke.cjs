@@ -21,6 +21,112 @@ async function captureCurrentPage(window, filename) {
   await new Promise(resolve => setTimeout(resolve, 100));
   fs.writeFileSync(path.join(root, filename), (await window.webContents.capturePage()).toPNG());
 }
+
+async function exerciseRoutes(window, evaluate, waitFor) {
+  const button = "$('.host-card [data-action=route]')";
+  const savedRoute = "request('workspaceSync').then(sync => sync.routes[workspace.hosts[0].id] ?? null)";
+  const submit = "$('#editor-form').requestSubmit()";
+  const choose = async (mode, visible) => {
+    await evaluate(`$('#route-type').value = '${mode}'; $('#route-type').dispatchEvent(new Event('change'))`);
+    assert.deepEqual(await evaluate(`['jump', 'host', 'port'].filter(key => {
+      const field = $('#route-' + key);
+      return !field.disabled && field.getClientRects().length > 0;
+    })`), visible, mode + ' must enable only its own fields');
+  };
+  await evaluate("showView('hosts')");
+  await evaluate(button + '.focus()');
+  await waitFor(`getComputedStyle(${button}).opacity === '1'`);
+  await captureCurrentPage(window, 'host-card.png');
+  await evaluate(button + '.click()');
+  assert.equal(await evaluate("$('#editor-dialog').open && $('#route-type').value"), 'direct');
+  await choose('jump', ['jump']);
+  assert.equal(await evaluate("$('#route-jump').options.length"), 1, 'a target cannot be its own jump host');
+  assert.equal(await evaluate("$('#editor-form').checkValidity()"), false);
+  assert.equal(await evaluate("$('#form-error').textContent"), 'Select an option.');
+  await choose('http', ['host', 'port']);
+  await choose('socks5', ['host', 'port']);
+  await evaluate("$('#route-host').value = 'socks5://127.0.0.1'; $('#route-port').value = '65536'");
+  assert.equal(await evaluate("$('#editor-form').checkValidity()"), false);
+  assert.equal(await evaluate("$('#form-error').textContent"), 'Enter a value of at most 65535.');
+  await evaluate("$('#route-port').value = '1080'; " + submit);
+  await waitFor("$('#form-error').textContent.length > 0");
+  assert.equal(await evaluate("$('#form-error').textContent"), 'Enter a valid proxy address and port.');
+  assert.equal(await evaluate("$('#editor-dialog').open"), true, 'reject protocols in the proxy address');
+  assert.equal(await evaluate(savedRoute), null);
+  await evaluate("$('#route-host').value = '127.0.0.1'; " + submit);
+  await waitFor("!$('#editor-dialog').open");
+  const saved = await evaluate(savedRoute);
+  assert.deepEqual([saved.type, saved.proxyHost, saved.proxyPort], ['socks5', '127.0.0.1', 1080]);
+  assert.match(await evaluate(button + '.title'), /SOCKS5/);
+  await captureCurrentPage(window, 'host-card-socks5.png');
+  await evaluate(button + '.click()');
+  assert.deepEqual(await evaluate("['type', 'host', 'port'].map(key => $('#route-' + key).value)"), ['socks5', '127.0.0.1', '1080']);
+  assert.doesNotMatch(await evaluate("$('#editor-dialog').innerText"), /[\u3400-\u9fff]/);
+  await captureCurrentPage(window, 'connection-route.png');
+  await choose('direct', []);
+  await evaluate(submit);
+  await waitFor("!$('#editor-dialog').open");
+  assert.equal(await evaluate(savedRoute), null);
+  assert.doesNotMatch(await evaluate(button + '.title'), /SOCKS5/);
+}
+
+async function exerciseForwarding(window, evaluate, waitFor) {
+  // The credential test deliberately cancels the only SSH login. Simulate just that tab's
+  // transport to exercise the real xterm, toolbar, native dialog and forms without opening sockets.
+  assert.equal(await evaluate('sessions.size'), 0);
+  await evaluate(`(async () => {
+    const original = request;
+    let id;
+    let forwards = [{ localPort: 15432, remoteHost: 'db.example.test', remotePort: 5432 }];
+    request = async (op, payload, ...rest) => {
+      if (op === 'connect' && payload.hostId === workspace.hosts[0].id && !id) {
+        id = payload.sessionId;
+        return { workspace };
+      }
+      if (id && payload?.sessionId === id) {
+        if (['resize', 'input', 'disconnect'].includes(op)) return {};
+        if (op !== 'forwarding') throw new Error('Unexpected synthetic operation: ' + op);
+        const { action, localPort, remoteHost, remotePort } = payload;
+        if (action === 'start') forwards.push({ localPort, remoteHost, remotePort });
+        else if (action === 'stop') forwards = forwards.filter(item => item.localPort !== localPort);
+        else if (action !== 'list') throw new Error('Unexpected forwarding action: ' + action);
+        return { forwards: structuredClone(forwards) };
+      }
+      return original(op, payload, ...rest);
+    };
+    globalThis.removeTestTerminal = async () => {
+      try { if (id) await closeSession(id, false); }
+      finally { request = original; delete globalThis.removeTestTerminal; }
+    };
+    await connectHost(workspace.hosts[0].id);
+  })()`);
+  try {
+    assert.equal(await evaluate("$('#forwarding-button').disabled"), false);
+    await evaluate("$('#forwarding-button').click()");
+    await waitFor("$('#forwarding-dialog')?.open && $('[data-stop-port=\"15432\"]') !== null");
+    await evaluate(`(() => {
+      const form = $('#forwarding-dialog form');
+      form.elements.localPort.value = '18080';
+      form.elements.remoteHost.value = '::1';
+      form.elements.remotePort.value = '8080';
+      form.requestSubmit();
+    })()`);
+    await waitFor("$('#forwarding-dialog').querySelectorAll('[data-stop-port]').length === 2");
+    const text = await evaluate("$('#forwarding-dialog').innerText");
+    assert.match(text, /127\.0\.0\.1:15432/);
+    assert.match(text, /\[::1\]:8080/);
+    assert.doesNotMatch(text, /[\u3400-\u9fff]/);
+    assert.equal(await evaluate("$('#forwarding-dialog').scrollWidth <= $('#forwarding-dialog').clientWidth + 1"), true);
+    await captureCurrentPage(window, 'forwarding.png');
+    await evaluate(`$('[data-stop-port="15432"]').click()`);
+    await waitFor("$('#forwarding-dialog').querySelectorAll('[data-stop-port]').length === 1");
+    assert.doesNotMatch(await evaluate("$('#forwarding-dialog').innerText"), /db\.example\.test/);
+  } finally {
+    await evaluate('removeTestTerminal()');
+  }
+  await waitFor("!$('#forwarding-dialog') && !activeSession && sessions.size === 0");
+}
+
 clipboard.readText = () => { clipboardReads++; return 'synthetic-clipboard-only'; };
 clipboard.writeText = () => { clipboardWrites++; };
 dialog.showOpenDialog = async () => { filePickers++; return { canceled: true, filePaths: [] }; };
@@ -115,7 +221,24 @@ app.on('browser-window-created', (_event, window) => {
       const cachePath = await window.webContents.executeJavaScript("document.querySelector('.settings-data-path').textContent");
       assert.ok(cachePath.includes(path.sep + 'accounts' + path.sep));
       assert.ok(cachePath.endsWith(path.sep + 'workspace.json'));
-      await window.webContents.executeJavaScript("updatePreferences({ language: 'en' })");
+      // 真实后端报错、已经显示的提醒和保存下来的 SFTP 错误都按当前语言渲染。
+      await evaluate(`request('connectionSettings', {settings:{}}).then(
+        () => { throw new Error('invalid settings accepted'); },
+        error => { sftpState.remote.error = error.message; toast(error.message, true); })`);
+      const originalMessage = await evaluate("$('#toast').textContent");
+      assert.match(originalMessage, /连接设置/);
+      for (const language of ['en', 'zh-CN', 'en']) {
+        await evaluate("updatePreferences({language:'" + language + "'})");
+        const displayed = await evaluate("$('#toast').textContent");
+        if (language === 'en') {
+          assert.match(displayed, /settings/i);
+          assert.doesNotMatch(displayed, /[\u3400-\u9fff]/);
+        } else assert.equal(displayed, originalMessage);
+        await evaluate("showView('sftp')");
+        assert.equal(await evaluate("$('#sftp-remote .sftp-error').textContent"), displayed);
+        await evaluate("showView('settings')");
+      }
+      await evaluate("sftpState.remote.error = ''");
       assert.equal(await window.webContents.executeJavaScript('document.documentElement.lang'), 'en');
       for (const section of ['connections', 'about']) {
         await evaluate("settingsSection = '" + section + "'; renderSettings()");
@@ -124,9 +247,12 @@ app.on('browser-window-created', (_event, window) => {
       assert.equal(await window.webContents.executeJavaScript("(async () => JSON.stringify(await request('sftpDefaultLocal')).includes('computer:'))()"), true);
       assert.equal(await window.webContents.executeJavaScript(`(async () => {
         const saved = await request('saveHost', { name: 'Synthetic cancelled host', address: '127.0.0.1', port: 9, username: 'synthetic', authType: 'password', group: 'Test', note: '', privateKeyPath: '' });
+        refreshWorkspace(saved);
         try { await request('connect', { hostId: saved.hosts[0].id, sessionId: crypto.randomUUID() }); return false; }
         catch { return true; }
       })()`), true);
+      await exerciseRoutes(window, evaluate, waitFor);
+      await exerciseForwarding(window, evaluate, waitFor);
       const context = window.webContents.getLastWebPreferences();
       assert.equal(context.nodeIntegration, false); assert.equal(context.contextIsolation, true); assert.equal(context.sandbox, true);
       await window.webContents.executeJavaScript("settingsSection = 'account'; showView('settings')");

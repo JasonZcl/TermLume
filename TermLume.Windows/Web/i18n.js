@@ -42,6 +42,17 @@ function uiHtml(markup) {
 // 插值原样保留；需要显示用户数据的调用方仍应先使用 escapeHtml。
 function ui(strings, ...values) { return strings.reduce((text, part, index) => text + uiHtml(part) + (index < values.length ? values[index] : ''), ''); }
 function uiLocale() { return uiLanguage === 'en' ? 'en-US' : 'zh-CN'; }
+// WebView2 和 Chromium 的内置校验气泡使用系统语言。复用浏览器的校验结果，在表单内显示软件语言。
+function validationHint(field) {
+  const state = field.validity;
+  if (state.valueMissing) return t(field.tagName === 'SELECT' ? '请选择一项。' : '请填写此项。');
+  if (state.badInput) return t('请输入有效的数字。');
+  if (state.typeMismatch && field.type === 'email') return t('请输入有效的电子邮箱地址。');
+  if (state.rangeUnderflow) return t('请输入不小于 {0} 的值。', field.min);
+  if (state.rangeOverflow) return t('请输入不大于 {0} 的值。', field.max);
+  if (state.stepMismatch && field.type === 'number' && (!field.step || field.step === '1')) return t('请输入整数。');
+  return t('请输入符合要求的值。');
+}
 function groupLabel(group) { return group === '未分组' ? t('未分组') : group; }
 function setUiLanguage(language) {
   const previous = uiLanguage;

@@ -5,7 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
 const { Backend } = require('./backend.cjs');
-const { pageUrl, credentialUrl, trustedFrame, validateRequest, resourcePath, authorizationUrl, releaseUrl } = require('./security.cjs');
+const { pageUrl, credentialUrl, trustedFrame, validateRequest, resourcePath, authorizationUrl, releaseUrl, DesktopError, failureReply } = require('./security.cjs');
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'termlume', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 const dataDirectory = path.join(app.getPath('appData'), 'TermLume');
@@ -15,11 +15,30 @@ let mainWindow;
 let backend;
 let closing = false;
 let closed = false;
-let language = 'zh-CN';
+let language = startupLanguage();
 let editingText = false;
 let promptQueue = Promise.resolve();
 const prompts = new Map();
 const text = (chinese, english) => language === 'en' ? english : chinese;
+
+// 后端、页面或语言包未就绪时，沿用登录页保存的本机语言。
+function startupLanguage() {
+  try {
+    const file = path.join(dataDirectory, 'device-preferences.json');
+    const stat = fs.statSync(file);
+    if (stat.isFile() && stat.size <= 1024 * 1024 && JSON.parse(fs.readFileSync(file, 'utf8')).language === 'en') return 'en';
+  } catch { /* 首次启动或配置不可读时使用默认语言。 */ }
+  return 'zh-CN';
+}
+
+function fatalError(message) {
+  if (closed) return;
+  closed = true;
+  for (const prompt of prompts.values()) prompt.window.destroy();
+  backend?.child.kill();
+  dialog.showErrorBox('TermLume', message);
+  app.quit();
+}
 
 function requireMain(event) {
   if (!trustedFrame(event, mainWindow?.webContents)) throw new Error('Untrusted desktop frame');
@@ -27,6 +46,12 @@ function requireMain(event) {
 
 ipcMain.on('termlume:textInput', (event, editable) => {
   if (trustedFrame(event, mainWindow?.webContents) && typeof editable === 'boolean') editingText = editable;
+});
+
+ipcMain.on('termlume:language', (event, value) => {
+  if (!trustedFrame(event, mainWindow?.webContents) || !['en', 'zh-CN'].includes(value) || language === value) return;
+  language = value;
+  refreshMenu();
 });
 
 function secureWindow(window) {
@@ -45,18 +70,21 @@ function enqueuePrompt(callback) {
 }
 
 function styledPrompt(payload) {
-  return enqueuePrompt(() => new Promise(resolve => {
+  return enqueuePrompt(() => new Promise((resolve, reject) => {
     const window = new BrowserWindow({
       width: 460, height: payload.mode === 'exit' ? 400 : 430, resizable: false, minimizable: false, maximizable: false,
       parent: mainWindow, modal: true, show: false, title: payload.title || 'TermLume', backgroundColor: '#1e2030',
-      webPreferences: { preload: path.join(__dirname, 'credential-preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, devTools: false, webviewTag: false, spellcheck: false }
+      webPreferences: { preload: path.join(__dirname, 'credential-preload.cjs'), additionalArguments: ['--termlume-language=' + language], contextIsolation: true, sandbox: true, nodeIntegration: false, devTools: false, webviewTag: false, spellcheck: false }
     });
     secureWindow(window);
     const contentsId = window.webContents.id;
     prompts.set(contentsId, { window, payload: { ...payload, language }, resolve });
     window.once('closed', () => { prompts.delete(contentsId); resolve(null); });
     window.once('ready-to-show', () => window.show());
-    window.loadURL(credentialUrl).catch(() => window.close());
+    window.loadURL(credentialUrl).catch(() => {
+      reject(new DesktopError('原生操作失败或已取消。'));
+      if (!window.isDestroyed()) window.close();
+    });
   }));
 }
 
@@ -120,10 +148,18 @@ async function hostRequest(operation, payload = {}) {
   }
 }
 
-ipcMain.handle('termlume:request', async (event, message) => {
-  requireMain(event);
+function desktopHandler(handle) {
+  return async (event, message, ...args) => {
+    requireMain(event);
+    try {
+      if (closing || closed) throw new DesktopError('应用正在退出。');
+      return await handle(message, ...args);
+    } catch (error) { return failureReply(message, error); }
+  };
+}
+
+ipcMain.handle('termlume:request', desktopHandler(async message => {
   const request = validateRequest(message);
-  if (closing) throw new Error(text('应用正在退出。', 'The application is closing.'));
   let result;
   switch (request.op) {
     case 'window':
@@ -132,27 +168,19 @@ ipcMain.handle('termlume:request', async (event, message) => {
         case 'maximize': mainWindow.isMaximized() ? mainWindow.unmaximize() : mainWindow.maximize(); break;
         case 'close': void requestClose(); break;
         case 'state': break;
-        default: throw new Error('Unknown window action');
+        default: throw new DesktopError('桌面请求无效。');
       }
       result = { maximized: mainWindow.isMaximized() }; break;
-    default: {
-      const reply = await backend.request(request);
-      if (reply.ok && ['workspace', 'preferences'].includes(request.op)) {
-        language = reply.result.preferences.language;
-        refreshMenu();
-      }
-      return reply;
-    }
+    default: return backend.request(request);
   }
   return { type: 'reply', id: request.id, ok: true, result };
-});
+}));
 
-ipcMain.handle('termlume:drop', async (event, message, paths) => {
-  requireMain(event);
+ipcMain.handle('termlume:drop', desktopHandler(async (message, paths) => {
   const request = validateRequest(message, true);
-  if (closing || !Array.isArray(paths) || paths.length < 1 || paths.length > 100 || paths.some(value => typeof value !== 'string' || !path.isAbsolute(value) || value.includes('\0'))) throw new Error('Invalid native file drop');
+  if (!Array.isArray(paths) || paths.length < 1 || paths.length > 100 || paths.some(value => typeof value !== 'string' || !path.isAbsolute(value) || value.includes('\0'))) throw new DesktopError('无法读取拖入的本地文件，请从资源管理器拖入普通文件。');
   return backend.request(request, paths);
-});
+}));
 
 async function requestClose() {
   if (closing || closed) return;
@@ -183,6 +211,7 @@ async function requestClose() {
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
+  process.once('uncaughtException', () => fatalError(text('TermLume 遇到意外错误，请重新打开应用。', 'TermLume encountered an unexpected error. Please restart the app.')));
   app.on('second-instance', () => { if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); } });
   app.on('activate', () => { if (mainWindow && !mainWindow.isDestroyed()) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); } });
   app.on('before-quit', event => { if (!closed && mainWindow) { event.preventDefault(); void requestClose(); } });
@@ -191,7 +220,7 @@ else {
     const webRoot = app.isPackaged ? path.join(process.resourcesPath, 'Web') : path.resolve(__dirname, '../TermLume.Windows/Web');
     protocol.handle('termlume', async request => {
       try { return await net.fetch(pathToFileURL(resourcePath(request.url, webRoot, __dirname)).toString()); }
-      catch { return new Response('Not found', { status: 404 }); }
+      catch { return new Response(text('未找到资源。', 'Resource not found.'), { status: 404 }); }
     });
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     session.defaultSession.setPermissionCheckHandler(() => false);
@@ -210,28 +239,18 @@ else {
     for (const event of ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) mainWindow.on(event, () => {
       mainWindow.webContents.send('termlume:event', { type: 'windowState', maximized: mainWindow.isMaximized(), fullscreen: mainWindow.isFullScreen() });
     });
-    mainWindow.webContents.on('render-process-gone', () => { closed = true; backend?.child.kill(); app.quit(); });
+    mainWindow.webContents.on('render-process-gone', () => fatalError(text('工作区窗口意外关闭，请重新打开 TermLume。', 'The workspace window closed unexpectedly. Restart TermLume.')));
     const runtime = `${process.platform === 'darwin' ? 'osx' : process.platform === 'win32' ? 'win' : 'linux'}-${process.arch}`;
     const executable = path.join(app.isPackaged ? path.join(process.resourcesPath, 'backend') : path.join(__dirname, 'backend', runtime), process.platform === 'win32' ? 'TermLume.DesktopBackend.exe' : 'TermLume.DesktopBackend');
-    if (!fs.existsSync(executable)) throw new Error('SSH backend is missing. Run npm start or rebuild the application.');
+    if (!fs.existsSync(executable)) return fatalError(text('未找到 SSH 服务，请重新安装 TermLume。', 'The SSH service is missing. Reinstall TermLume.'));
     backend = new Backend(executable, dataDirectory, message => {
       if (!closed && !mainWindow.isDestroyed()) mainWindow.webContents.send('termlume:event', message);
     }, hostRequest, () => {
-      if (!closing && !closed) {
-        closed = true;
-        for (const prompt of prompts.values()) prompt.window.destroy();
-        dialog.showErrorBox('TermLume', text('SSH 服务意外退出。请重新打开应用；现有配置不会被覆盖。', 'The SSH service stopped. Restart TermLume; your saved workspace is not overwritten.'));
-        app.quit();
-      }
+      if (!closing) fatalError(text('SSH 服务意外退出，请重新打开 TermLume。', 'The SSH service stopped unexpectedly. Restart TermLume.'));
     });
     await backend.ready;
     refreshMenu();
     mainWindow.once('ready-to-show', () => mainWindow.show());
     await mainWindow.loadURL(pageUrl);
-  }).catch(error => {
-    closed = true;
-    backend?.child.kill();
-    dialog.showErrorBox('TermLume', text('启动失败：', 'Startup failed: ') + error.message);
-    app.quit();
-  });
+  }).catch(() => fatalError(text('TermLume 启动失败。请重新打开应用，若仍失败请检查安装文件。', 'TermLume could not start. Restart the app. If the problem persists, check the installation.')));
 }

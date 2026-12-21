@@ -4,8 +4,22 @@ const path = require('node:path');
 
 const pageUrl = 'termlume://app/index.html';
 const credentialUrl = 'termlume://app/credential.html';
+// 只有主动标注的固定文案可以返回给页面，由页面按当前语言翻译。
+// Electron 的 IPC 异常可能包含调用栈、系统路径或远端信息。
+class DesktopError extends Error {
+  constructor(key, diagnostic = key) {
+    super(diagnostic);
+    this.key = key;
+  }
+}
+
+function failureReply(request, error) {
+  const id = typeof request?.id === 'string' && request.id.length <= 100 ? request.id : null;
+  return { type: 'reply', id, ok: false, error: error instanceof DesktopError ? error.key : '原生操作失败或已取消。' };
+}
+
 const authenticationOperations = ['authStatus', 'authLogin', 'authCancel', 'authLogout'];
-const allowedOperations = new Set(['workspace', 'workspaceSync', 'importLegacyWorkspace', 'workspaceAdmin', 'selectWorkspace', 'retryPendingChanges', 'discardPendingChanges', 'exportWorkspace', 'importWorkspace', 'adoptTrustReference', 'knownHosts', 'logs', 'clearLogs', 'exportLogs', 'window', 'saveGroup', 'saveHost', 'deleteHost', 'favorite', 'saveSnippet', 'deleteSnippet', 'preferences', 'connectionSettings', 'updates', 'forgetKey', 'pickKey', 'connect', 'disconnect', 'input', 'resize', 'ack', 'copy', 'paste', 'sftpConnect', 'sftpDefaultLocal', 'sftpPickLocal', 'sftpLocalList', 'sftpCancel', 'sftpDisconnect', 'sftpList', 'sftpTransfer', 'sftpMutate']);
+const allowedOperations = new Set(['workspace', 'workspaceSync', 'importLegacyWorkspace', 'workspaceAdmin', 'selectWorkspace', 'retryPendingChanges', 'discardPendingChanges', 'exportWorkspace', 'importWorkspace', 'adoptTrustReference', 'knownHosts', 'logs', 'clearLogs', 'exportLogs', 'window', 'saveGroup', 'saveHost', 'deleteHost', 'favorite', 'saveSnippet', 'deleteSnippet', 'preferences', 'connectionSettings', 'connectionRoute', 'forwarding', 'updates', 'forgetKey', 'pickKey', 'connect', 'disconnect', 'input', 'resize', 'ack', 'copy', 'paste', 'sftpConnect', 'sftpDefaultLocal', 'sftpPickLocal', 'sftpLocalList', 'sftpCancel', 'sftpDisconnect', 'sftpList', 'sftpTransfer', 'sftpMutate']);
 
 function trustedFrame(event, contents, url = pageUrl) {
   return Boolean(contents && !contents.isDestroyed() && event.sender === contents && event.senderFrame === contents.mainFrame && event.senderFrame.url === url);
@@ -25,9 +39,9 @@ function releaseUrl(tag) {
 }
 
 function validateRequest(request, drop = false) {
-  if (!request || typeof request !== 'object' || Array.isArray(request) || typeof request.id !== 'string' || !request.id || request.id.length > 100 || typeof request.op !== 'string') throw new Error('Invalid desktop request');
-  if (drop ? request.op !== 'sftpDropUpload' : !allowedOperations.has(request.op) && !authenticationOperations.includes(request.op)) throw new Error('Operation not allowed');
-  if (!request.payload || typeof request.payload !== 'object' || Array.isArray(request.payload) || JSON.stringify(request).length > 2 * 1024 * 1024) throw new Error('Invalid request payload');
+  if (!request || typeof request !== 'object' || Array.isArray(request) || typeof request.id !== 'string' || !request.id || request.id.length > 100 || typeof request.op !== 'string') throw new DesktopError('桌面请求无效。');
+  if (drop ? request.op !== 'sftpDropUpload' : !allowedOperations.has(request.op) && !authenticationOperations.includes(request.op)) throw new DesktopError('桌面请求无效。');
+  if (!request.payload || typeof request.payload !== 'object' || Array.isArray(request.payload) || JSON.stringify(request).length > 2 * 1024 * 1024) throw new DesktopError('桌面请求无效。');
   return { id: request.id, op: request.op, payload: request.payload };
 }
 
@@ -43,4 +57,4 @@ function resourcePath(rawUrl, webRoot, desktopRoot) {
   return target;
 }
 
-module.exports = { pageUrl, credentialUrl, trustedFrame, validateRequest, resourcePath, authorizationUrl, releaseUrl };
+module.exports = { pageUrl, credentialUrl, trustedFrame, validateRequest, resourcePath, authorizationUrl, releaseUrl, DesktopError, failureReply };

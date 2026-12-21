@@ -14,5 +14,6 @@
     <Compile Include="../TermLume.SecurityTests/WorkspaceControllerTests.cs" Link="WorkspaceControllerTests.cs" />
     <Compile Include="../TermLume.SecurityTests/TestAccount.cs" Link="TestAccount.cs" />
     <None Include="../TermLume.SecurityTests/ssh_fixture.py" Link="ssh_fixture.py" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../TermLume.Windows/Web/locales/en.json" Link="Web/locales/en.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

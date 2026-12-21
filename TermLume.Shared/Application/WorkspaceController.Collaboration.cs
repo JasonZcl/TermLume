@@ -135,8 +135,8 @@ public sealed partial class WorkspaceController
         TrustReferenceValidation.Validate(entry);
         var accepted = await host.RequestAsync<bool>("trustHost", new
         {
-            title = "核验并采用服务器指纹",
-            message = $"请通过可信渠道核验下列指纹，再保存到本机。\n\n{entry.Address}:{entry.Port}\n算法：{entry.Algorithm}\n指纹：{entry.Fingerprint}\n\n账号中的参考记录不会自动成为本机信任；已有信任不能直接覆盖。"
+            title = Localization.Text("核验并采用服务器指纹"),
+            message = Localization.Text("请通过可信渠道核验下列指纹，再保存到本机。\n\n{0}:{1}\n算法：{2}\n指纹：{3}\n\n账号中的参考记录不会自动成为本机信任；已有信任不能直接覆盖。", entry.Address, entry.Port, entry.Algorithm, entry.Fingerprint)
         });
         RequireAuthenticationGeneration(generation);
         if (!accepted) return false;
@@ -149,7 +149,7 @@ public sealed partial class WorkspaceController
     private async Task<bool> ExportWorkspaceAsync(long generation)
     {
         var snapshot = WorkspaceChanges.Portable(workspace);
-        var selected = await host.RequestAsync<string>("exportWorkspace", new { title = "导出工作区草稿", name = $"TermLume-workspace-{DateTime.Now:yyyyMMdd-HHmmss}.json" });
+        var selected = await host.RequestAsync<string>("exportWorkspace", new { title = Localization.Text("导出工作区草稿"), name = $"TermLume-workspace-{DateTime.Now:yyyyMMdd-HHmmss}.json" });
         RequireAuthenticationGeneration(generation);
         if (selected is null) return false;
         var target = Path.GetFullPath(selected);
@@ -160,7 +160,7 @@ public sealed partial class WorkspaceController
     }
     private async Task<Workspace> ImportWorkspaceFileAsync(long generation)
     {
-        var selected = await host.RequestAsync<string>("importWorkspace", new { title = "导入 TermLume 工作区" });
+        var selected = await host.RequestAsync<string>("importWorkspace", new { title = Localization.Text("导入 TermLume 工作区") });
         RequireAuthenticationGeneration(generation);
         if (selected is null) return workspace;
         if (new FileInfo(selected).Length > 3 * 1024 * 1024) throw new InvalidDataException("工作区文件超过大小限制。");

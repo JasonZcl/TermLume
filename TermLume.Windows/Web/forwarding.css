@@ -1,0 +1,53 @@
+#forwarding-dialog { width: min(680px, 94vw); }
+#forwarding-dialog .dialog-heading { margin-bottom: 14px; }
+.forward-server { display: flex; align-items: center; gap: 7px; overflow-wrap: anywhere; }
+.forward-server .icon, .forward-heading .icon { width: 14px; height: 14px; }
+.forward-hint { margin: 0; color: #b8b8cc; font-size: 12px; line-height: 1.7; }
+#forwarding-dialog form {
+  display: grid;
+  grid-template-columns: 1fr 18px minmax(0, 2fr) 1fr auto;
+  align-items: end;
+  gap: 10px;
+  margin: 18px 0;
+}
+#forwarding-dialog .field { min-width: 0; }
+#forwarding-dialog form > .icon { color: var(--accent); margin-bottom: 10px; }
+#forwarding-dialog .primary-button { min-height: 38px; }
+#forwarding-dialog .form-error { overflow-wrap: anywhere; font-size: 12px; }
+#forwarding-dialog .form-error:empty { display: none; }
+.forward-heading { display: flex; align-items: center; justify-content: space-between; margin: 18px 0 8px; }
+.forward-heading h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.forward-heading span { color: var(--muted); margin-left: 5px; font-size: 11px; font-weight: 400; }
+.forward-heading .subtle-button { margin-right: -8px; font-size: 11px; }
+#forwarding-dialog ul {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 0;
+  background: #202032;
+  border: 1px solid #414159;
+  border-radius: 8px;
+  max-height: min(34vh, 244px);
+  overflow: auto;
+}
+.forward-empty { text-align: center; color: var(--muted); padding: 22px 10px; font-size: 12px; }
+.forward-row {
+  display: grid;
+  grid-template-columns: auto 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px;
+}
+.forward-row + .forward-row { border-top: 1px solid var(--border); }
+.forward-row code { font: 12px/1.5 Consolas, Menlo, monospace; overflow-wrap: anywhere; }
+.forward-row .status-dot { margin-right: 8px; vertical-align: 2px; }
+.forward-row .icon { color: var(--accent); }
+.forward-row .danger-button { padding: 5px 10px; }
+.forward-row .danger-button:hover { background: #bd607b33; }
+@media (max-width: 620px) {
+  #forwarding-dialog { padding: 18px; }
+  #forwarding-dialog form { grid-template-columns: 1fr 1fr; }
+  #forwarding-dialog form > .icon, .forward-row .icon { display: none; }
+  .forward-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; }
+  .forward-row code:nth-of-type(2) { grid-row: 2; margin-left: 13px; color: #b8b8cc; }
+  .forward-row .danger-button { grid-column: 2; grid-row: 1 / 3; }
+}

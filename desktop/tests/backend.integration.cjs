@@ -6,6 +6,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
+const net = require('node:net');
+const { once } = require('node:events');
 const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { Backend } = require('../backend.cjs');
@@ -342,6 +344,246 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
     if (originalClient === undefined) delete process.env.TERMLUME_IAM_CLIENT_ID; else process.env.TERMLUME_IAM_CLIENT_ID = originalClient;
     if (originalRedirect === undefined) delete process.env.TERMLUME_IAM_REDIRECT_URI; else process.env.TERMLUME_IAM_REDIRECT_URI = originalRedirect;
     if (originalWorkspaceApi === undefined) delete process.env.TERMLUME_WORKSPACE_API_URL; else process.env.TERMLUME_WORKSPACE_API_URL = originalWorkspaceApi;
+  }
+});
+
+async function checkLocalForwarding(call, request, sessionId, remotePort) {
+  const address = '127.0.0.1';
+  const manage = (action, options) => call('forwarding', { sessionId, action, ...options });
+  assert.deepEqual(await manage('list'), { forwards: [] });
+  for (const end of ['stop', 'disconnect']) {
+    const probe = net.createServer(socket => socket.destroy());
+    probe.listen(0, address);
+    await once(probe, 'listening');
+    const localPort = probe.address().port;
+    const binding = { localPort, remoteHost: address, remotePort };
+    try {
+      const occupied = await request('forwarding', { sessionId, action: 'start', ...binding });
+      assert.equal(occupied.ok, false, 'An occupied loopback port must be rejected');
+      assert.deepEqual(await manage('list'), { forwards: [] });
+    } finally { await new Promise(resolve => probe.close(resolve)); }
+    // 释放端口后在同一会话原样重试，不得遗留上一次失败的监听或转发记录。
+    assert.deepEqual(await manage('start', binding), { forwards: [binding] });
+    assert.equal((await request('forwarding', { sessionId, action: 'start', ...binding })).ok, false);
+    assert.deepEqual(await manage('list'), { forwards: [binding] });
+
+    const socket = net.createConnection(localPort, address);
+    const data = crypto.randomBytes(65537);
+    const received = [];
+    socket.on('data', chunk => received.push(chunk));
+    socket.on('error', () => {}); // 主动断开 SSH 时，平台可能回报 ECONNRESET。
+    try {
+      await once(socket, 'connect');
+      socket.write(data);
+      await until(() => socket.destroyed || socket.bytesRead >= data.length);
+      assert.deepEqual(Buffer.concat(received), data);
+      if (end === 'stop') {
+        assert.deepEqual(await manage('stop', { localPort }), { forwards: [] });
+        assert.deepEqual(await manage('list'), { forwards: [] });
+      } else {
+        await call('disconnect', { sessionId });
+        assert.equal((await request('forwarding', { sessionId, action: 'list' })).ok, false);
+      }
+      // 同时验证已有连接和监听端口均已关闭，不能只检查后端返回的列表。
+      await until(() => socket.destroyed, 20000);
+      const next = net.createConnection(localPort, address);
+      try { await assert.rejects(once(next, 'connect'), { code: 'ECONNREFUSED' }); }
+      finally { next.destroy(); }
+    } finally { socket.destroy(); }
+  }
+}
+
+test('loopback routes preserve SSH and SFTP identities and close local forwards', { timeout: 120000 }, async t => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'TermLume-routes-')));
+  const oidc = await createOidcFixture();
+  const fixture = spawn(process.env.TERMLUME_TEST_PYTHON || 'python', [
+    path.resolve(__dirname, '../../tests/TermLume.SecurityTests/ssh_fixture.py'), root, '--routes'
+  ], { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
+  let errors = '', backend;
+  fixture.stderr.on('data', chunk => { errors += chunk.toString(); });
+  fixture.on('error', error => { errors += error.message; });
+  const request = (op, payload = {}) => backend.request({ id: crypto.randomUUID(), op, payload });
+  const call = async (op, payload) => {
+    const reply = await request(op, payload);
+    assert.equal(reply.ok, true, op + ' ' + reply.error);
+    return reply.result;
+  };
+  try {
+    const manifest = path.join(root, 'routes.json');
+    await until(() => {
+      if (errors || fixture.exitCode !== null) throw new Error(errors || 'SSH fixture stopped');
+      return fs.existsSync(manifest);
+    });
+    const ports = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+    const count = name => fs.statSync(path.join(root, name + '.bin'), { throwIfNoEntry: false })?.size ?? 0;
+    fs.writeFileSync(path.join(root, 'remote', 'loopback.txt'), 'synthetic data');
+    const env = {
+      TERMLUME_IAM_ISSUER: oidc.issuer, TERMLUME_IAM_CLIENT_ID: 'termlume-desktop',
+      TERMLUME_IAM_REDIRECT_URI: await oidc.callbackUri(), TERMLUME_WORKSPACE_API_URL: oidc.issuer
+    };
+    const original = Object.keys(env).map(key => [key, process.env[key]]);
+    const credentials = [], trust = [], events = [];
+    const jumpEndpoint = 'jump@127.0.0.1:' + ports.jump;
+    const overrides = [];
+    Object.assign(process.env, env);
+    try {
+      backend = new Backend(executable, path.join(root, 'workspace'), event => {
+        events.push(event);
+        if (event.type === 'output') void request('ack', { sessionId: event.sessionId });
+      }, async (operation, payload) => {
+        if (operation === 'openBrowser') {
+          assert.equal(new URL(payload.url).origin, oidc.issuer);
+          await oidc.openBrowser(payload.url);
+          return true;
+        }
+        if (operation === 'credential') {
+          credentials.push(payload.endpoint);
+          if (overrides.length) return await overrides.shift()(payload);
+          return payload.endpoint === jumpEndpoint ? 'jump-test-only' : 'test-only';
+        }
+        if (operation === 'trustHost') { trust.push(payload.message); return true; }
+        throw new Error('Unexpected native operation ' + operation);
+      }, () => {});
+    } finally {
+      for (const [key, value] of original) {
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      }
+    }
+    await call('authLogin');
+    await call('workspace');
+    const profile = { address: '127.0.0.1', port: ports.target, authType: 'password', group: 'Loopback', note: '', privateKeyPath: '' };
+    await call('saveGroup', { name: profile.group });
+    await call('saveHost', { ...profile, name: 'Jump', username: 'jump', port: ports.jump });
+    await call('saveHost', { ...profile, name: 'Shell', username: 'echo' });
+    const { hosts } = await call('saveHost', { ...profile, name: 'Files', username: 'sftp' });
+    const jumpHost = hosts.find(host => host.username === 'jump');
+    const echo = hosts.find(host => host.username === 'echo');
+    const sftp = hosts.find(host => host.username === 'sftp');
+    const target = host => ({ hostId: host.id, expectedTarget: host });
+    const jump = { type: 'jump', jumpHost };
+    // 同一地址与端口即使另存为其他账号，也不能用作自身的跳板。
+    for (const self of [echo, sftp]) {
+      assert.equal((await request('connectionRoute', { ...target(echo), route: { type: 'jump', jumpHost: self } })).ok, false);
+    }
+    for (const type of ['jump', 'socks5', 'http']) {
+      const route = type === 'jump' ? jump : { type, proxyHost: profile.address, proxyPort: ports[type] };
+      for (const host of [echo, sftp]) {
+        const shell = host === echo;
+        const op = shell ? 'connect' : 'sftpConnect';
+        await t.test(type + ' ' + op, async () => {
+          const { routes } = await call('connectionRoute', { ...target(host), route });
+          assert.equal(routes[host.id].type, type);
+          assert.equal(routes[host.id].target.port, ports.target);
+          assert.deepEqual((await call('workspaceSync')).routes, routes);
+          if (type === 'jump') {
+            const nested = { type: 'http', proxyHost: profile.address, proxyPort: ports.http };
+            assert.equal((await request('connectionRoute', { ...target(jumpHost), route: nested })).ok, false);
+          }
+          const sessionId = crypto.randomUUID();
+          const payload = { ...target(host), ...(shell ? { sessionId, columns: 80, rows: 24 } : {}) };
+          const before = count(type);
+          credentials.length = trust.length = 0;
+          assert.equal((await request(op, payload)).ok, false, 'Missing route must not fall back to direct');
+          assert.deepEqual(credentials, []);
+          assert.equal(count(type), before);
+          const result = await call(op, { ...payload, route: routes[host.id] });
+          assert.equal(count(type), before + 1, 'The fixture must see the tunnel, not a direct connection');
+          const endpoint = host.username + '@127.0.0.1:' + ports.target;
+          assert.deepEqual(credentials, type === 'jump' ? [jumpEndpoint, endpoint] : [endpoint]);
+          const known = await call('knownHosts');
+          assert.equal(known.length, 2);
+          assert.equal(known.find(entry => entry.port === ports.jump)?.fingerprint, ports.jumpKey);
+          assert.equal(known.find(entry => entry.port === ports.target)?.fingerprint, ports.targetKey);
+          if (type === 'jump') {
+            assert.equal(trust.length, 2);
+            assert.ok(trust[0].includes(ports.jumpKey) && trust[1].includes(ports.targetKey));
+          } else assert.deepEqual(trust, []);
+          if (shell) {
+            const data = type + ' loopback\n';
+            await call('input', { sessionId, data });
+            await until(() => events.filter(e => e.sessionId === sessionId && e.type === 'output').map(e => e.data).join('') === data);
+            await call('disconnect', { sessionId });
+            if (type === 'jump') {
+              // 让 SFTP 也独立验证一次跳板与目标的首次信任流程。
+              for (const { endpoint } of known) await call('forgetKey', { endpoint });
+            }
+          } else {
+            const listing = await call('sftpList', { sessionId: result.sessionId, path: '/' });
+            assert.ok(listing.entries.some(entry => entry.name === 'loopback.txt'));
+            await call('sftpDisconnect', { sessionId: result.sessionId });
+          }
+        });
+      }
+    }
+    await t.test('jump and destination password retries stay separate', async () => {
+      const sessionId = crypto.randomUUID();
+      const payload = { ...target(echo), route: jump, sessionId, columns: 80, rows: 24 };
+      await call('connectionRoute', payload);
+      credentials.length = 0;
+      const before = count('jump');
+      overrides.push(() => 'incorrect', () => 'jump-test-only', () => 'incorrect');
+      await call('connect', payload);
+      const endpoint = echo.username + '@127.0.0.1:' + ports.target;
+      assert.deepEqual(credentials, [jumpEndpoint, jumpEndpoint, endpoint, endpoint]);
+      assert.equal(count('jump'), before + 2);
+      await call('disconnect', {sessionId});
+    });
+    await t.test('changing the route while entering a password cancels the connection before target authentication', async () => {
+      const sessionId = crypto.randomUUID();
+      const before = count('jump');
+      overrides.push(() => 'jump-test-only', async () => {
+        await call('connectionRoute', { ...target(echo), route: { type: 'direct' } });
+        return 'test-only';
+      });
+      const reply = await request('connect', { ...target(echo), route: jump, sessionId, columns: 80, rows: 24 });
+      assert.equal(reply.ok, false);
+      assert.match(reply.error, /连接方式/);
+      assert.equal(reply.retryable, false);
+      assert.equal(overrides.length, 0);
+      assert.equal(count('jump'), before);
+      assert.deepEqual(await call('status'), { ssh: 0, sftp: 0, transfers: 0 });
+    });
+    await t.test('direct SSH forwards binary data until stopped or disconnected', async () => {
+      const { routes } = await call('connectionRoute', { ...target(echo), route: { type: 'direct' } });
+      assert.equal(routes[echo.id], undefined);
+      const sessionId = crypto.randomUUID();
+      await call('connect', { ...target(echo), sessionId, columns: 80, rows: 24 });
+      await checkLocalForwarding(call, request, sessionId, ports.echo);
+      assert.equal(count('forward'), 2);
+    });
+    await t.test('a damaged local route file blocks the connection before credentials and leaves the workspace usable', async () => {
+      const state = await call('workspaceSync');
+      const file = path.join(state.dataDirectory, 'connection-routes.json');
+      const originalRoutes = fs.readFileSync(file);
+      assert.doesNotMatch(originalRoutes.toString(), /test-only/);
+      try {
+        fs.writeFileSync(file, '{invalid');
+        const prompts = credentials.length;
+        const reply = await request('sftpConnect', target(sftp));
+        assert.equal(reply.ok, false);
+        assert.equal(reply.retryable, false);
+        assert.match(reply.error, /connection-routes\.json/);
+        assert.equal(credentials.length, prompts);
+        assert.equal((await call('workspaceSync')).routes, null);
+      } finally {
+        fs.writeFileSync(file, originalRoutes);
+      }
+      assert.deepEqual((await call('workspaceSync')).routes, state.routes);
+    });
+    assert.deepEqual(await call('status'), { ssh: 0, sftp: 0, transfers: 0 });
+    assert.doesNotMatch(JSON.stringify(oidc.requests), /test-only|proxyHost|proxyPort|jumpHost/);
+    assert.deepEqual(oidc.browserErrors, []);
+    assert.equal(errors, '');
+  } finally {
+    if (backend && !backend.stopped) {
+      await request('authLogout').catch(() => {});
+      await backend.close().catch(() => {});
+      await until(() => backend.stopped, 5000).catch(() => backend.child.kill());
+    }
+    fixture.stdin.end('stop\n');
+    await until(() => fixture.exitCode !== null || fixture.signalCode !== null, 5000).catch(() => fixture.kill());
+    await oidc.close();
+    await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 3 });
   }
 });
 
