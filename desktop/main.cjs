@@ -18,6 +18,7 @@ let closed = false;
 let language = startupLanguage();
 let editingText = false;
 let promptQueue = Promise.resolve();
+let credentialGeneration = 0;
 const prompts = new Map();
 const text = (chinese, english) => language === 'en' ? english : chinese;
 
@@ -69,10 +70,59 @@ function enqueuePrompt(callback) {
   return result;
 }
 
+function invalidateCredentials() {
+  credentialGeneration++;
+  for (const [id, prompt] of prompts) {
+    if (prompt.payload.mode !== 'credential') continue;
+    prompts.delete(id);
+    prompt.resolve(null);
+    if (!prompt.window.isDestroyed()) prompt.window.destroy();
+  }
+}
+
+// 向隔离凭据窗口只传展示字段。已保存的密码和私钥口令始终留在后端。
+function credentialPrompt(payload) {
+  const { title, endpoint, authMode, key, retry, canRemember, hasSaved, prompt, fingerprint } = payload;
+  if (typeof title !== 'string' || typeof endpoint !== 'string' || !endpoint.trim() ||
+      ![undefined, 'manual', 'agent', 'interactive', 'challenge'].includes(authMode)) throw new Error('Invalid credential prompt');
+  const result = { mode: 'credential', title, endpoint, authMode, key: key === true, retry: retry === true };
+  if (authMode === 'manual') {
+    result.canRemember = canRemember === true;
+    result.hasSaved = hasSaved === true;
+  } else if (authMode === 'agent') {
+    if (typeof fingerprint !== 'string' || !/^SHA256:[A-Za-z0-9+/]{1,100}={0,2}$/.test(fingerprint)) throw new Error('Invalid SSH agent fingerprint');
+    result.fingerprint = fingerprint;
+  } else if (authMode === 'challenge') {
+    const question = typeof prompt === 'string' ? prompt.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').trim() : '';
+    if (!question || question.length > 2048) throw new Error('Invalid challenge prompt');
+    result.prompt = question;
+  }
+  return result;
+}
+
+function validPromptReply(payload, value) {
+  if (value === null) return true;
+  if (payload.mode === 'exit') return value === 'confirm';
+  if (!payload.authMode) return typeof value === 'string' && value.length <= 65536;
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 3) return false;
+  const { secret, remember, useSaved } = value;
+  if (typeof secret !== 'string' || secret.length > 65536 || typeof remember !== 'boolean' || typeof useSaved !== 'boolean') return false;
+  if (payload.authMode === 'manual') {
+    if (useSaved) return payload.hasSaved && !remember && !secret;
+    return !remember || (payload.canRemember && secret.length > 0);
+  }
+  return !remember && !useSaved && (payload.authMode === 'challenge' || !secret);
+}
+
 function styledPrompt(payload) {
+  const generation = credentialGeneration;
   return enqueuePrompt(() => new Promise((resolve, reject) => {
+    const exit = payload.mode === 'exit';
+    if (!exit && generation !== credentialGeneration) return resolve(null);
+    const height = exit ? 400 : payload.authMode === 'interactive' ? 325 : payload.authMode === 'agent' ? 390 :
+      payload.authMode === 'challenge' ? 490 : payload.hasSaved ? 450 : 420;
     const window = new BrowserWindow({
-      width: 460, height: payload.mode === 'exit' ? 400 : 430, resizable: false, minimizable: false, maximizable: false,
+      width: 460, height, useContentSize: !exit, resizable: false, minimizable: false, maximizable: false,
       parent: mainWindow, modal: true, show: false, title: payload.title || 'TermLume', backgroundColor: '#1e2030',
       webPreferences: { preload: path.join(__dirname, 'credential-preload.cjs'), additionalArguments: ['--termlume-language=' + language], contextIsolation: true, sandbox: true, nodeIntegration: false, devTools: false, webviewTag: false, spellcheck: false }
     });
@@ -80,7 +130,7 @@ function styledPrompt(payload) {
     const contentsId = window.webContents.id;
     prompts.set(contentsId, { window, payload: { ...payload, language }, resolve });
     window.once('closed', () => { prompts.delete(contentsId); resolve(null); });
-    window.once('ready-to-show', () => window.show());
+    window.once('ready-to-show', () => { if (!window.isDestroyed()) window.show(); });
     window.loadURL(credentialUrl).catch(() => {
       reject(new DesktopError('原生操作失败或已取消。'));
       if (!window.isDestroyed()) window.close();
@@ -96,7 +146,7 @@ ipcMain.handle('termlume:promptInit', event => {
 ipcMain.handle('termlume:promptSubmit', (event, value) => {
   const prompt = prompts.get(event.sender.id);
   if (!prompt || !trustedFrame(event, prompt.window.webContents, credentialUrl)) throw new Error('Untrusted prompt');
-  if (value !== null && (typeof value !== 'string' || value.length > 65536)) throw new Error('Invalid credential');
+  if (!validPromptReply(prompt.payload, value)) throw new Error('Invalid credential');
   prompts.delete(event.sender.id);
   prompt.resolve(value);
   prompt.window.close();
@@ -126,7 +176,7 @@ async function hostRequest(operation, payload = {}) {
       const selected = await dialog.showOpenDialog(mainWindow, { title: text('选择 SSH 私钥', 'Select an SSH private key'), properties: ['openFile', 'showHiddenFiles'] });
       return selected.canceled ? null : selected.filePaths[0];
     });
-    case 'credential': return styledPrompt({ ...payload, mode: 'credential' });
+    case 'credential': return styledPrompt(credentialPrompt(payload));
     case 'pickFolder': return enqueuePrompt(async () => {
       const result = await dialog.showOpenDialog(mainWindow, { title: payload.title, properties: ['openDirectory'] });
       return result.canceled ? null : result.filePaths[0];
@@ -244,6 +294,11 @@ else {
     const executable = path.join(app.isPackaged ? path.join(process.resourcesPath, 'backend') : path.join(__dirname, 'backend', runtime), process.platform === 'win32' ? 'TermLume.DesktopBackend.exe' : 'TermLume.DesktopBackend');
     if (!fs.existsSync(executable)) return fatalError(text('未找到 SSH 服务，请重新安装 TermLume。', 'The SSH service is missing. Reinstall TermLume.'));
     backend = new Backend(executable, dataDirectory, message => {
+      if (message.type === 'workspaceAccessLost' ||
+          (message.type === 'authenticationChanged' && message.authentication?.isAuthenticated === false)) {
+        // backend.cjs 在微任务中派发 hostRequest。同一批到达的凭据请求也必须按原顺序失效。
+        queueMicrotask(invalidateCredentials);
+      }
       if (!closed && !mainWindow.isDestroyed()) mainWindow.webContents.send('termlume:event', message);
     }, hostRequest, () => {
       if (!closing) fatalError(text('SSH 服务意外退出，请重新打开 TermLume。', 'The SSH service stopped unexpectedly. Restart TermLume.'));

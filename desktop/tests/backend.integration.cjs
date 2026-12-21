@@ -551,6 +551,117 @@ test('loopback routes preserve SSH and SFTP identities and close local forwards'
       await checkLocalForwarding(call, request, sessionId, ports.echo);
       assert.equal(count('forward'), 2);
     });
+    await t.test('0.11 connection routes keep their proxy and default authentication after upgrade', async () => {
+      const { routes, dataDirectory } = await call('workspaceSync');
+      const file = path.join(dataDirectory, 'connection-routes.json');
+      const original = fs.readFileSync(file);
+      const legacy = JSON.parse(original.toString());
+      assert.equal(legacy[sftp.id].type,'http');
+      for (const item of Object.values(legacy)) {
+        delete item.authentication;
+        delete item.agentFingerprint;
+      }
+      try {
+        fs.writeFileSync(file, JSON.stringify(legacy));
+        assert.deepEqual((await call('workspaceSync')).routes, routes);
+      } finally { fs.writeFileSync(file, original); }
+    });
+
+    await t.test('saved SSH credentials require consent and stay bound to this route and host', async () => {
+      if (!['darwin', 'win32'].includes(process.platform)) return;
+      const hostId = echo.id;
+      const session = () => ({ ...target(echo), sessionId: crypto.randomUUID(), columns: 80, rows: 24 });
+      const manual = (hasSaved, remember) => payload => {
+        assert.equal(payload.authMode, 'manual');
+        assert.equal(payload.hasSaved, hasSaved);
+        assert.equal(payload.canRemember, true);
+        return {secret: hasSaved ? '' : 'test-only', remember, useSaved: hasSaved};
+      };
+      try {
+        overrides.push(manual(false, true), manual(true, false));
+        for (let n = 0; n < 2; n++) {
+          const args = session();
+          await call('connect', args);
+          await call('disconnect', {sessionId: args.sessionId});
+        }
+        assert.deepEqual(await call('sshCredentials', { action: 'list' }), [{hostId, name: 'Shell', key: false}]);
+        const state = await call('workspaceSync');
+        assert.doesNotMatch(fs.readFileSync(path.join(state.dataDirectory, 'ssh-credentials.json'), 'utf8'), /test-only/);
+        const route = { type: 'jump', jumpHost };
+        await call('connectionRoute', {...target(echo), route});
+        overrides.push(() => 'jump-test-only', payload => { assert.equal(payload.hasSaved, false); return null; });
+        assert.equal((await request('connect', {...session(), route})).connectionError, 'cancelled');
+        await call('connectionRoute', {...target(echo), route: {type:'direct'}});
+        assert.equal(overrides.length, 0);
+      } finally {
+        assert.deepEqual(await call('sshCredentials', {action: 'forget', hostId}), []);
+      }
+    });
+
+    await t.test('keyboard-interactive over SSH and SFTP, including private key plus a second factor', async () => {
+      for (const username of ['interactive', 'interactive-files', 'key-mfa']) {
+        const files = username === 'interactive-files', key = username === 'key-mfa';
+        const { hosts } = await call('saveHost', { ...profile, username, name: username,
+          ...(key ? {authType: 'key', privateKeyPath: path.join(root, 'client-encrypted.key')} : {}) });
+        const selected = hosts.find(h => h.username === username);
+        const route = {type:'direct', authentication: key ? 'keyInteractive' : 'interactive'};
+        const args = {...target(selected), route, sessionId: crypto.randomUUID(), columns: 80, rows: 24};
+        assert.equal((await request('connectionRoute', {...args, route: {type: 'direct', authentication:'agent', agentFingerprint:'invalid'}})).ok, false);
+        await call('connectionRoute', args);
+        const answer = (mode, prompt, secret) => payload => {
+          assert.equal(payload.authMode, mode);
+          assert.equal(payload.prompt, prompt);
+          assert.ok(!payload.hasSaved);
+          if (mode === 'challenge') assert.ok(!payload.canRemember);
+          return secret === null ? null : {secret, useSaved:false, remember:false};
+        };
+        const confirm = key ? answer('manual', undefined, 'synthetic-passphrase') : answer('interactive', undefined, '');
+        if (username === 'interactive') {
+          overrides.push(confirm, answer('challenge', 'Pass word:', null));
+          const reply = await request('connect', {...args, sessionId: crypto.randomUUID()});
+          assert.equal(reply.connectionError, 'cancelled', reply.error);
+          assert.equal(reply.retryable, false);
+        }
+        overrides.push(confirm, answer('challenge', 'Pass word:', 'fixture-factor'), answer('challenge', 'Code:', 'fixture-code'));
+        const result = await call(files ? 'sftpConnect' : 'connect', args);
+        assert.equal(overrides.length, 0);
+        if (files) await call('sftpDisconnect', {sessionId:result.sessionId});
+        else await call('disconnect', {sessionId:args.sessionId});
+        assert.deepEqual(await call('sshCredentials', {action:'list'}), []);
+        assert.doesNotMatch(JSON.stringify([events,oidc.requests]), /fixture-factor|fixture-code|synthetic-passphrase|agentFingerprint":"SHA256:/);
+      }
+    });
+
+    await t.test('a changed key passphrase prompts for input and can replace a saved passphrase', async () => {
+      if (!['darwin', 'win32'].includes(process.platform)) return;
+      const privateKeyPath = path.join(root, 'client-encrypted.key');
+      const {hosts} = await call('saveHost', { ...profile, name:'Key rotation', username:'rotation', authType:'key', privateKeyPath });
+      const host = hosts.find(h => h.username === 'rotation');
+      const manual = (secret, retry) => payload => {
+        assert.equal(payload.authMode, 'manual');
+        assert.ok(payload.key && payload.canRemember && !payload.hasSaved);
+        assert.equal(payload.retry, retry);
+        return {secret, remember:true, useSaved:false};
+      };
+      const saved = payload => {
+        assert.ok(payload.hasSaved && !payload.retry);
+        return {secret:'', remember:false, useSaved:true};
+      };
+      try {
+        overrides.push(manual('synthetic-passphrase',false), saved, manual('rotated-fixture',true), saved);
+        for (let n = 0; n < 3; n++) {
+          if (n === 1) fs.copyFileSync(path.join(root, 'client-rotated.key'), privateKeyPath);
+          const sessionId = crypto.randomUUID();
+          await call('connect', {...target(host), sessionId, columns:80, rows:24});
+          await call('disconnect', {sessionId});
+        }
+        assert.equal(overrides.length, 0);
+        assert.doesNotMatch(JSON.stringify([events,oidc.requests]), /rotated-fixture|synthetic-passphrase/);
+      } finally {
+        await call('sshCredentials', {action:'forget', hostId:host.id});
+      }
+    });
+
     await t.test('a damaged local route file blocks the connection before credentials and leaves the workspace usable', async () => {
       const state = await call('workspaceSync');
       const file = path.join(state.dataDirectory, 'connection-routes.json');

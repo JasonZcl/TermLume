@@ -31,11 +31,11 @@ public sealed class SshTransport
         tunnel = forward;
     }
 
-    internal static async Task<SshTransport> OpenJumpAsync(HostProfile jump, HostProfile target, string secret,
+    internal static async Task<SshTransport> OpenJumpAsync(HostProfile jump, HostProfile target, SshLogin login,
         ConnectionSettings settings, Func<HostKeyEventArgs, bool> verify, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var auth = new SshAuthentication(jump, secret, settings);
+        var auth = new SshAuthentication(jump, login.Secret, settings, login: login);
         SshClient? client = null;
         ForwardedPortLocal? forward = null;
         try

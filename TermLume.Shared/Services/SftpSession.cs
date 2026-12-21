@@ -7,7 +7,7 @@ using TermLume.Shared.Models;
 namespace TermLume.Shared.Services;
 
 /// <summary>串行执行单个 SFTP 连接的目录操作与普通文件传输。</summary>
-public sealed class SftpSession : IDisposable
+public sealed partial class SftpSession : IDisposable
 {
     private readonly SshAuthentication authentication;
     private readonly SftpClient client;
@@ -17,18 +17,26 @@ public sealed class SftpSession : IDisposable
     private ConnectionFailure? failure;
     public ConnectionFailure? Failure => Volatile.Read(ref failure);
     public HostProfile Host { get; }
+    internal string? TrustEndpoint { get; private set; }
+    internal string? Fingerprint { get; private set; }
     public event Action? Ended;
 
-    public SftpSession(HostProfile host, string secret, Func<HostKeyEventArgs, bool> verifyHostKey, ConnectionSettings? settings = null, SshTransport? transport = null)
+    public SftpSession(HostProfile host, string secret, Func<HostKeyEventArgs, bool> verifyHostKey, ConnectionSettings? settings = null, SshTransport? transport = null, SshLogin? login = null)
     {
         Host = host;
         settings ??= new();
-        authentication = new SshAuthentication(host, secret, settings, transport);
+        authentication = new SshAuthentication(host, secret, settings, transport, login);
         client = new SftpClient(authentication.Connection)
         {
             OperationTimeout = TimeSpan.FromSeconds(settings.SftpTimeoutSeconds)
         };
-        authentication.Configure(client, settings, verifyHostKey);
+        authentication.Configure(client, settings, key =>
+        {
+            if (!verifyHostKey(key)) return false;
+            TrustEndpoint = KnownHostRegistry.Endpoint(host, key.HostKeyName);
+            Fingerprint = "SHA256:" + key.FingerPrintSHA256;
+            return true;
+        });
         client.ErrorOccurred += (_, args) => End(args.Exception);
     }
 
@@ -122,80 +130,6 @@ public sealed class SftpSession : IDisposable
         }
         return true;
     });
-
-    public Task<bool> TransferAsync(bool upload, string localPath, string remotePath, Action<long, long> progress, CancellationToken cancellation, Action? validateLocal = null) => RunAsync(async token =>
-    {
-        // 任务可能排队较久，真正开始传输前再次校验本地路径，而非只依赖入队时检查。
-        validateLocal?.Invoke();
-        // 在目标目录写入唯一临时文件，全部写完并检查取消状态后才提交为正式文件。
-        var remoteTemporary = Join(remotePath[..Math.Max(1, remotePath.LastIndexOf('/'))], ".termlume-" + Guid.NewGuid().ToString("N") + ".part");
-        var localTemporary = Path.Combine(Path.GetDirectoryName(localPath)!, ".termlume-" + Guid.NewGuid().ToString("N") + ".part");
-        var temporaryCreated = false;
-        try
-        {
-            if (upload)
-            {
-                if (client.Exists(remotePath)) throw new IOException("远端已存在同名文件，请重命名后重试；未覆盖任何文件。");
-                await using var source = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-                await using (var target = client.Open(remoteTemporary, FileMode.CreateNew, FileAccess.Write))
-                {
-                    temporaryCreated = true;
-                    await CopyAsync(source, target, source.Length, progress, token).ConfigureAwait(false);
-                    await target.FlushAsync(token).ConfigureAwait(false);
-                }
-                token.ThrowIfCancellationRequested();
-                // 传输期间目标名称可能被其他操作占用，提交前仍需检查是否同名。
-                if (client.Exists(remotePath)) throw new IOException("目标文件在传输期间被创建，已停止提交。");
-                var temporary = await GetEntryAsync(remoteTemporary, token).ConfigureAwait(false);
-                temporary.MoveTo(remotePath);
-            }
-            else
-            {
-                if (File.Exists(localPath) || Directory.Exists(localPath)) throw new IOException("本地已存在同名文件，请更换文件夹或重命名；未覆盖任何文件。");
-                var file = await GetEntryAsync(remotePath, token).ConfigureAwait(false);
-                if (!file.IsRegularFile || file.IsSymbolicLink) throw new InvalidDataException("仅支持普通文件传输，不跟随符号链接。");
-                await using (var target = new FileStream(localTemporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    temporaryCreated = true;
-                    await using var source = client.OpenRead(remotePath);
-                    await CopyAsync(source, target, file.Length, progress, token).ConfigureAwait(false);
-                    await target.FlushAsync(token).ConfigureAwait(false);
-                }
-                token.ThrowIfCancellationRequested();
-                File.Move(localTemporary, localPath, false);
-            }
-            temporaryCreated = false;
-            return true;
-        }
-        finally
-        {
-            if (temporaryCreated)
-            {
-                // 失败或取消时尽力清理临时文件；连接丢失等情况可能导致清理失败。
-                try
-                {
-                    if (upload) (await GetEntryAsync(remoteTemporary, CancellationToken.None).ConfigureAwait(false)).Delete();
-                    else File.Delete(localTemporary);
-                }
-                catch (Exception exception) when (exception is IOException or SshException or ObjectDisposedException) { }
-            }
-        }
-    }, cancellation);
-
-    private static async Task CopyAsync(Stream source, Stream target, long total, Action<long, long> progress, CancellationToken token)
-    {
-        var buffer = new byte[65536];
-        long transferred = 0;
-        progress(0, total);
-        while (true)
-        {
-            var count = await source.ReadAsync(buffer, token).ConfigureAwait(false);
-            if (count == 0) break;
-            await target.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
-            transferred += count;
-            progress(transferred, total);
-        }
-    }
 
     public static string Join(string directory, string name) => directory.TrimEnd('/') + "/" + Name(name);
     public static string Name(string? name)

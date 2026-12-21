@@ -5,7 +5,7 @@ using TermLume.Shared.Abstractions;
 
 namespace TermLume.Shared.Services;
 
-public sealed partial class SystemAegisSessionStore : IAegisSessionStore
+public sealed class SystemAegisSessionStore : IAegisSessionStore
 {
     private readonly object gate = new();
     private readonly string directory;
@@ -45,8 +45,8 @@ public sealed partial class SystemAegisSessionStore : IAegisSessionStore
                 if ((File.GetAttributes(markerPath) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
                     throw new IOException("登录会话标记无效。");
             }
-            catch (FileNotFoundException) { DeleteNative(); return null; }
-            var bytes = ReadNative();
+            catch (FileNotFoundException) { NativeCredentialStore.Delete(target); return null; }
+            var bytes = NativeCredentialStore.Read(target);
             if (bytes is null) { File.Delete(markerPath); return null; }
             try
             {
@@ -68,7 +68,7 @@ public sealed partial class SystemAegisSessionStore : IAegisSessionStore
             {
                 if (bytes.Length > 2560) throw new IOException("登录会话超出系统凭据存储限制。");
                 File.Delete(markerPath);
-                WriteNative(bytes);
+                NativeCredentialStore.Write(target, bytes);
                 File.WriteAllText(markerPath, "1", Encoding.ASCII);
             }
             finally { CryptographicOperations.ZeroMemory(bytes); }
@@ -81,23 +81,8 @@ public sealed partial class SystemAegisSessionStore : IAegisSessionStore
         {
             EnsureLease();
             try { File.Delete(markerPath); }
-            finally { DeleteNative(); }
+            finally { NativeCredentialStore.Delete(target); }
         }
-    }
-
-    private byte[]? ReadNative() => OperatingSystem.IsWindows() ? WindowsRead(target) :
-        OperatingSystem.IsMacOS() ? MacRead(target) : throw new PlatformNotSupportedException("当前系统不支持安全保存登录会话。");
-    private void WriteNative(byte[] bytes)
-    {
-        if (OperatingSystem.IsWindows()) WindowsWrite(target, bytes);
-        else if (OperatingSystem.IsMacOS()) MacWrite(target, bytes);
-        else throw new PlatformNotSupportedException("当前系统不支持安全保存登录会话。");
-    }
-    private void DeleteNative()
-    {
-        if (OperatingSystem.IsWindows()) WindowsDelete(target);
-        else if (OperatingSystem.IsMacOS()) MacDelete(target);
-        else throw new PlatformNotSupportedException("当前系统不支持安全保存登录会话。");
     }
 
     public void Dispose()

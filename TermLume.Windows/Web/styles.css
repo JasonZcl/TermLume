@@ -150,6 +150,10 @@ body[data-platform="macos"] { font-family: -apple-system, BlinkMacSystemFont, 'S
 .route-explanation, .route-warning { font-size: 12px; line-height: 1.7; margin: 0; color: var(--muted, #b6b5cd); }
 .route-warning { color: #ecbd78; }
 .route-grid select { max-width: 100%; }
+.route-grid .key-picker select { flex: 1; min-width: 0; font: 12px/1.5 Consolas, monospace; text-overflow: ellipsis; }
+.route-grid .key-picker button { flex-shrink: 0; }
+.route-grid .route-explanation:empty, #route-fingerprint:empty { display: none; }
+#route-fingerprint { font: 12px/1.5 Consolas, monospace; overflow-wrap: anywhere; user-select: text; }
 .route-grid .field { min-width: 0; }
 .favorite-on { color: #e9c279 !important; }
 .favorite-on .icon { fill: #e9c27925; }

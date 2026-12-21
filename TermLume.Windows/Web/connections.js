@@ -29,10 +29,42 @@ function connectionSettingsView() {
     ${duration('connectTimeoutSeconds', '连接超时', '建立 SSH 或 SFTP 连接的等待时间，5 至 120 秒。', 5, 120)}
     ${duration('keepAliveSeconds', '保活间隔', '定期发送保活消息，减少空闲断开。可设 5 至 300 秒，填 0 关闭。', 0, 300)}
     ${duration('sftpTimeoutSeconds', 'SFTP 操作超时', '单次文件操作的等待时间，5 至 300 秒。', 5, 300)}
+  </section>
+  <section class="preference-card">
+    <div class="preference-card-heading"><h3>本机 SSH 凭据</h3><p>仅列出当前工作区已保存的密码和私钥口令。移除后，下次连接需要重新输入。</p></div>
+    <div id="saved-credentials" aria-live="polite"></div>
   </section>`;
 }
 
+function bindSavedCredentials() {
+  const list = $('#saved-credentials');
+  const generation = authenticationGeneration;
+  const active = () => ready && list.isConnected && authenticationGeneration === generation;
+  async function update(action, hostId) {
+    try {
+      const entries = await request('sshCredentials', {action, hostId});
+      if (!active()) return;
+      list.innerHTML = entries.map((entry, index) => settingRow(entry.name,
+        t(entry.key ? '私钥口令' : '密码'), ui`<button type="button" class="secondary-button" data-forget="${index}">移除</button>`
+      )).join('') || ui`<div class="preference-row"><div class="preference-label">尚未保存 SSH 凭据</div></div>`;
+      list.querySelectorAll('[data-forget]').forEach(button => button.addEventListener('click', async () => {
+        const entry = entries[Number(button.dataset.forget)];
+        if (!await confirmAction(t('移除本机凭据？'), t('将从系统凭据库移除“{0}”的凭据。已建立的连接不受影响。', entry.name)) || !active()) return;
+        button.disabled = true;
+        await update('forget', entry.hostId);
+        button.disabled = false;
+      }));
+    } catch (error) {
+      if (!active()) return;
+      if (action === 'list') list.textContent = t(error.message);
+      else toast(error.message, true);
+    }
+  }
+  void update('list');
+}
+
 function bindConnectionSettings() {
+  bindSavedCredentials();
   const controls = [...$('#page').querySelectorAll('[data-connection]')];
   const reset = $('#connection-defaults');
   const setBusy = busy => { for (const element of [...controls, reset]) element.disabled = busy; };

@@ -66,7 +66,7 @@ macOS 本机开发时在 `desktop` 目录运行 `TERMLUME_IAM_ISSUER=http://loca
 
 **Chrome 里已经登录，为什么仍提示输入密码？** 请确认 TermLume 打开的 Chrome 个人资料里能直接访问当前 IAM 的账号页面。仅登录 Google 账号、使用另一个 Chrome 个人资料或无痕窗口都不能复用原来的 IAM 会话。普通登录省略 `prompt` 和 `max_age`，仅「使用其他账号登录」发送 `prompt=login`。两种方式都要确认授权。
 
-**共用电脑上请同时退出浏览器中的 Aegis-IAM。** 在 TermLume 退出登录会清除本机凭据并请求撤销该应用的授权，浏览器中的 IAM 登录仍可能有效。
+**共用电脑上请同时退出浏览器中的 Aegis-IAM。** 在 TermLume 退出登录会清除本机 IAM 刷新凭据并请求撤销该应用的授权，浏览器中的 IAM 登录仍可能有效。如曾记住 SSH 凭据，请在退出前到各工作区的「设置 → 连接设置」单独移除。
 
 ## 会话与数据
 

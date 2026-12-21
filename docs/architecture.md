@@ -45,7 +45,10 @@ TermLume.Shared → HTTPS / 本机 HTTP → TermLume.Api → PostgreSQL
 
 - Windows 的 `Platform/WindowsWorkspaceHost` 调用 WPF 原生窗口和系统文件对话框。
 - 后端的 `DesktopRpc` 发送 `hostRequest`，Electron 主进程执行原生操作，再通过 `hostReply` 返回结果。
-- 密码取消返回 `null`；空字符串仅表示用户明确提交空口令。原生适配器不得保存凭据或将凭据写入配置、日志、命令行参数。
+- 原生窗口取消返回 `null`。提交返回 `{ secret, remember, useSaved }`，仅由共享核心读取。Agent 与交互模式先确认端点，每个交互问题单独弹出遮罩输入框，最多应答 8 次。原生适配器不保存凭据，不向工作区页面返回密码。
+- `WorkspaceController.Credentials.cs` 在请求前后核对目标、连接方式和当前账号。`SshCredentialStore` 把凭据及绑定摘要交给 `NativeCredentialStore`。本机索引 `ssh-credentials.json` 仅保存元数据。绑定包含工作区、主机、路由和服务器信任记录。每次写入使用独立修订号，防止旧请求的延迟失败删除新凭据。IAM 和 SSH 使用不同的系统凭据名称。
+- `SshAgent` 通过 Windows OpenSSH 管道或 `SSH_AUTH_SOCK` 获取公开指纹，仅允许选中的密钥签署当前 SSH 用户认证请求，不提供代理转发。`SshAuthentication` 为 SSH、SFTP 和跳板机提供相同的认证选项。
+- `WorkspaceController.Sftp.cs` 保管会话内的续传记录。前端只能用任务标识与当前 SFTP 会话请求继续或放弃。`SftpSession.Transfer.cs` 核验路径、源文件元数据、已写入部分和摘要，成功后提交临时文件，不覆盖同名文件。
 - 系统剪贴板和私钥文件选择由共享控制器统一鉴权后调用桌面壳；原生实现保留在平台适配器。窗口控制由桌面壳直接处理。
 
 ### 调度与退出

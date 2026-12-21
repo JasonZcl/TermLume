@@ -1,4 +1,4 @@
-# PostgreSQL 工作区（服务端 0.9.0 / 桌面端 0.11.1）
+# PostgreSQL 工作区（服务端 0.9.0 / 桌面端 0.12.0）
 
 桌面程序通过基于 ABP Framework 10.7.1 的 `TermLume.Api` 访问 PostgreSQL，必须先通过 Aegis-IAM 登录。安装包只携带 API 地址和公共客户端配置；数据库密码只在服务端保存。所有账号和工作区共用一套 API 及 `termlume` 业务库。
 
@@ -20,7 +20,7 @@
 | 指纹参考 | 管理员发布；成员在可信渠道核验并通过原生确认后才能采用到本机 |
 | 离线修改 | 本机持久队列，最多 200 项 / 4 MiB；恢复服务后重试，操作 ID 去重，冲突需显式处理 |
 | 导入 / 导出 | 原生文件对话框；导出当前草稿，导入合并配置；不含私钥路径和本机信任 |
-| SSH 凭据 / 私钥 | 密码与口令仅连接期间使用；私钥文件不复制，本机路径不上传 |
+| SSH 凭据 / 私钥 | 密码或私钥口令可选保存在本机系统凭据库。私钥、路径、Agent 选择和交互回答不上传 |
 | 会话 / 传输队列 | 运行时状态，不保存到数据库，不在设备间迁移 |
 | 登录刷新凭据 | Windows 凭据管理器 / macOS 钥匙串，不进入页面、JSON、日志或数据库 |
 
@@ -141,7 +141,7 @@ Invoke-RestMethod http://127.0.0.1:18741/healthz
 docker compose -f docker/compose.development.yml ps
 ```
 
-镜像为 `termlume-workspace-api:0.9.0`。健康响应包含 `status: ok`、`version: 0.9.0` 和 `framework: ABP`；当前 0.11.1 桌面包可直接连接。需要分步执行时：
+镜像为 `termlume-workspace-api:0.9.0`。健康响应包含 `status: ok`、`version: 0.9.0` 和 `framework: ABP`；当前 0.12.0 桌面包可直接连接。需要分步执行时：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Start-WorkspaceApi.ps1 -PrepareOnly

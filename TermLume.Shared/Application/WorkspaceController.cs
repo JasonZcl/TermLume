@@ -86,6 +86,8 @@ public sealed partial class WorkspaceController
                 "workspaceSync" => SynchronizationState(),
                 "connectionSettings" => ConfigureConnections(payload),
                 "connectionRoute" => ConfigureRoute(payload),
+                "agentKeys" => await SshAgent.ListKeysAsync(accountCancellation.Token),
+                "sshCredentials" => ManageCredentials(payload),
                 "forwarding" => await HandleForwardingAsync(payload, generation),
                 "updates" => await HandleUpdatesAsync(payload, generation),
                 "workspaceAdmin" => await AdministerWorkspaceAsync(payload, generation),
@@ -155,36 +157,6 @@ public sealed partial class WorkspaceController
         return host.RequestAsync<bool>("copy", new { text });
     }
 
-    private async Task<object> ConnectWithCredentialsAsync(HostProfile host, long generation, bool sftp, Func<string, Task<object>> connect, bool isJump = false)
-    {
-        const int maxAttempts = 3;
-        var target = ConnectionTarget(host);
-        for (var attempt = 1; ; attempt++)
-        {
-            RequireAuthenticationGeneration(generation);
-            if (ConnectionTarget(GetHost(host.Id)) != target) throw new InvalidOperationException(TargetChanged);
-            var secret = await this.host.RequestAsync<string>("credential", new
-            {
-                title = isJump ? Localization.Text("连接跳板机 · ") + host.Name : sftp ? Localization.Text("连接 SFTP · ") + host.Name : host.AuthType == "key" ? Localization.Text("解锁 SSH 私钥") : Localization.Text("连接到 ") + host.Name,
-                endpoint = $"{host.Username}@{host.Address}:{host.Port}",
-                key = host.AuthType == "key",
-                retry = attempt > 1,
-                language = Localization.Language
-            });
-            RequireAuthenticationGeneration(generation);
-            if (secret is null) throw new OperationCanceledException(sftp ? "已取消 SFTP 连接。" : "已取消连接。");
-            // 等待用户输入期间团队成员可能更新主机。凭据只可用于用户看到的目标。
-            if (ConnectionTarget(GetHost(host.Id)) != target) throw new InvalidOperationException(TargetChanged);
-            try { return await connect(secret); }
-            catch (PasswordRejectedException error)
-            {
-                if (attempt >= maxAttempts)
-                    throw new SshAuthenticationException("密码认证连续失败 3 次，请检查用户名和密码后重新连接。", error);
-                // 下次必须由用户重新输入，失败的密码不自动重发。
-            }
-        }
-    }
-
     private void ShowSecurityNotice(string message, string title) => host.RequestAsync<bool>("securityNotice", new { title, message }).GetAwaiter().GetResult();
     private void Post(object message) { if (!shuttingDown && !signingOut && authentication.State.IsAuthenticated) host.Send(message); }
 
@@ -210,6 +182,7 @@ public sealed partial class WorkspaceController
         var sftp = sftpSessions.Values.ToArray();
         sessions.Clear();
         sftpSessions.Clear();
+        ClearSftpResumes();
         await Task.Run(() =>
         {
             foreach (var session in ssh) session.Dispose();
@@ -361,10 +334,10 @@ public sealed partial class WorkspaceController
             throw;
         }
 
-        async Task<object> ConnectAttemptAsync(string secret, SshTransport? transport)
+        async Task<object> ConnectAttemptAsync(SshLogin login, SshTransport? transport)
         {
             if (connectionActivity.Closed || sessions.Count >= 12) throw new OperationCanceledException("连接已取消或会话数量已达上限。");
-            var session = new SshSession(host, secret, key => VerifyHostKey(host, key, sessionId, generation), connectionSettings, transport);
+            var session = new SshSession(host, login.Secret, key => VerifyHostKey(host, key, sessionId, generation), connectionSettings, transport, login);
             sessions.Add(sessionId, session);
             session.Connected += () => Dispatcher.Invoke(() =>
             {

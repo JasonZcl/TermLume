@@ -159,11 +159,27 @@ function renderSftpRows(side) {
   const pane = sftpState[side], target = $(`#sftp-${side} .sftp-files`);
   if (!target) return;
   if (!pane.listing) {
-    target.innerHTML = `<div class="sftp-empty"><div>${icon(side === 'local' ? 'folder' : 'server')}</div><h3>${side === 'local' ? pane.busy ? t('正在加载本地磁盘…') : t('本地磁盘暂不可用') : t('连接你的远端主机')}</h3><p>${side === 'local' ? pane.busy ? t('默认显示此电脑的全部磁盘。') : t('可以重新加载，或选择其他本地文件夹。') : t('使用已有主机和安全认证，浏览服务器文件。')}</p>${side === 'local' ? pane.busy ? '' : uiHtml('<button class="secondary-button" data-action="sftpDefaultLocal">重新加载</button>') : uiHtml('<span>密码与私钥口令不会保存</span>')}</div>`;
+    target.innerHTML = `<div class="sftp-empty"><div>${icon(side === 'local' ? 'folder' : 'server')}</div><h3>${side === 'local' ? pane.busy ? t('正在加载本地磁盘…') : t('本地磁盘暂不可用') : t('连接你的远端主机')}</h3><p>${side === 'local' ? pane.busy ? t('默认显示此电脑的全部磁盘。') : t('可以重新加载，或选择其他本地文件夹。') : t('使用已有主机和安全认证，浏览服务器文件。')}</p>${side === 'local' ? pane.busy ? '' : uiHtml('<button class="secondary-button" data-action="sftpDefaultLocal">重新加载</button>') : uiHtml('<span>凭据仅在你选择时保存在本机</span>')}</div>`;
     return;
   }
   const entries = pane.listing.entries.map(entry => entry.drive ? { ...entry, name: isMacOS ? entry.path === '/' ? t('系统磁盘 (/)') : entry.name : t('磁盘 ({0})', entry.path.replace(/[\\/]/g, '')) } : entry).filter(entry => (pane.hidden || !entry.name.startsWith('.')) && entry.name.toLocaleLowerCase().includes(pane.query.toLocaleLowerCase()));
   target.innerHTML = entries.length ? entries.map(entry => ui`<div class="sftp-file-row ${pane.selected.has(entry.path) ? 'selected' : ''} ${entry.link ? 'link' : ''}" data-sftp-entry="${escapeHtml(entry.path)}" data-side="${side}" draggable="${!entry.directory && !entry.link && !pane.busy}" tabindex="0" aria-label="${escapeHtml(entry.name)}${entry.directory ? t(' 文件夹') : ''}" title="${escapeHtml(entry.name)}${entry.link ? t('（符号链接，不跟随）') : entry.directory ? t('（双击进入）') : ''}"><span class="sftp-file-name"><input type="checkbox" tabindex="-1" aria-label="选择 ${escapeHtml(entry.name)}" ${pane.selected.has(entry.path) ? 'checked' : ''}>${icon(entry.drive ? 'computer' : entry.link ? 'link' : entry.directory ? 'folder' : 'file')}<span>${escapeHtml(entry.name)}</span>${entry.link ? uiHtml('<small>链接</small>') : ''}</span><span class="sftp-file-size">${entry.directory || entry.link ? '—' : sftpSize(entry.size)}</span><time>${entry.drive ? '—' : escapeHtml(new Date(entry.modified).toLocaleDateString(uiLocale()))}</time></div>`).join('') : `<div class="sftp-list-empty">${pane.query ? t('没有匹配的文件') : t('此目录中没有可显示的项目')}</div>`;
+}
+
+function sftpCanClear(job) {
+  return !job.resumable && !['running', 'queued'].includes(job.status) && !sftpState.retryJobs.get(job.id)?.pending;
+}
+
+function sftpJobActions(job, running) {
+  const id = escapeHtml(job.id);
+  if (running) return ui`<button class="icon-button" data-action="sftpCancel" data-id="${id}" aria-label="取消传输 ${escapeHtml(job.name)}" title="取消传输">${icon('close')}</button>`;
+  if (!canRetrySftpJob(job)) return '';
+  const retry = ui`<button class="subtle-button" data-action="sftpRetryJob" data-id="${id}">重新传输</button>`;
+  if (!job.resumable) return retry;
+  return ui`<div class="sftp-job-actions">
+    <button class="subtle-button" data-action="sftpResumeJob" data-id="${id}" title="核验源文件和临时文件后，从断点继续。核验会重新读取已传部分。">续传</button>
+    ${retry}<button class="icon-button" data-action="sftpDiscardJob" data-id="${id}" title="放弃续传" aria-label="放弃续传">${icon('trash')}</button>
+  </div>`;
 }
 
 function renderSftpQueue() {
@@ -171,10 +187,15 @@ function renderSftpQueue() {
   const element = $('#sftp-transfers');
   if (!element) return;
   const jobs = [...sftpState.jobs.values()], active = sftpActiveJobs().length;
-  element.innerHTML = ui`<header><div>${icon('transfer')}<h2>传输队列</h2><span class="sftp-count">${active ? msg`${active} 个进行中` : msg`${jobs.length} 个任务`}</span></div><button class="subtle-button" data-action="sftpClearJobs" ${jobs.some(job => !['running', 'queued'].includes(job.status)) ? '' : 'disabled'}>清除已结束</button></header><div class="sftp-job-list">${jobs.length ? jobs.slice().reverse().map(job => {
+  element.innerHTML = ui`<header><div>${icon('transfer')}<h2>传输队列</h2><span class="sftp-count">${active ? msg`${active} 个进行中` : msg`${jobs.length} 个任务`}</span></div><button class="subtle-button" data-action="sftpClearJobs" ${jobs.some(sftpCanClear) ? '' : 'disabled'}>清除已结束</button></header>
+    ${jobs.some(job => job.resumable) ? ui`<p class="sftp-checkpoint-note">请在退出或切换工作区前连接原主机，选择续传或放弃。断点仅限本次会话，离线时远端可能保留临时文件。</p>` : ''}
+    <div class="sftp-job-list">${jobs.length ? jobs.slice().reverse().map(job => {
     const running = ['queued', 'running'].includes(job.status);
     const percent = job.total ? Math.min(100, Math.round(job.bytes / job.total * 100)) : job.status === 'completed' ? 100 : 0;
-    return `<article class="sftp-job" data-job="${escapeHtml(job.id)}"><span class="sftp-job-icon ${job.status}">${icon(job.status === 'completed' ? 'check' : job.direction === 'upload' ? 'upload' : 'download')}</span><div class="sftp-job-details"><strong title="${escapeHtml(job.name)}">${escapeHtml(job.name)}</strong><span>${job.direction === 'upload' ? t('上传到远端') : t('下载到本地')} · ${escapeHtml(({ queued: t('排队中'), running: `${percent}% · ${sftpSize(job.bytes)} / ${sftpSize(job.total)}`, completed: t('已完成'), cancelled: t('已取消'), failed: t('失败') })[job.status] || job.status)}</span>${running ? `<progress max="100" value="${percent}"></progress>` : job.error ? `<span class="sftp-job-error">${escapeHtml(t(job.error))}</span>` : ''}</div>${running ? ui`<button class="icon-button" data-action="sftpCancel" data-id="${escapeHtml(job.id)}" aria-label="取消传输 ${escapeHtml(job.name)}" title="取消传输">${icon('close')}</button>` : canRetrySftpJob(job) ? ui`<button class="subtle-button" data-action="sftpRetryJob" data-id="${escapeHtml(job.id)}">重新传输</button>` : ''}</article>`;
+    const progress = `${percent}% · ${sftpSize(job.bytes)} / ${sftpSize(job.total)}`;
+    const status = { queued: job.bytes ? t('正在核验断点…') : t('排队中'), running: progress, completed: t('已完成'),
+      cancelled: t('已取消'), failed: job.resumable ? t('已中断') + ' · ' + progress : t('失败') };
+    return `<article class="sftp-job" data-job="${escapeHtml(job.id)}"><span class="sftp-job-icon ${job.status}">${icon(job.status === 'completed' ? 'check' : job.direction === 'upload' ? 'upload' : 'download')}</span><div class="sftp-job-details"><strong title="${escapeHtml(job.name)}">${escapeHtml(job.name)}</strong><span>${job.direction === 'upload' ? t('上传到远端') : t('下载到本地')} · ${escapeHtml(status[job.status] || job.status)}</span>${running ? `<progress max="100" value="${percent}"></progress>` : job.error ? `<span class="sftp-job-error">${escapeHtml(t(job.error))}</span>` : ''}</div>${sftpJobActions(job, running)}</article>`;
   }).join('') : ui`<div class="sftp-queue-empty">${icon('transfer')}选择文件，点击上传或下载。传输进度会显示在这里。</div>`}</div>`;
 }
 
@@ -249,10 +270,13 @@ async function sftpQueueEntries(side, entries, destination, sessionId) {
 }
 
 // 仅保留用户在双栏中确认过的单文件任务。外部拖放的文件必须重新由系统授权。
-async function queueSftpFile(payload) {
+async function queueSftpFile(payload, checkpointId = null) {
   const target = sftpState.target, sessionId = sftpState.sessionId;
-  const job = await request('sftpTransfer', { ...payload, sessionId });
-  if (sftpState.sessionId !== sessionId) return;
+  const generation = authenticationGeneration;
+  const job = checkpointId ? await request('sftpResume', { id: checkpointId, sessionId })
+    : await request('sftpTransfer', { ...payload, sessionId });
+  if (generation !== authenticationGeneration || !ready) return;
+  if (checkpointId) sftpState.jobs.delete(checkpointId);
   if (!sftpState.jobs.has(job.id)) sftpState.jobs.set(job.id, job);
   if (sftpState.jobs.get(job.id).status !== 'completed') sftpState.retryJobs.set(job.id, { target, payload });
   if (sftpVisible()) renderSftpQueue();
@@ -264,14 +288,30 @@ function canRetrySftpJob(job) {
     sameConnectionTarget(spec.target, sftpState.target);
 }
 
-async function retrySftpFile(id) {
+async function retrySftpFile(id, action = 'restart') {
   const job = sftpState.jobs.get(id);
-  if (!job || !canRetrySftpJob(job)) return;
+  if (!job || !canRetrySftpJob(job) || (!job.resumable && action !== 'restart')) return;
   requireConnectionValidation();
   const spec = sftpState.retryJobs.get(id);
+  const sessionId = sftpState.sessionId;
+  const current = () => ready && sftpState.sessionId === sessionId && sftpState.retryJobs.get(id) === spec &&
+    sameConnectionTarget(spec.target, sftpState.target);
   spec.pending = true;
   try {
-    await queueSftpFile(spec.payload);
+    if (job.resumable && action !== 'resume') {
+      if (!await confirmAction(t(action === 'discard' ? '放弃续传？' : '从头重新传输？'),
+        t('将删除已核验的临时文件并移除断点，不会覆盖同名文件。')) || !current()) return;
+      requireConnectionValidation();
+      const { removed } = await request('sftpDiscard', { sessionId, id });
+      if (sftpState.retryJobs.get(id) !== spec) return;
+      job.resumable = false;
+      job.status = 'cancelled';
+      job.error = '';
+      if (!removed) toast('临时文件已更改，未删除该文件。', true);
+      if (action === 'discard' || !current()) return;
+      requireConnectionValidation();
+    }
+    await queueSftpFile(spec.payload, action === 'resume' ? id : null);
     sftpState.retryJobs.delete(id);
   } finally {
     spec.pending = false;
@@ -327,6 +367,8 @@ document.addEventListener('click', async event => {
       cancelSftpReconnect();
     } else if (action === 'sftpRetryJob') {
       await retrySftpFile(id);
+    } else if (action === 'sftpResumeJob' || action === 'sftpDiscardJob') {
+      await retrySftpFile(id, action === 'sftpResumeJob' ? 'resume' : 'discard');
     } else if (action === 'sftpPickLocal') {
       const listing = await request('sftpPickLocal');
       if (listing) { sftpState.local.initialized = true; sftpState.local.revision++; sftpState.local.busy = false; sftpState.local.listing = listing; sftpState.local.selected.clear(); sftpState.local.error = ''; sftpRenderIfVisible(); }
@@ -337,7 +379,7 @@ document.addEventListener('click', async event => {
     else if (action === 'sftpTransfer') await sftpStartTransfer(side);
     else if (action === 'sftpCancel') await request('sftpCancel', { id });
     else if (action === 'sftpClearJobs') {
-      for (const [jobId, job] of sftpState.jobs) if (!['running', 'queued'].includes(job.status)) {
+      for (const [jobId, job] of sftpState.jobs) if (sftpCanClear(job)) {
         sftpState.jobs.delete(jobId); sftpState.retryJobs.delete(jobId);
       }
       renderSftpQueue();
@@ -388,7 +430,7 @@ function onSftpProgress(job) {
   if (job.status === 'completed') sftpState.retryJobs.delete(job.id);
   for (const [id, existing] of sftpState.jobs) {
     if (sftpState.jobs.size <= 200) break;
-    if (!['running', 'queued'].includes(existing.status)) {
+    if (sftpCanClear(existing)) {
       sftpState.jobs.delete(id); sftpState.retryJobs.delete(id);
     }
   }

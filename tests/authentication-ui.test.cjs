@@ -56,7 +56,7 @@ test('sign-in shows a collapsed, translated privacy notice without requiring ext
   const disclosure = page.gate.innerHTML.match(/<details class="authentication-privacy">([\s\S]*?)<\/details>/)?.[1];
   assert.ok(disclosure);
   assert.match(disclosure, /共享工作区的成员/);
-  assert.match(disclosure, /SSH 密码和私钥口令不会保存/);
+  assert.match(disclosure, /SSH 密码和私钥口令默认不保存.*本机系统凭据库/);
   assert.match(disclosure, /活动日志默认同步.*7 天.*设置 → 账号/);
   const english = require('../TermLume.Windows/Web/locales/en.json');
   for (const [, text] of disclosure.matchAll(/<(?:summary|p)>([^<]+)</g)) assert.ok(english[text], text);

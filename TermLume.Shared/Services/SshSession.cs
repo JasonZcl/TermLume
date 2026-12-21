@@ -27,10 +27,10 @@ public sealed partial class SshSession : IDisposable
     public ConnectionFailure? Failure { get; private set; }
 
     public SshSession(HostProfile host, string secret, Func<HostKeyEventArgs, bool> verifyHostKey, ConnectionSettings? settings = null,
-        SshTransport? transport = null)
+        SshTransport? transport = null, SshLogin? login = null)
     {
         settings ??= new();
-        authentication = new SshAuthentication(host, secret, settings, transport);
+        authentication = new SshAuthentication(host, secret, settings, transport, login);
         client = new SshClient(authentication.Connection);
         authentication.Configure(client, settings, verifyHostKey);
         client.ErrorOccurred += (_, args) => End(authentication.FailureFor(args.Exception));

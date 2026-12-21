@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Windows;
 using Microsoft.Win32;
 using TermLume.Shared.Abstractions;
@@ -13,7 +14,31 @@ namespace TermLume.Windows.Platform;
 
 internal sealed class WindowsWorkspaceHost(Window owner, Action<object> send) : IWorkspaceHost
 {
-    public void Send(object message) => send(message);
+    private readonly List<CredentialDialog> credentials = [];
+
+    public void Send(object message)
+    {
+        // ShowDialog 期间仍会处理定时验证和工作区同步。只关闭失效的凭据窗口，
+        // 保留登录重试中的正常连接、服务器身份提示和应用退出确认。
+        if (credentials.Count > 0 && InvalidatesCredentials(message))
+        {
+            foreach (var dialog in Enumerable.Reverse(credentials))
+                if (dialog.IsVisible && dialog.DialogResult is null) dialog.Close();
+        }
+        send(message);
+    }
+
+    private static bool InvalidatesCredentials(object message)
+    {
+        // 事件由 WorkspaceController 以匿名对象发送，不为每一段终端输出重复序列化。
+        var type = message.GetType();
+        return type.GetProperty("type")?.GetValue(message) switch
+        {
+            "workspaceAccessLost" => true,
+            "authenticationChanged" => type.GetProperty("authentication")?.GetValue(message) is AccountState { IsAuthenticated: false },
+            _ => false
+        };
+    }
 
     public Task<T?> RequestAsync<T>(string operation, object? payload = null)
     {
@@ -23,7 +48,7 @@ internal sealed class WindowsWorkspaceHost(Window owner, Action<object> send) : 
         {
             object? result = operation switch
             {
-                "credential" => RequestSecret(request),
+                "credential" => RequestSecret(request, typeof(T) == typeof(string)),
                 "trustHost" => ShowNotice(request, confirmTrust: true),
                 "securityNotice" => ShowNotice(request),
                 "pickFolder" => PickFolder(request),
@@ -79,12 +104,32 @@ internal sealed class WindowsWorkspaceHost(Window owner, Action<object> send) : 
         return true;
     }
 
-    private string? RequestSecret(JsonElement request)
+    private object? RequestSecret(JsonElement request, bool legacy)
     {
-        var dialog = new CredentialDialog(owner, request.GetProperty("title").GetString()!,
-            request.GetProperty("endpoint").GetString()!, request.GetProperty("key").GetBoolean(),
-            request.TryGetProperty("retry", out var retry) && retry.GetBoolean());
-        return dialog.ShowDialog() == true ? dialog.TakeSecret() : null;
+        bool Flag(string name) => request.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
+        string Field(string name) => request.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString()! : "";
+        var mode = request.TryGetProperty("authMode", out _) ? Field("authMode") : "manual";
+        var endpoint = Field("endpoint");
+        var detail = mode switch
+        {
+            "challenge" => Regex.Replace(Field("prompt"), @"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+", " ").Trim(),
+            "agent" => Field("fingerprint"),
+            _ => ""
+        };
+        if (string.IsNullOrWhiteSpace(endpoint) || mode is not ("manual" or "agent" or "interactive" or "challenge") ||
+            mode == "agent" && !Regex.IsMatch(detail, @"\ASHA256:[A-Za-z0-9+/]{1,100}={0,2}\z") ||
+            mode == "challenge" && detail.Length is 0 or > 2048)
+            throw new InvalidDataException("凭据请求无效。");
+
+        var dialog = new CredentialDialog(owner, Field("title"), endpoint, Flag("key"), Flag("retry"),
+            mode, !legacy && Flag("canRemember"), !legacy && Flag("hasSaved"), detail);
+        credentials.Add(dialog);
+        try { if (dialog.ShowDialog() != true) return null; }
+        finally { credentials.Remove(dialog); }
+        var secret = dialog.TakeSecret();
+        if (legacy) return secret;
+        // 只交给当前后端调用，绝不通过面向 WebView 的 Send 通道返回。
+        return JsonSerializer.SerializeToElement(new { secret, remember = dialog.Remember, useSaved = dialog.UseSaved });
     }
 
     private bool ShowNotice(JsonElement request, bool confirmTrust = false)

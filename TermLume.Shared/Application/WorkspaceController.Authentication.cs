@@ -149,6 +149,7 @@ public sealed partial class WorkspaceController
         foreach (var id in sessionActivity.Keys.ToArray()) EndSessionActivity(id, "connection.disconnected", "账号已退出或授权失效，SSH 连接已关闭。");
         sessions.Clear();
         sftpSessions.Clear();
+        ClearSftpResumes();
         localFiles = null;
         await Task.Run(() =>
         {

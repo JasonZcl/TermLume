@@ -39,6 +39,40 @@ async function exerciseRoutes(window, evaluate, waitFor) {
   await captureCurrentPage(window, 'host-card.png');
   await evaluate(button + '.click()');
   assert.equal(await evaluate("$('#editor-dialog').open && $('#route-type').value"), 'direct');
+  assert.equal(await evaluate("$('#route-auth').value"), 'default');
+  assert.equal(await evaluate("$('#route-key').disabled"), true);
+  await evaluate("$('#route-auth').value = 'interactive'; $('#route-auth').dispatchEvent(new Event('change'))");
+  assert.match(await evaluate("$('#auth-help').textContent"), /Verification codes/);
+  await evaluate(submit);
+  await waitFor("!$('#editor-dialog').open");
+  assert.equal((await evaluate(savedRoute)).authentication, 'interactive');
+  await evaluate(button + '.click()');
+  assert.equal(await evaluate("$('#route-auth').value"), 'interactive');
+  // Supply one synthetic public fingerprint. This test never opens the user's SSH agent.
+  await evaluate(`(() => {
+    const original = request;
+    request = (op, ...args) => op === 'agentKeys' ?
+      Promise.resolve([{algorithm:'ssh-ed25519', fingerprint:'SHA256:' + 'A'.repeat(43)}]) : original(op, ...args);
+    globalThis.restoreAgentStub = () => {request = original; delete globalThis.restoreAgentStub;};
+    $('#route-auth').value = 'agentInteractive';
+    $('#route-auth').dispatchEvent(new Event('change'));
+  })()`);
+  await waitFor("$('#route-key').options.length === 2");
+  assert.equal(await evaluate("$('#route-key').value"), '', 'keys require explicit user selection');
+  assert.equal(await evaluate("$('#editor-form').checkValidity()"), false);
+  await evaluate("$('#route-key').selectedIndex = 1; $('#route-key').dispatchEvent(new Event('input', {bubbles:true})); $('#route-key').dispatchEvent(new Event('change'))");
+  assert.doesNotMatch(await evaluate("$('#editor-dialog').innerText"), /[\u3400-\u9fff]/);
+  assert.equal(await evaluate("$('#route-fingerprint').textContent"), 'SHA256:' + 'A'.repeat(43));
+  assert.equal(await evaluate("$('#form-error').textContent"), '');
+  await captureCurrentPage(window, 'agent-route.png');
+  await evaluate(submit);
+  await waitFor("!$('#editor-dialog').open");
+  assert.equal((await evaluate(savedRoute)).agentFingerprint, 'SHA256:' + 'A'.repeat(43));
+  await evaluate("restoreAgentStub(); " + button + '.click()');
+  assert.equal(await evaluate("$('#route-key').value"), 'SHA256:' + 'A'.repeat(43));
+  await evaluate("$('#route-auth').value = 'default'; $('#route-auth').dispatchEvent(new Event('change')); " + submit);
+  await waitFor("!$('#editor-dialog').open");
+  await evaluate(button + '.click()');
   await choose('jump', ['jump']);
   assert.equal(await evaluate("$('#route-jump').options.length"), 1, 'a target cannot be its own jump host');
   assert.equal(await evaluate("$('#editor-form').checkValidity()"), false);
@@ -206,6 +240,22 @@ app.on('browser-window-created', (_event, window) => {
       await waitFor('!savingConnectionSettings && connectionSettings.keepAliveSeconds === 0');
       assert.equal(await evaluate("request('connectionSettings').then(value => value.keepAliveSeconds)"), 0);
       await captureCurrentPage(window, 'connections.png');
+      await evaluate(`(() => {
+        const original = request, operations = [];
+        request = (op, payload, ...args) => {
+          if (op !== 'sshCredentials') return original(op, payload, ...args);
+          operations.push(payload);
+          return Promise.resolve(payload.action === 'list' ? [{hostId: 'fixture', name: '<em>test</em>', key: true}] : []);
+        };
+        globalThis.restoreVaultStub = () => {request = original; delete globalThis.restoreVaultStub; return operations;};
+        renderSettings();
+      })()`);
+      await waitFor("!!$('#saved-credentials [data-forget]')");
+      assert.equal(await evaluate("$('#saved-credentials em')"), null);
+      await evaluate("$('#saved-credentials [data-forget]').click(); $('#confirm-cancel').click()");
+      await evaluate("$('#saved-credentials [data-forget]').click(); $('#confirm-accept').click()");
+      await waitFor("!$('#saved-credentials [data-forget]')");
+      assert.deepEqual(await evaluate('restoreVaultStub()'), [{action:'list', hostId:undefined},{action:'forget', hostId:'fixture'}]);
       await evaluate("$('#connection-defaults').click()");
       await waitFor('!savingConnectionSettings && connectionSettings.autoReconnect && connectionSettings.keepAliveSeconds === 25');
       await evaluate("$('#auto-reconnect').click()");
@@ -242,6 +292,7 @@ app.on('browser-window-created', (_event, window) => {
       assert.equal(await window.webContents.executeJavaScript('document.documentElement.lang'), 'en');
       for (const section of ['connections', 'about']) {
         await evaluate("settingsSection = '" + section + "'; renderSettings()");
+        if (section === 'connections') await waitFor("$('#saved-credentials').innerText.includes('No saved SSH credentials')");
         assert.doesNotMatch(await evaluate("$('.settings-content').innerText"), /[\u3400-\u9fff]/);
       }
       assert.equal(await window.webContents.executeJavaScript("(async () => JSON.stringify(await request('sftpDefaultLocal')).includes('computer:'))()"), true);

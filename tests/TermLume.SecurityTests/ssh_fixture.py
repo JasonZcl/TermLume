@@ -16,6 +16,7 @@ logging.getLogger("paramiko").setLevel(logging.CRITICAL)
 root = Path(sys.argv[1]).resolve()
 long_lived = sys.argv[2:] == ["--long-lived"]
 routes = sys.argv[2:] == ["--routes"]
+resume = sys.argv[2:] == ["--resume"]
 remote = root / "remote"
 remote.mkdir()
 password_checks = root / "password-checks.bin"
@@ -24,11 +25,53 @@ host_key = paramiko.RSAKey.generate(2048)
 jump_key = paramiko.RSAKey.generate(2048) if routes else None
 host_key.write_private_key_file(str(root / "client.key"))
 host_key.write_private_key_file(str(root / "client-encrypted.key"), password="synthetic-passphrase")
+if routes:
+    host_key.write_private_key_file(str(root / "client-rotated.key"), password="rotated-fixture")
 stopped = threading.Event()
 transports = []
 
 
+class InterruptibleHandle(paramiko.SFTPHandle):
+    """仅供回环续传测试在已写入一部分后断开真实 SSH 连接或等待取消。"""
+
+    def __init__(self, flags, transport):
+        super().__init__(flags)
+        self.transport = transport
+
+    def stat(self):
+        return paramiko.SFTPAttributes.from_stat(os.fstat(self.readfile.fileno()))
+
+    def checkpoint(self, direction, offset):
+        if offset < 256 * 1024:
+            return
+        marker = root / ("interrupt-" + direction)
+        if marker.exists():
+            marker.unlink()
+            self.transport.close()
+            raise EOFError()
+        hold = root / ("hold-" + direction)
+        if hold.exists():
+            (root / ("waiting-" + direction)).touch()
+            limit = time.monotonic() + 10
+            while hold.exists() and time.monotonic() < limit and not stopped.wait(0.02):
+                pass
+
+    def write(self, offset, data):
+        self.checkpoint("upload", offset)
+        with (root / "upload-offsets").open("a") as offsets:
+            offsets.write(f"{offset}\n")
+        return super().write(offset, data)
+
+    def read(self, offset, length):
+        self.checkpoint("download", offset)
+        return super().read(offset, length)
+
+
 class FixtureSftp(paramiko.SFTPServerInterface):
+    def __init__(self, server, transport):
+        super().__init__(server)
+        self.transport = transport
+
     def canonicalize(self, path):
         return posixpath.normpath("/" + path.lstrip("/"))
 
@@ -66,7 +109,7 @@ class FixtureSftp(paramiko.SFTPServerInterface):
             descriptor = os.open(self.local(path), flags | getattr(os, "O_BINARY", 0), 0o600)
             mode = "r+b" if flags & os.O_RDWR else "wb" if flags & os.O_WRONLY else "rb"
             stream = os.fdopen(descriptor, mode)
-            handle = paramiko.SFTPHandle(flags)
+            handle = InterruptibleHandle(flags, self.transport) if resume else paramiko.SFTPHandle(flags)
             handle.readfile = stream
             handle.writefile = stream
             return handle
@@ -102,13 +145,28 @@ class FixtureServer(paramiko.ServerInterface):
             return paramiko.AUTH_FAILED
         return paramiko.AUTH_SUCCESSFUL if password == "test-only" else paramiko.AUTH_FAILED
 
+    def check_auth_interactive(self, username, submethods):
+        if username not in ("interactive", "interactive-files", "key-mfa"):
+            return paramiko.AUTH_FAILED
+        self.username = "sftp" if username == "interactive-files" else username
+        return paramiko.InteractiveQuery("Fixture", "Test only", ("Pass\nword:", False), ("Code:", False))
+
+    def check_auth_interactive_response(self, responses):
+        return paramiko.AUTH_SUCCESSFUL if responses == ["fixture-factor", "fixture-code"] else paramiko.AUTH_FAILED
+
     def get_allowed_auths(self, username):
+        if username in ("interactive", "interactive-files") or username == "key-mfa" and self.username == "key-mfa":
+            return "keyboard-interactive"
+        if username == "key-mfa":
+            return "publickey"
         if username == "publickey-only":
             return "publickey"
         return "password,publickey"
 
     def check_auth_publickey(self, username, key):
         self.username = username
+        if username == "key-mfa" and key == host_key:
+            return paramiko.AUTH_PARTIALLY_SUCCESSFUL
         return paramiko.AUTH_SUCCESSFUL if not self.jump and key == host_key else paramiko.AUTH_FAILED
 
     def check_channel_request(self, kind, channel_id):
@@ -184,7 +242,7 @@ def serve(connection, jump=False):
     transport = paramiko.Transport(connection)
     transports.append(transport)
     transport.add_server_key(jump_key if jump else host_key)
-    transport.set_subsystem_handler("sftp", paramiko.SFTPServer, FixtureSftp)
+    transport.set_subsystem_handler("sftp", paramiko.SFTPServer, FixtureSftp, transport)
     server = FixtureServer(jump)
     original_send = transport._send_user_message
     delayed = False

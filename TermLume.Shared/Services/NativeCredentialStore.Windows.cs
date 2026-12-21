@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace TermLume.Shared.Services;
 
-public sealed partial class SystemAegisSessionStore
+internal static partial class NativeCredentialStore
 {
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct WindowsCredential

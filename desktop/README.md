@@ -43,7 +43,9 @@ Windows 上可执行上述隔离测试，并交叉发布 `osx-arm64` / `osx-x64`
 
 - `main.cjs` 独占文件选择框、剪贴板、窗口和子进程。只允许应用主窗口的精确 URL / 主 frame 调用受限通道；凭据窗口只能初始化和提交自己的凭据，不能调用主工作台能力。
 - `preload.cjs` 只暴露指定桥方法。主页面不能传入 `hostReply`、`shutdown` 或自行声明拖放的绝对路径。Finder 的真实 File 由预加载层 `webUtils.getPathForFile` 转换；后端逐项验证普通文件、路径范围、链接和队列容量。
-- 密码不进入命令行参数、环境变量、工作空间或日志；托管字符串不能保证即时清零。窗口关闭或取消返回 `null`，空字符串仅代表用户明确提交空口令。
+- 密码不进入命令行参数、环境变量、工作空间或日志。托管字符串不能保证即时清零。原生窗口关闭或取消返回 `null`，提交时通过受限通道将输入及保存选项交给后端。
+- 只有用户勾选并成功连接后才将 SSH 密码或私钥口令写入 macOS 钥匙串。可在「设置 → 连接设置」移除。Agent 使用应用进程继承的 `SSH_AUTH_SOCK`。键盘交互应答不会保存。
+- `npm run test:backend` 包含回环 SSH、SFTP 及断点续传测试。`npm run test:credentials` 单独检查 Electron 凭据窗口及 IPC 校验。
 - Windows 与 .NET 后端均通过项目引用使用 `TermLume.Shared`，工作区控制器、SSH / SFTP、认证、已知主机、持久化和本地文件服务只有一份实现。平台差异通过 `IWorkspaceHost`、`IWorkspaceDispatcher` 适配；不要在桌面壳或进程入口重复实现业务验证。必须继续使用 `NuGet.config` 固定来源的 `SSH.NET 2026.0.0.2`，不能换回没有接收限额的版本。详细约定见 [架构说明](../docs/architecture.md)。
 - 配置 / 日志位于 `~/Library/Application Support/TermLume/`，Electron 浏览器缓存位于其中的 `Desktop/`。替换应用不会重置数据。默认只卸载 `.app`；彻底删除数据必须由用户明确选择并先备份，不递归清理其他目录。
 - 退出时检查在线连接和传输，默认继续使用；明确确认后取消传输、等待清理并释放连接。后端异常退出会停止界面，不自动重新连接或替换损坏配置。

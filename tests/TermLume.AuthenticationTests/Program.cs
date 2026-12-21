@@ -7,6 +7,7 @@ using TermLume.Shared.Abstractions;
 using TermLume.Shared.Application;
 using TermLume.Shared.Services;
 
+await AgentTests.RunAsync();
 var passed = 0;
 void Check(bool condition, string description)
 {
@@ -82,7 +83,7 @@ try
         await controller.HandleAsync(JsonSerializer.SerializeToElement(new { id, op = operation, payload = payload ?? new { } }, WorkspaceStore.JsonOptions)).WaitAsync(TimeSpan.FromSeconds(25));
         return host.Messages.Last(message => message.GetProperty("type").GetString() == "reply" && message.GetProperty("id").GetString() == id);
     }
-    foreach (var operation in new[] { "workspace", "saveHost", "saveGroup", "connect", "sftpDefaultLocal", "sftpDropUpload", "logs", "exportLogs", "preferences", "connectionSettings", "connectionRoute", "forwarding", "updates", "copy", "paste", "pickKey" })
+    foreach (var operation in new[] { "workspace", "saveHost", "saveGroup", "connect", "sftpDefaultLocal", "sftpDropUpload", "logs", "exportLogs", "preferences", "connectionSettings", "connectionRoute", "agentKeys", "sshCredentials", "sftpResume", "sftpDiscard", "forwarding", "updates", "copy", "paste", "pickKey" })
     {
         var denied = await Call(operation);
         Check(!denied.GetProperty("ok").GetBoolean() && denied.GetProperty("errorCode").GetString() == "authentication_required", "Backend denies unauthenticated " + operation);
@@ -210,6 +211,29 @@ try
     }
     Check(Directory.GetFiles(root, "*.json").All(path => !File.ReadAllText(path).Contains("synthetic-secret") && !File.ReadAllText(path).Contains("refresh_token")), "Credentials and tokens never enter workspace JSON files");
     await controller.ShutdownAsync();
+    if (SshCredentialStore.Supported)
+    {
+        var vault = new SshCredentialStore(root);
+        var entry = new SshCredentialStore.Entry("Fixture", false, "test-pin", vault.Binding("fixture", "endpoint-one"));
+        try
+        {
+            vault.Save("fixture", entry, "synthetic-secret");
+            var first = vault.Entries()["fixture"];
+            vault.Save("fixture", entry, "replacement-secret");
+            vault.Forget("fixture", first);
+            var latest = vault.Entries()["fixture"];
+            Check(latest.Revision != first.Revision && vault.Read("fixture", latest) == "replacement-secret",
+                "A late rejection of old credentials cannot remove a newer saved password");
+            Check(!File.ReadAllText(Path.Combine(root, "ssh-credentials.json")).Contains("replacement-secret"),
+                "The SSH credential index contains no plaintext password");
+            var altered = latest with { Binding = vault.Binding("fixture", "different-endpoint") };
+            File.WriteAllText(Path.Combine(root, "ssh-credentials.json"),
+                JsonSerializer.Serialize(new Dictionary<string, SshCredentialStore.Entry> { ["fixture"] = altered }, WorkspaceStore.JsonOptions));
+            try { vault.Read("fixture", altered); Check(false, "Changed binding"); }
+            catch (IOException) { Check(true, "Changing the local index cannot rebind a saved SSH credential"); }
+        }
+        finally { vault.Forget("fixture"); }
+    }
     await SessionPersistenceTests.RunAsync(root, new AegisOptions { Issuer = issuer, ClientId = "termlume-desktop", RedirectUri = RedirectUri() }, Login, Behavior, Stats, Check);
     Console.WriteLine($"PASS: {passed} authentication checks; isolated data: {root}");
 }
@@ -237,7 +261,7 @@ sealed class TestHost(Func<string, Task> browser) : IWorkspaceHost
         if (operation == "credential" && PendingCredential is not null)
         {
             CredentialRequested.TrySetResult();
-            return (T?)(object?)(await PendingCredential.Task);
+            return (T?)(object)JsonSerializer.SerializeToElement(new { secret = await PendingCredential.Task, remember = false, useSaved = false });
         }
         throw new InvalidOperationException("Unexpected native operation: " + operation);
     }

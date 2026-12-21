@@ -6,6 +6,9 @@ using TermLume.Shared.Models;
 
 namespace TermLume.Shared.Services;
 
+internal sealed class PrivateKeyUnlockException(Exception cause)
+    : SshAuthenticationException(UserMessages.From(cause, "privateKey"), cause);
+
 internal sealed class PasswordRejectedException(SshAuthenticationException cause)
     : SshAuthenticationException("服务器拒绝了密码，请重新输入。", cause);
 
@@ -13,30 +16,60 @@ internal sealed class PasswordRejectedException(SshAuthenticationException cause
 public sealed class SshAuthentication : IDisposable
 {
     private readonly PrivateKeyFile? key;
-    private readonly AuthenticationMethod method;
+    private readonly AuthenticationMethod[] methods;
+    private readonly SshLogin? login;
+    private volatile Exception? challengeFailure;
+    private int prompts;
     private SshTransport? transport;
     private volatile bool rejectedHostKey;
     public ConnectionInfo Connection { get; }
 
-    public SshAuthentication(HostProfile host, string secret, ConnectionSettings? settings = null, SshTransport? transport = null)
+    public SshAuthentication(HostProfile host, string secret, ConnectionSettings? settings = null, SshTransport? transport = null, SshLogin? login = null)
     {
         settings ??= new();
         settings.Validate();
-        if (host.AuthType == "key")
+        this.login = login;
+        var selected = new List<AuthenticationMethod>();
+        if (login?.AgentKey is { } agentKey)
+            selected.Add(new PrivateKeyAuthenticationMethod(host.Username, agentKey));
+        else if (login?.InteractiveOnly != true && host.AuthType == "key")
         {
             try { key = string.IsNullOrEmpty(secret) ? new PrivateKeyFile(host.PrivateKeyPath) : new PrivateKeyFile(host.PrivateKeyPath, secret); }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
-                throw new SshAuthenticationException(UserMessages.From(error, "privateKey"), error);
+                throw new PrivateKeyUnlockException(error);
             }
-            method = new PrivateKeyAuthenticationMethod(host.Username, new ModernPrivateKeySource(key));
+            selected.Add(new PrivateKeyAuthenticationMethod(host.Username, new ModernPrivateKeySource(key)));
         }
-        else method = new PasswordAuthenticationMethod(host.Username, secret);
+        else if (login?.InteractiveOnly != true) selected.Add(new PasswordAuthenticationMethod(host.Username, secret));
+        if (login?.Challenge is not null)
+        {
+            var interactive = new KeyboardInteractiveAuthenticationMethod(host.Username);
+            interactive.AuthenticationPrompt += (_, args) =>
+            {
+                try
+                {
+                    foreach (var prompt in args.Prompts)
+                    {
+                        if (++prompts > 8 || login.VerifiedFingerprint is null || login.Challenge is not { } answer)
+                            throw new SshAuthenticationException("交互认证请求异常，已停止连接。");
+                        prompt.Response = answer(prompt.Request ?? "");
+                    }
+                }
+                catch (Exception error)
+                {
+                    challengeFailure = error;
+                    throw;
+                }
+            };
+            selected.Add(interactive);
+        }
+        methods = selected.ToArray();
         Connection = transport switch
         {
-            null => new ConnectionInfo(host.Address, host.Port, host.Username, method),
-            { Proxy: ProxyTypes.None } => new ConnectionInfo(transport.Host, transport.Port, host.Username, method),
-            _ => new ConnectionInfo(host.Address, host.Port, host.Username, transport.Proxy, transport.Host, transport.Port, "", "", method)
+            null => new ConnectionInfo(host.Address, host.Port, host.Username, methods),
+            { Proxy: ProxyTypes.None } => new ConnectionInfo(transport.Host, transport.Port, host.Username, methods),
+            _ => new ConnectionInfo(host.Address, host.Port, host.Username, transport.Proxy, transport.Host, transport.Port, "", "", methods)
         };
         Connection.Timeout = TimeSpan.FromSeconds(settings.ConnectTimeoutSeconds);
         transport?.Retain();
@@ -48,7 +81,9 @@ public sealed class SshAuthentication : IDisposable
         client.KeepAliveInterval = settings.KeepAliveInterval;
         client.HostKeyReceived += (_, args) =>
         {
-            args.CanTrust = verifyHostKey(args);
+            var fingerprint = "SHA256:" + args.FingerPrintSHA256;
+            args.CanTrust = (login?.RequiredFingerprint is null || login.RequiredFingerprint == fingerprint) && verifyHostKey(args);
+            if (args.CanTrust && login is not null) login.VerifiedFingerprint = fingerprint;
             if (!args.CanTrust) rejectedHostKey = true;
         };
     }
@@ -58,6 +93,8 @@ public sealed class SshAuthentication : IDisposable
 
     internal async Task ConnectAsync(BaseClient client, CancellationToken cancellationToken)
     {
+        using var cancelSigning = login?.AgentKey is IDisposable source
+            ? cancellationToken.Register(source.Dispose) : default;
         try
         {
             await Task.Run(() => client.ConnectAsync(cancellationToken), cancellationToken).ConfigureAwait(false);
@@ -67,7 +104,15 @@ public sealed class SshAuthentication : IDisposable
             // 回调明确拒绝身份时，即使底层同时报连接中断也不得自动重试。
             throw new SshConnectionException(ConnectionFailure.HostKeyRejected.Message, DisconnectReason.HostKeyNotVerifiable, error);
         }
-        catch (SshAuthenticationException error) when (method is PasswordAuthenticationMethod)
+        catch (Exception) when (challengeFailure is not null)
+        {
+            throw challengeFailure;
+        }
+        catch (SshAuthenticationException error) when (login?.Challenge is not null && !Localization.HasTranslation(error.Message))
+        {
+            throw new SshAuthenticationException("服务器未接受交互认证，请检查认证方式和验证信息。", error);
+        }
+        catch (SshAuthenticationException error) when (methods[0] is PasswordAuthenticationMethod method)
         {
             cancellationToken.ThrowIfCancellationRequested();
             // 只在服务器拒绝这次输入后仍允许密码认证时重试，不根据英文异常文本猜测。
@@ -79,7 +124,7 @@ public sealed class SshAuthentication : IDisposable
 
     public void Dispose()
     {
-        method.Dispose();
+        foreach (var method in methods) method.Dispose();
         key?.Dispose();
         Interlocked.Exchange(ref transport, null)?.Release();
     }

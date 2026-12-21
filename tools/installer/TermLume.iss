@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.11.1"
+  #define AppVersion "0.12.0"
 #endif
 #ifndef PublishDir
   #error PublishDir is required
@@ -122,18 +122,18 @@ chinesesimplified.KeepData=保留个人数据（推荐，默认）
 english.KeepData=Keep personal data (recommended, default)
 chinesesimplified.KeepDataDetail=保留主机、分组、设置、已知主机和日志；下次安装继续使用。
 english.KeepDataDetail=Keep hosts, groups, settings, known hosts and logs for the next installation.
-chinesesimplified.DeleteData=删除全部 TermLume 个人数据
-english.DeleteData=Delete all TermLume personal data
+chinesesimplified.DeleteData=删除 TermLume 本机数据文件夹
+english.DeleteData=Delete the local TermLume data folder
 chinesesimplified.DeleteDataDetail=删除下方应用数据文件夹内的全部内容（含 WebView2 缓存），无法撤销。
 english.DeleteDataDetail=Permanently delete the contents of the application data folder below, including the WebView2 cache.
-chinesesimplified.DataBoundary=不会清理该文件夹以外的私钥、SFTP 下载文件或任何远程文件。请先备份需要保留的配置。
-english.DataBoundary=Private keys and SFTP downloads outside this folder, and all remote files, are not deleted. Back up any configuration you need first.
+chinesesimplified.DataBoundary=系统凭据库、文件夹外的私钥和下载、远程文件都会保留。如需删除 SSH 凭据，请先在「连接设置」中移除。
+english.DataBoundary=System credentials, files outside this folder and remote files stay intact. Remove saved SSH credentials in Connection settings first.
 chinesesimplified.UninstallAction=卸载
 english.UninstallAction=Uninstall
 chinesesimplified.CancelAction=取消
 english.CancelAction=Cancel
-chinesesimplified.DeleteConfirmation=确定永久删除以下文件夹中的全部 TermLume 个人数据吗？%n%n%1%n%n主机、分组、设置、已知主机和日志将无法恢复。
-english.DeleteConfirmation=Permanently delete all TermLume personal data in this folder?%n%n%1%n%nHosts, groups, settings, known hosts and logs cannot be recovered.
+chinesesimplified.DeleteConfirmation=确定永久删除以下文件夹中的全部 TermLume 个人数据吗？%n%n%1%n%n本机配置、信任记录和日志将无法恢复。系统凭据库中的 SSH 凭据会保留。%n%n如需一并移除凭据，请先取消卸载，在各工作区的「设置 → 连接设置」中移除凭据，再退出账号。
+english.DeleteConfirmation=Permanently delete all TermLume personal data in this folder?%n%n%1%n%nLocal settings, trusted hosts and logs cannot be recovered. Saved SSH credentials will remain in the system credential store.%n%nTo remove them, cancel now. Remove credentials in Connection settings for each workspace, then sign out.
 chinesesimplified.CleanupIncomplete=程序已卸载，但部分个人数据未删除（可能仍在使用、权限不足或包含目录链接）。为保护链接目标，不跟随符号链接或目录联接。请关闭相关程序后自行检查：%n%n%1
 english.CleanupIncomplete=Program files were uninstalled, but some personal data remains (files in use, permissions, or directory links). Symbolic links and junctions are not followed. Close related programs and review this folder manually:%n%n%1
 

@@ -15,6 +15,9 @@
 .sftp-connection-state.online { color: #93d6bc; }
 #sftp-retry { display: flex; align-items: center; justify-content: space-between; margin: -8px 0 16px; padding: 5px 12px; color: #edc58b; background: #edc58b0c; border-radius: 8px; font-size: 12px; }
 .sftp-job [data-action="sftpRetryJob"] { flex-shrink: 0; }
+.sftp-job-actions { display: flex; align-items: center; gap: 7px; }
+.sftp-job-actions [data-action="sftpResumeJob"] { color: var(--accent); background: #9285f21c; }
+.sftp-checkpoint-note { margin: 0; padding: 10px 16px; line-height: 1.6; color: #c5c1e1; font-size: 11px; background: #9285f20e; }
 .sftp-connection-state.online .status-dot { background: #93d6bc; box-shadow: 0 0 10px #93d6bc20; }
 .sftp-panes { display: grid; grid-template-columns: minmax(0, var(--sftp-left, 1fr)) 24px minmax(0, var(--sftp-right, 1fr)); align-items: stretch; }
 .sftp-pane { border: 1px solid #ffffff0d; border-radius: 12px; background: #242436; min-width: 0; overflow: hidden; display: flex; flex-direction: column; }

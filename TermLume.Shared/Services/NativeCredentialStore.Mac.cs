@@ -2,11 +2,11 @@ using System.Runtime.InteropServices;
 
 namespace TermLume.Shared.Services;
 
-public sealed partial class SystemAegisSessionStore
+internal static partial class NativeCredentialStore
 {
     private const string Security = "/System/Library/Frameworks/Security.framework/Security";
     private const string CoreFoundation = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
-    private const string KeychainService = "TermLume Aegis-IAM";
+    private static string Service(string target) => target.StartsWith("TermLume/SSH/", StringComparison.Ordinal) ? "TermLume SSH" : "TermLume Aegis-IAM";
     private static readonly Lazy<IntPtr> securityLibrary = new(() => NativeLibrary.Load(Security));
     private static readonly Lazy<IntPtr> foundationLibrary = new(() => NativeLibrary.Load(CoreFoundation));
     private static IntPtr SecConstant(string name) => Marshal.ReadIntPtr(NativeLibrary.GetExport(securityLibrary.Value, name));
@@ -30,7 +30,7 @@ public sealed partial class SystemAegisSessionStore
 
     private static IntPtr MacQuery(string target, bool returnData = false)
     {
-        var service = CFStringCreateWithCharacters(IntPtr.Zero, KeychainService, KeychainService.Length);
+        var service = CFStringCreateWithCharacters(IntPtr.Zero, Service(target), Service(target).Length);
         var account = CFStringCreateWithCharacters(IntPtr.Zero, target, target.Length);
         try
         {
@@ -82,7 +82,7 @@ public sealed partial class SystemAegisSessionStore
             var status = SecItemUpdate(query, changes);
             if (status == -25300)
             {
-                var service = CFStringCreateWithCharacters(IntPtr.Zero, KeychainService, KeychainService.Length);
+                var service = CFStringCreateWithCharacters(IntPtr.Zero, Service(target), Service(target).Length);
                 var account = CFStringCreateWithCharacters(IntPtr.Zero, target, target.Length);
                 try
                 {

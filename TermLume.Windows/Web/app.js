@@ -257,6 +257,8 @@ bridge?.addEventListener('message', event => {
     scheduleLogRefresh();
   } else if (message.type === 'forwardingError') {
     forwardError(message);
+  } else if (message.type === 'credentialWarning') {
+    toast(message.error, true);
   } else if (message.type === 'knownHostsChanged') {
     knownHostRecords = message.records; knownHostsLoaded = true;
     if (!activeSession && currentView === 'knownHosts') keepActivityFocus(renderPage);
@@ -458,7 +460,9 @@ function sameEndpoint(previous, current) {
 }
 
 function connectionSnapshot(host) {
-  return { ...host, localRoute: workspaceSyncState.routes?.[host.id] ?? null };
+  const localRoute = workspaceSyncState.routes?.[host.id] ?? null;
+  const jumpLogin = localRoute?.jumpHost ? workspaceSyncState.routes?.[localRoute.jumpHost.id] ?? null : null;
+  return { ...host, localRoute, jumpLogin };
 }
 
 function sameConnectionTarget(previous, current) {
@@ -468,7 +472,10 @@ function sameConnectionTarget(previous, current) {
   if (JSON.stringify(route ?? null) !== JSON.stringify(next ?? null)) return false;
   if (!route) return true;
   if (!sameEndpoint(route.target, current)) return false;
-  return route.type !== 'jump' || sameEndpoint(route.jumpHost, workspace.hosts.find(h => h.id === route.jumpHost?.id));
+  if (route.type !== 'jump') return true;
+  const jumpLogin = Object.hasOwn(current, 'jumpLogin') ? current.jumpLogin : workspaceSyncState.routes?.[route.jumpHost?.id];
+  return JSON.stringify(previous.jumpLogin ?? null) === JSON.stringify(jumpLogin ?? null) &&
+    sameEndpoint(route.jumpHost, workspace.hosts.find(h => h.id === route.jumpHost?.id));
 }
 
 // 凭据由原生窗口逐次询问。多台主机掉线时串行重试，避免叠加登录窗口。
@@ -764,6 +771,7 @@ function openHostEditor(initial = {}, group = currentGroup) {
     <div class="field"><label for="host-group">分组<span>可输入新分组</span></label><input id="host-group" name="group" list="group-options" value="${escapeHtml(host.group === '未分组' && uiLanguage === 'en' ? '' : host.group)}" placeholder="${escapeHtml(t('未分组'))}" maxlength="80"><datalist id="group-options">${workspaceGroups().map(item => `<option value="${escapeHtml(item)}">`).join('')}</datalist></div>
     <div class="field full"><label for="host-auth">认证方式</label><select id="host-auth" name="authType"><option value="password" ${host.authType === 'password' ? 'selected' : ''}>密码认证 · Password</option><option value="key" ${host.authType === 'key' ? 'selected' : ''}>私钥认证 · SSH Key</option></select></div>
     <div class="field full ${host.authType === 'key' ? '' : 'hidden'}" id="key-field"><label for="host-key">本地私钥路径</label><div class="key-picker"><input id="host-key" name="privateKeyPath" value="${escapeHtml(host.privateKeyPath)}" placeholder="选择 id_ed25519 或 id_rsa" readonly><button type="button" class="secondary-button" data-action="pickKey">${icon('folder')}选择</button></div><span class="field-hint">只保存文件路径，不复制私钥。连接时可输入私钥口令。</span></div>
+    <div class="field full"><span class="field-hint">使用 SSH Agent 或键盘交互？保存主机后，在“连接方式”中设置。</span></div>
     <div class="field full"><label for="host-note">备注<span>可选</span></label><textarea id="host-note" name="note" maxlength="2000" placeholder="关于这台主机的备注…">${escapeHtml(host.note)}</textarea></div>
     <div class="field full"><label>标识颜色</label><div class="color-picker">${['mint', 'blue', 'purple', 'amber'].map(color => `<label class="${color}" aria-label="${color}"><input type="radio" name="color" value="${color}" ${host.color === color ? 'checked' : ''}></label>`).join('')}</div></div>
     </div><div class="form-security">${icon('shield')}主机配置和备注会同步到工作区。请勿在备注中填写密码。</div>${editorFooter(t('保存主机'))}`, async form => {

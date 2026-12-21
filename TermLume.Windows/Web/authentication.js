@@ -60,7 +60,7 @@ function renderAuthentication() {
     ${isAuthenticated || restorePending ? '' : ui`<details class="authentication-privacy">
       <summary>数据同步与隐私</summary>
       <p>主机、分组、备注和命令片段会同步到工作区，共享工作区的成员也能查看。收藏、最近连接和偏好按个人账号同步。</p>
-      <p>SSH 密码和私钥口令不会保存。私钥、终端内容和传输文件不会发给工作区服务。</p>
+      <p>SSH 密码和私钥口令默认不保存，可由你选择存入本机系统凭据库。凭据、私钥、终端内容和传输文件不会发给工作区服务。</p>
       <p>活动日志默认同步，可能包含主机地址和用户名。云端保留 7 天，可在「设置 → 账号」暂停上传。</p>
     </details>`}
   </div>`;
@@ -248,7 +248,7 @@ document.addEventListener('click', async event => {
       if (ready) { settingsSection = 'account'; showView('settings'); }
       break;
     case 'accountLogout':
-      if (!ready || !await confirmAction(t('退出登录？'), t('退出后将断开所有 SSH / SFTP 连接并取消传输。浏览器仍会保留 Aegis-IAM 登录状态。使用共用电脑时，请同时在浏览器中退出 Aegis-IAM。'))) return;
+      if (!ready || !await confirmAction(t('退出登录？'), t('退出后将断开 SSH / SFTP 并取消传输。已保存的 SSH 凭据会保留。共用电脑请先在「连接设置」移除凭据，并在浏览器中退出 Aegis-IAM。'))) return;
       button.disabled = true;
       try {
         const result = await request('authLogout');
