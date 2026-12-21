@@ -19,6 +19,11 @@ function renderValidationNotice() {
   const status = $('#footer-status');
   if (!status) return;
   const pending = ready && authenticationState.isAuthenticated && authenticationState.validationPending === true;
+  if (typeof closeServerMonitor === 'function') {
+    if (pending) closeServerMonitor();
+    const monitor = $('#monitor-button');
+    if (monitor) monitor.disabled = pending || sessions.get(activeSession)?.status !== 'connected';
+  }
   status.parentElement.classList.toggle('validation-pending', pending);
   let notice = $('#validation-notice');
   if (!pending) {
@@ -74,6 +79,7 @@ function lockWorkspace() {
   resetCollaboration();
   $('#workspace-sync-notice')?.classList.add('hidden');
   ready = false;
+  clearTerminalLayout();
   cancelAllReconnects();
   resetSftpConnection();
   resetUpdates();
@@ -117,6 +123,9 @@ async function unlockWorkspace() {
   const load = (async () => {
     const value = await request('workspace');
     const sync = await request('workspaceSync');
+    let layout = null, layoutError;
+    try { layout = await request('terminalLayout', {action:'read'}); }
+    catch (error) { layoutError = error; }
     if (!authenticationState.isAuthenticated || generation !== authenticationGeneration) return;
     workspaceSyncState = sync;
     connectionSettings = sync.connectionSettings ?? defaultConnectionSettings;
@@ -125,7 +134,9 @@ async function unlockWorkspace() {
     document.body.classList.remove('authentication-required');
     $('.sidebar').inert = false; $('.main').inert = false;
     refreshWorkspace(value);
+    restoreTerminalLayout(layout);
     showView('hosts');
+    if (layoutError) toast(layoutError.message, true);
     initializeUpdates();
     if (sync.legacyImportAvailable && sync.connected && !legacyImportOffered) {
       legacyImportOffered = true;

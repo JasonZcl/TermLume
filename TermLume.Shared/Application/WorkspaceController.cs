@@ -88,6 +88,8 @@ public sealed partial class WorkspaceController
                 "connectionRoute" => ConfigureRoute(payload),
                 "agentKeys" => await SshAgent.ListKeysAsync(accountCancellation.Token),
                 "sshCredentials" => ManageCredentials(payload),
+                "terminalLayout" => ConfigureTerminalLayout(payload),
+                "monitor" => await MonitorAsync(payload, generation),
                 "forwarding" => await HandleForwardingAsync(payload, generation),
                 "updates" => await HandleUpdatesAsync(payload, generation),
                 "workspaceAdmin" => await AdministerWorkspaceAsync(payload, generation),

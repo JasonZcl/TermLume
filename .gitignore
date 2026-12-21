@@ -16,6 +16,7 @@
 !.env.example
 !.env.sample
 *.local.json
+terminal-layout.json
 *.dump
 *.dump.json
 *.pfx

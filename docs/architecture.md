@@ -26,6 +26,12 @@ TermLume.Shared → HTTPS / 本机 HTTP → TermLume.Api → PostgreSQL
 
 `SshTransport` 为单次连接管理跳板机客户端和临时回环通道。目标密码重试可复用已认证的跳板机，目标信任记录仍使用原始地址和端口。代理模式由 SSH.NET 处理 SOCKS5 或 HTTP CONNECT。用户手动开启的转发由 `SshSession` 持有，跟随该会话关闭。重连更换会话标识，不继承转发规则。
 
+## 终端工具
+
+- `terminal-tabs.js` 负责标签、成对分屏和剪贴板确认。每个标签保有独立的 xterm 和会话，分屏只控制显示和焦点。`WorkspaceController.TerminalLayout.cs` 校验工作区与主机引用，并在当前本机工作区原子替换布局文件。恢复时仅创建断开状态的标签。
+- `terminal-search.js` 在本地 Worker 匹配滚动缓冲的逻辑行，再映射到 xterm 的单元格坐标。`terminal-actions.js` 管理命令面板与批量发送，每次投递前检查账号、工作区、会话及生产标记。
+- `monitor.js` 通过 `WorkspaceController.Monitor.cs` 请求或取消单次采样。`SshSession.Monitor.cs` 在现有 SSH 连接的独立 exec 通道执行固定命令，检查输出后仅返回统计值。
+
 ## 核心目录
 
 | 目录 | 职责 |

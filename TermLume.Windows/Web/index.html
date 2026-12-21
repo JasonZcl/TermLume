@@ -14,6 +14,10 @@
   <link rel="stylesheet" href="sftp.css">
   <link rel="stylesheet" href="authentication.css">
   <link rel="stylesheet" href="collaboration.css">
+  <link rel="stylesheet" href="terminal-tabs.css">
+  <link rel="stylesheet" href="terminal-search.css">
+  <link rel="stylesheet" href="terminal-actions.css">
+  <link rel="stylesheet" href="monitor.css">
   <script src="vendor/xterm.js" defer></script>
   <script src="vendor/addon-fit.js" defer></script>
   <script src="platform.js" defer></script>
@@ -29,6 +33,10 @@
   <script src="snippets.js" defer></script>
   <script src="authentication.js" defer></script>
   <script src="collaboration.js" defer></script>
+  <script src="terminal-tabs.js" defer></script>
+  <script src="terminal-search.js" defer></script>
+  <script src="terminal-actions.js" defer></script>
+  <script src="monitor.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body class="authentication-required">
@@ -68,6 +76,13 @@
   <symbol id="i-maximize" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></symbol>
   <symbol id="i-restore" viewBox="0 0 24 24"><path d="M9 6V3h12v12h-3"/><rect x="3" y="9" width="12" height="12" rx="1"/></symbol>
   <symbol id="i-sort" viewBox="0 0 24 24"><path d="M8 4v16m-4-4 4 4 4-4m4-12h4m-4 4h3m-3 4h2"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 3h6m-5 0-1 8-3 3v1h12v-1l-3-3-1-8M12 15v6"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path style="stroke-width:3.5" d="M5 12h.01M12 12h.01M19 12h.01"/></symbol>
+  <symbol id="i-columns" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM12 4v16"/></symbol>
+  <symbol id="i-rows" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 12h16"/></symbol>
+  <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
+  <symbol id="i-broadcast" viewBox="0 0 24 24"><path d="M8 8a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14m14-14a10 10 0 0 1 0 14M11 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0"/></symbol>
+  <symbol id="i-palette" viewBox="0 0 24 24"><path d="M9 4 4 9l5 5m3 2h8M3 20h18"/></symbol>
 </defs></svg>
 <div class="app-shell">
   <header class="window-titlebar">
@@ -75,6 +90,7 @@
     <div class="tabbar" id="tabbar" role="tablist" aria-label="终端标签"></div>
     <button class="icon-button titlebar-add" data-action="openTerminal" title="打开终端" aria-label="打开终端"><svg class="icon"><use href="#i-plus"/></svg></button>
     <div class="titlebar-drag-space"></div>
+    <button type="button" class="icon-button" data-action="palette" title="命令面板" aria-label="命令面板" ><svg class="icon"><use href="#i-palette"/></svg></button>
     <span class="window-brand">TermLume</span>
     <div class="window-controls">
       <button data-action="minimize" title="最小化" aria-label="最小化"><svg class="icon"><use href="#i-minimize"/></svg></button>
@@ -95,14 +111,21 @@
     </nav>
     <div class="nav-label group-label"><span>主机分组</span><button class="icon-button" data-action="newGroup" title="新建分组" aria-label="新建分组"><svg class="icon"><use href="#i-plus"/></svg></button></div>
     <div id="groups" class="groups"></div>
-    <div class="sidebar-bottom"><button class="nav-item account-button" data-action="account"><svg class="icon"><use href="#i-shield"/></svg><span id="account-name">账号</span></button><div class="local-note"><svg class="icon"><use href="#i-lock"/></svg><div><strong>账号工作空间</strong><p>配置按账号同步</p></div></div><button class="nav-item" data-view="settings"><svg class="icon"><use href="#i-settings"/></svg><span>设置</span><span class="version">v0.12.0</span></button></div>
+    <div class="sidebar-bottom"><button class="nav-item account-button" data-action="account"><svg class="icon"><use href="#i-shield"/></svg><span id="account-name">账号</span></button><div class="local-note"><svg class="icon"><use href="#i-lock"/></svg><div><strong>账号工作空间</strong><p>配置按账号同步</p></div></div><button class="nav-item" data-view="settings"><svg class="icon"><use href="#i-settings"/></svg><span>设置</span><span class="version">v0.13.0</span></button></div>
   </aside>
   <main class="main">
     <span class="sr-only" id="breadcrumb-label">所有主机</span>
     <div id="workspace-sync-notice" class="workspace-sync-notice hidden" role="status"></div>
     <div class="page-scroll" id="page-scroll"><div id="page" class="page"></div></div>
     <section class="terminal-workspace hidden" id="terminal-workspace" aria-label="SSH 终端">
-      <div class="terminal-toolbar"><span id="terminal-endpoint"></span><div><span id="terminal-state"></span><button id="forwarding-button" class="subtle-button" disabled type="button" title="本地端口转发" aria-label="本地端口转发"><svg class="icon"><use href="#i-link"/></svg>端口转发</button><button class="subtle-button" data-action="toggleSnippets" aria-controls="terminal-snippets" aria-expanded="false"><svg class="icon"><use href="#i-code"/></svg>命令片段</button><button class="subtle-button" data-action="reconnect" id="reconnect-button">重新连接</button><button class="subtle-button hidden" data-action="cancelReconnect" id="cancel-reconnect-button">取消重连</button><button class="icon-button" data-action="clearTerminal" title="清空终端显示" aria-label="清空终端显示"><svg class="icon"><use href="#i-trash"/></svg></button><button class="subtle-button" data-action="disconnect">断开连接</button></div></div>
+      <div class="terminal-toolbar"><span class="terminal-identity"><span id="terminal-production" class="production-badge hidden">生产</span><span id="terminal-endpoint"></span></span><div><span id="terminal-state"></span>
+        <button type="button" class="icon-button" data-action="terminalSearch" title="搜索终端内容" aria-label="搜索终端内容" ><svg class="icon"><use href="#i-search"/></svg></button>
+        <button type="button" class="icon-button" data-action="splitColumns" title="左右分屏" aria-label="左右分屏" ><svg class="icon"><use href="#i-columns"/></svg></button>
+        <button type="button" class="icon-button" data-action="splitRows" title="上下分屏" aria-label="上下分屏" ><svg class="icon"><use href="#i-rows"/></svg></button>
+        <button type="button" class="icon-button" data-action="unsplit" title="取消分屏" aria-label="取消分屏" id="unsplit-button"><svg class="icon"><use href="#i-restore"/></svg></button>
+        <button type="button" class="icon-button" data-action="broadcast" title="批量发送命令" aria-label="批量发送命令" ><svg class="icon"><use href="#i-broadcast"/></svg></button>
+        <button type="button" class="icon-button" data-action="monitor" title="服务器监控" aria-label="服务器监控" id="monitor-button" disabled><svg class="icon"><use href="#i-pulse"/></svg></button>
+        <button id="forwarding-button" class="subtle-button" disabled type="button" title="本地端口转发" aria-label="本地端口转发"><svg class="icon"><use href="#i-link"/></svg><span>端口转发</span></button><button class="subtle-button" data-action="toggleSnippets" title="命令片段" aria-label="命令片段" aria-controls="terminal-snippets" aria-expanded="false"><svg class="icon"><use href="#i-code"/></svg><span>命令片段</span></button><button class="subtle-button" data-action="reconnect" id="reconnect-button">重新连接</button><button class="subtle-button hidden" data-action="cancelReconnect" id="cancel-reconnect-button">取消重连</button><button class="icon-button" data-action="clearTerminal" title="清空终端显示" aria-label="清空终端显示"><svg class="icon"><use href="#i-trash"/></svg></button><button class="subtle-button" data-action="disconnect">断开连接</button></div></div>
       <div class="terminal-body"><div id="terminals"></div><aside id="terminal-snippets" class="hidden" aria-label="命令片段"></aside></div>
     </section>
     <footer class="statusbar"><span><span class="status-dot"></span><span id="footer-status">工作空间就绪</span></span><span id="footer-right">SSH · 端到端加密连接</span></footer>

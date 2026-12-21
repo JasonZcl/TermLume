@@ -173,6 +173,50 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
     const host = (await call('saveHost', profile)).hosts[0];
     const hostId = host.id;
     const restricted = (await call('saveHost', { ...profile, name: 'Key only', username: 'publickey-only' })).hosts.find(item => item.username === 'publickey-only');
+    const initialLayout = { restore: true, tabs: [], productionHosts: [] };
+    const primary = { hostId, name: '日志', pinned: true, peer: 1, direction: 'columns', ratio: 35 };
+    const secondary = { hostId: restricted.id, name: '', pinned: false };
+    const savedLayout = { restore: true, tabs: [primary, { ...secondary, peer: null, direction: null, ratio: 50 }], productionHosts: [hostId] };
+    const readLayout = () => call('terminalLayout', { action: 'read' });
+    await t.test('terminal layouts stay local, validate tab pairs and reject stale workspace or host changes', async () => {
+      const { context, dataDirectory: scoped } = await call('workspaceSync');
+      const file = path.join(scoped, 'terminal-layout.json');
+      const layout = payload => call('terminalLayout', { workspaceId: context.id, ...payload });
+      const reject = async payload => {
+        const reply = await backend.request({ id: crypto.randomUUID(), op: 'terminalLayout', payload: { workspaceId: context.id, ...payload } });
+        assert.equal(reply.ok, false);
+      };
+      const save = { action: 'save', restore: true, tabs: [primary, secondary] };
+      const mark = { action: 'production', hostId, expectedTarget: host, enabled: true };
+      const start = oidc.requests.length;
+      assert.deepEqual(await readLayout(), initialLayout);
+      assert.equal(fs.existsSync(file), false);
+      await layout(mark);
+      assert.deepEqual(await layout(save), savedLayout);
+      const before = fs.readFileSync(file, 'utf8');
+      assert.deepEqual(JSON.parse(before), savedLayout);
+      for (const change of [save, mark, { action: 'reset' }]) await reject({ ...change, workspaceId: 'stale' });
+      await reject({ ...save, workspaceId: undefined });
+      await reject({ ...mark, enabled: false, expectedTarget: { ...host, username: 'stale' } });
+      await reject({ ...save, restore: false });
+      for (const invalid of [
+        { peer: 0 }, { peer: 2 }, { direction: 'diagonal' }, { ratio: 24 }, { ratio: 76 },
+        { hostId: 'missing' }, { name: 'x'.repeat(49) }, { name: 'two\nlines' }, { command: 'synthetic' }
+      ]) await reject({ ...save, tabs: [{ ...primary, ...invalid }, secondary] });
+      await reject({ ...save, tabs: [primary, secondary, primary] });
+      await reject({ ...save, tabs: Array(13).fill(secondary) });
+      assert.equal(fs.readFileSync(file, 'utf8'), before, 'invalid changes must not overwrite the previous layout');
+      assert.deepEqual(await layout({ action: 'reset' }), { restore: false, tabs: [], productionHosts: [hostId] });
+      assert.deepEqual((await layout({ ...mark, enabled: false })).productionHosts, []);
+      fs.writeFileSync(file, '{');
+      await reject({ action: 'read' });
+      await reject(save);
+      assert.equal(fs.readFileSync(file, 'utf8'), '{');
+      assert.deepEqual(await layout({ action: 'reset' }), { ...initialLayout, restore: false });
+      await layout(save);
+      assert.deepEqual(await layout(mark), savedLayout);
+      assert.ok(!oidc.requests.slice(start).some(r => r.path.startsWith('/v1/workspace') && r.method === 'POST'));
+    });
     const passwordChecks = () => fs.statSync(path.join(root, 'password-checks.bin')).size;
     const connect = async (op, answers, { target = host, sessionId = crypto.randomUUID(), checks = answers.filter(value => value !== null).length } = {}) => {
       const start = prompts.length;
@@ -295,6 +339,8 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
     assert.deepEqual(await call('connectionSettings'), settings);
     assert.equal((await call('updates', { action: 'automatic' })).automatic, false);
     assert.equal((await call('workspace')).hosts[0].id, hostId);
+    assert.deepEqual(await readLayout(), savedLayout);
+    assert.deepEqual(await call('status'), { ssh: 0, sftp: 0, transfers: 0 });
     assert.equal(reopenBrowserCalls, 0);
     const signedOut = await call('authLogout');
     assert.equal(signedOut.revocationSucceeded, true);
@@ -321,6 +367,7 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
         assert.equal((await call('authLogin')).user.subject, 'other-subject');
         await call('workspace');
         assert.notEqual((await call('workspaceSync')).dataDirectory, scopedDirectory);
+        assert.deepEqual(await readLayout(), initialLayout, 'a second account cannot inherit tabs or production labels');
         assert.deepEqual(await call('status'), { ssh: 0, sftp: 0, transfers: 1 });
       } finally {
         fs.writeFileSync(path.join(root, 'release-read'), '');

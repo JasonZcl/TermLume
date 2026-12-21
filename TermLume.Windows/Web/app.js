@@ -129,7 +129,15 @@ document.addEventListener('click', async event => {
       case 'openSftp': if (host) await openSftp(id); break;
       case 'session': showSession(id); break;
       case 'closeSession': await closeSession(id); break;
-      case 'clearTerminal': sessions.get(activeSession)?.terminal.clear(); break;
+      case 'tabOptions': openTabMenu(sessions.get(id), button); break;
+      case 'palette': openCommandPalette(); break;
+      case 'terminalSearch': openTerminalSearch(); break;
+      case 'broadcast': openBroadcast(); break;
+      case 'monitor': openServerMonitor(); break;
+      case 'splitColumns': openSplit('columns'); break;
+      case 'splitRows': openSplit('rows'); break;
+      case 'unsplit': separateSplit(); break;
+      case 'clearTerminal': closeTerminalSearch(); sessions.get(activeSession)?.terminal.clear(); break;
       case 'disconnect': case 'cancelReconnect': await disconnectSession(activeSession); break;
       case 'reconnect': await reconnectSession(activeSession); break;
       case 'newSnippet': openSnippetEditor(); break;
@@ -350,7 +358,19 @@ function renderSidebar() {
 }
 
 function renderTabs() {
-  $('#tabbar').innerHTML = ui`<button class="tab workspace-tab ${activeSession ? '' : 'active'}" role="tab" aria-selected="${!activeSession}" data-action="home"><img src="favicon.svg" alt="" class="workspace-tab-icon"><span class="tab-name">工作空间</span>${icon('chevron')}</button>` + [...sessions.entries()].map(([id, session]) => ui`<div class="tab ${activeSession === id ? 'active' : ''}" role="tab" tabindex="0" aria-selected="${activeSession === id}" data-action="session" data-id="${id}" data-status="${session.retry ? 'retrying' : session.status}"><span class="status-dot"></span><span class="tab-name">${escapeHtml(session.host.name)}</span><button class="icon-button" data-action="closeSession" data-id="${id}" title="关闭会话" aria-label="关闭 ${escapeHtml(session.host.name)}">${icon('close')}</button></div>`).join('');
+  const bar = $('#tabbar');
+  const focused = sessions.get(activeSession);
+  const offset = bar.scrollLeft;
+  bar.innerHTML = ui`<button class="tab workspace-tab ${activeSession ? '' : 'active'}" role="tab" aria-selected="${!activeSession}" data-action="home"><img src="favicon.svg" alt="" class="workspace-tab-icon"><span class="tab-name">工作空间</span>${icon('chevron')}</button>` +
+    [...sessions.entries()].map(([id, session]) => {
+      const label = escapeHtml(tabLabel(session));
+      const paired = !!focused?.split && focused.split === session.split;
+      return ui`<div class="tab ${activeSession === id ? 'active' : ''} ${paired ? 'paired' : ''} ${session.pinned ? 'pinned' : ''}" role="tab" tabindex="0" draggable="true" aria-selected="${activeSession === id}" data-action="session" data-id="${id}" title="${escapeHtml(tabLabel(session) + ' · ' + routeEndpoint(session.host))}" data-status="${session.retry ? 'retrying' : session.status}">
+        <span class="status-dot"></span>${session.pinned ? icon('pin') : ''}${productionBadge(session.host)}<span class="tab-name">${label}</span>
+        <button class="icon-button tab-options" data-action="tabOptions" data-id="${id}" title="标签选项" aria-label="标签选项">${icon('more')}</button>
+        <button class="icon-button" data-action="closeSession" data-id="${id}" title="关闭会话" aria-label="关闭 ${label}">${icon('close')}</button></div>`;
+    }).join('');
+  bar.scrollLeft = offset;
 }
 
 function updateFooter() {
@@ -363,6 +383,7 @@ function showView(view, group = null) {
   if (!ready) return;
   currentView = view;
   currentGroup = group;
+  resetTerminalTools();
   activeSession = null;
   if (typeof refreshForwarding === 'function') refreshForwarding();
   query = '';
@@ -441,7 +462,7 @@ function renderHosts() {
     const details = `${host.username}@${host.address}:${host.port}\n${groupLabel(host.group)} · ${host.authType === 'key' ? t('私钥认证') : t('密码认证')}${host.note ? '\n' + host.note : ''}`;
     return ui`<article class="host-card ${selectedHostId === host.id ? 'selected' : ''}" data-action="selectHost" data-id="${escapeHtml(host.id)}" tabindex="0" aria-label="选择主机 ${escapeHtml(host.name)}" title="${escapeHtml(details)}">
       <div class="host-avatar ${['blue', 'purple', 'amber'].includes(host.color) ? host.color : 'mint'}">${icon('terminal')}${online ? '<span class="host-online-dot"></span>' : ''}</div>
-      <div class="host-identity"><div class="host-name">${escapeHtml(host.name)}</div><div class="host-subtitle"><span>ssh, ${escapeHtml(host.username)}</span><span class="host-address">${escapeHtml(host.address)}${host.port === 22 ? '' : ':' + host.port}</span></div></div>
+      <div class="host-identity"><div class="host-name">${productionBadge(host)}${escapeHtml(host.name)}</div><div class="host-subtitle"><span>ssh, ${escapeHtml(host.username)}</span><span class="host-address">${escapeHtml(host.address)}${host.port === 22 ? '' : ':' + host.port}</span></div></div>
       <span class="host-group-label">${escapeHtml(groupLabel(host.group))}</span>
       <div class="host-card-actions"><button class="icon-button host-favorite ${host.favorite ? 'favorite-on' : ''}" data-action="favorite" data-id="${escapeHtml(host.id)}" title="${host.favorite ? t('取消收藏') : t('收藏主机')}" aria-label="${host.favorite ? t('取消收藏') : t('收藏主机')}">${icon('star')}</button><button class="icon-button" data-action="editHost" data-id="${escapeHtml(host.id)}" title="编辑主机" aria-label="编辑主机">${icon('edit')}</button><button class="icon-button host-delete" data-action="deleteHost" data-id="${escapeHtml(host.id)}" title="删除主机" aria-label="删除主机">${icon('trash')}</button><button class="icon-button host-route ${route ? 'has-route' : ''}" data-action="route" data-id="${escapeHtml(host.id)}" title="${escapeHtml(t('连接方式') + ' · ' + routeName(route))}" aria-label="连接方式">${icon('link')}</button><button class="icon-button" data-action="openSftp" data-id="${escapeHtml(host.id)}" title="SFTP 文件传输" aria-label="打开 SFTP">${icon('folder')}</button><button class="connect-button" data-action="connect" data-id="${escapeHtml(host.id)}" title="连接到 ${escapeHtml(host.name)}">${icon('arrow')}<span>连接</span></button></div>
     </article>`;
@@ -535,6 +556,14 @@ async function connectHost(hostId) {
   const host = workspace.hosts.find(item => item.id === hostId);
   if (!host) throw new Error('该主机已被删除。');
   if (sessions.size >= 12) throw new Error('最多打开 12 个终端标签，请先关闭部分会话。');
+  const session = createTerminalTab(host);
+  showSession(session.id);
+  fitActiveTerminal();
+  saveTerminalLayout();
+  await startConnection(session);
+}
+
+function createTerminalTab(host, restored = false) {
   const id = crypto.randomUUID();
   const terminal = new Terminal({ ...terminalOptions(), allowProposedApi: false, rightClickSelectsWord: true });
   const fit = new FitAddon.FitAddon();
@@ -543,11 +572,13 @@ async function connectHost(hostId) {
   pane.className = 'terminal-pane';
   pane.id = 'terminal-' + id;
   $('#terminals').append(pane);
-  const session = { id, host: connectionSnapshot(host), terminal, fit, pane, status: 'connecting', attempt: 0, generation: authenticationGeneration };
+  const session = { id, host: connectionSnapshot(host), terminal, fit, pane, status: restored ? 'closed' : 'connecting',
+    attempt: 0, generation: authenticationGeneration, split:null, tabName:'', pinned:false, restored };
   sessions.set(id, session);
-  showSession(id);
+  pane.classList.add('hidden');
   terminal.open(pane);
-  fit.fit();
+  attachPane(session);
+  if (restored) terminal.writeln(t('布局已恢复。点击“重新连接”建立新的 SSH 会话。'));
   terminal.onData(data => {
     const sessionId = session.id;
     if (session.status === 'connected' && !session.stopping && sessions.get(sessionId) === session)
@@ -557,7 +588,7 @@ async function connectHost(hostId) {
     if (session.status === 'connected' && !session.stopping && sessions.get(session.id) === session)
       request('resize', { sessionId: session.id, columns: cols, rows }).catch(() => {});
   });
-  await startConnection(session);
+  return session;
 }
 
 async function reconnectSession(previousId, automatic = false) {
@@ -578,11 +609,12 @@ async function reconnectSession(previousId, automatic = false) {
   const tabs = [...sessions];
   sessions.clear();
   for (const [key, tab] of tabs) sessions.set(key === previousId ? id : key, tab);
-  if (activeSession === previousId) activeSession = id;
+  if (activeSession === previousId) { resetTerminalTools(); activeSession = id; }
   if (lastSnippetSession === previousId) lastSnippetSession = id;
   session.id = id;
   session.pane.id = 'terminal-' + id;
   session.host = connectionSnapshot(host);
+  session.restored = false;
   session.status = 'connecting';
   session.attempt = automatic ? session.attempt + 1 : 0;
   session.connectedAt = null;
@@ -610,25 +642,35 @@ async function startConnection(session) {
   session.connectedAt ??= performance.now();
   refreshWorkspace(result.workspace);
   renderTabs(); updateTerminalToolbar(); updateFooter();
-  if (activeSession === id) { fitActiveTerminal(); terminal.focus(); }
+  if (activeSession === id) { fitActiveTerminal(); if (!document.querySelector('dialog[open], #terminal-search')) terminal.focus(); }
 }
 
 function showSession(id) {
   if (!sessions.has(id)) return;
+  if (id !== activeSession) resetTerminalTools();
   activeSession = id;
   lastSnippetSession = id;
   $('#page-scroll').classList.add('hidden');
   $('#terminal-workspace').classList.remove('hidden');
-  sessions.forEach((session, sessionId) => session.pane.classList.toggle('hidden', sessionId !== id));
   $('#breadcrumb-label').textContent = t('终端会话');
   renderTabs(); updateTerminalToolbar();
-  requestAnimationFrame(() => { fitActiveTerminal(); sessions.get(id)?.terminal.focus(); });
+  requestAnimationFrame(() => {
+    if (activeSession !== id) return;
+    fitActiveTerminal();
+    $('#tabbar .tab.active')?.scrollIntoView({block:'nearest',inline:'nearest'});
+    if (!document.querySelector('dialog[open], #terminal-search') && !tabMenu) sessions.get(id)?.terminal.focus();
+  });
 }
 
 function updateTerminalToolbar() {
   if (typeof refreshForwarding === 'function') refreshForwarding();
   const session = sessions.get(activeSession);
   if (!session) return;
+  displayPanes();
+  if (session.status !== 'connected' || session.stopping) closeServerMonitor();
+  $('#monitor-button').disabled = session.status !== 'connected' || session.stopping || !!authenticationState.validationPending;
+  $('#unsplit-button').classList.toggle('hidden', !session.split);
+  $('#terminal-production').classList.toggle('hidden', !isProductionHost(session.host));
   const endpoint = $('#terminal-endpoint');
   const via = session.host.localRoute ? ' · ' + routeName(session.host.localRoute) : '';
   endpoint.textContent = `${session.host.username}@${session.host.address}:${session.host.port}${via}`;
@@ -651,7 +693,10 @@ function updateConnectionState(session) {
 function fitActiveTerminal() {
   const session = sessions.get(activeSession);
   if (!session || !session.terminal.element) return;
-  session.fit.fit();
+  if (session.split) {
+    session.split.first.fit.fit();
+    session.split.second.fit.fit();
+  } else session.fit.fit();
   $('#footer-right').textContent = `UTF-8  ·  xterm-256color  ·  ${session.terminal.cols} × ${session.terminal.rows}`;
 }
 
@@ -686,14 +731,17 @@ async function closeSession(id, ask = true) {
   try { if (session.status !== 'closed') await request('disconnect', { sessionId: id }); }
   finally { session.stopping = false; }
   if (sessions.get(id) !== session) return;
+  const partner = unpair(session);
+  if (activeSession === id) resetTerminalTools();
   sessions.delete(id);
   session.terminal.dispose();
   session.pane.remove();
   if (activeSession === id) {
-    const next = [...sessions.keys()].at(-1);
+    const next = partner?.id || [...sessions.keys()].at(-1);
     if (next) showSession(next);
     else showView(currentView, currentGroup);
-  }
+  } else if (partner?.id === activeSession) showSession(activeSession);
+  saveTerminalLayout();
   renderTabs(); updateFooter();
 }
 
@@ -711,6 +759,7 @@ function confirmAction(title, description) {
       $('#confirm-accept').onclick = null;
       $('#confirm-cancel').onclick = null;
       dialog.close();
+      $('#confirm-title').textContent = $('#confirm-description').textContent = '';
       resolve(accepted);
     };
     const cancel = event => { event.preventDefault(); finish(false); };
@@ -795,6 +844,7 @@ function openSnippetEditor(snippet = {}) {
 
 
 new ResizeObserver(() => fitActiveTerminal()).observe($('#terminals'));
+bindTerminalTools();
 renderTabs();
 renderSidebar();
 new MutationObserver(updateSynchronizationNotice).observe($('#page'), { childList: true, subtree: true });

@@ -1,0 +1,76 @@
+.terminal-body { position: relative; }
+
+#terminal-search {
+  position: absolute;
+  z-index: 12;
+  top: 10px;
+  right: 14px;
+  width: min(454px, calc(100% - 28px));
+  padding: 7px;
+  border: 1px solid #464662;
+  border-radius: 11px;
+  background: var(--panel);
+  box-shadow: 0 7px 24px #08081166;
+  color: var(--text);
+}
+#terminal-search.find-at-bottom { top: auto; bottom: 10px; }
+.terminal-find-controls, .terminal-find-controls label {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.terminal-find-controls label {
+  min-width: 0;
+  flex: 1;
+  padding: 0 8px;
+  gap: 7px;
+  margin-right: 2px;
+  height: 32px;
+  border: 1px solid #42425a;
+  border-radius: 7px;
+  background: #1b1b2c;
+  color: var(--muted);
+}
+.terminal-find-controls label:focus-within { border-color: var(--accent); color: var(--accent); }
+.terminal-find-controls .icon { width: 15px; height: 15px; }
+#terminal-search-input {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  box-shadow: none;
+  color: var(--text);
+  font-size: 12px;
+  background: none;
+}
+#terminal-search-input::placeholder { color: var(--muted); }
+#terminal-search-count {
+  min-width: 46px;
+  padding: 0 3px;
+  color: #c0c1d0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+.terminal-find-controls button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 27px;
+  height: 27px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: #c3c3d6;
+  font: 600 13px/1 Consolas, monospace;
+}
+.terminal-find-controls button:hover:not(:disabled) { background: var(--panel-hover); color: white; }
+.terminal-find-controls button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 38%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.terminal-find-controls [data-find="next"] .icon { transform: rotate(90deg); }
+.terminal-find-controls [data-find="previous"] .icon { transform: rotate(-90deg); }
+.terminal-find-notice:not(:empty) { padding: 6px 4px 2px; font-size: 11px; line-height: 1.5; color: #edc58b; }

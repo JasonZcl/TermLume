@@ -58,6 +58,7 @@ function openRouteEditor(host) {
     <div class="field" id="route-port-field"><label for="route-port">代理端口</label>
       <input id="route-port" required type="number" min="1" max="65535" value="${selected?.proxyPort || ''}"></div>
     <div class="field full"><p class="route-explanation" id="route-help"></p></div>
+    <label class="field full production-toggle"><input type="checkbox" id="route-production" ${isProductionHost(host) ? 'checked' : ''}>标记为生产环境<span>仅此工作区和设备</span></label>
     <div class="field full"><label for="route-auth">SSH 认证<span>仅此设备</span></label>
       <select id="route-auth">${modes.map(mode => `<option value="${mode}" ${selected?.authentication === mode ? 'selected' : ''}>${authenticationName(mode)}${mode === 'default' ? ' · ' + t(host.authType === 'key' ? '私钥' : '密码') : ''}</option>`).join('')}</select>
       <p class="route-explanation" id="auth-help"></p>
@@ -84,9 +85,12 @@ function openRouteEditor(host) {
       route.proxyPort = $('#route-port').valueAsNumber;
     }
     const generation = authenticationGeneration;
+    const production = $('#route-production').checked;
     const result = await request('connectionRoute', {hostId: target.id, expectedTarget: target, route});
     if (!ready || generation !== authenticationGeneration) return;
     workspaceSyncState.routes = result.routes;
+    await setHostProduction(target, production);
+    if (!ready || generation !== authenticationGeneration) return;
     for (const session of sessions.values()) {
       if (session.host.id === target.id && session.retry) cancelReconnect(session);
     }

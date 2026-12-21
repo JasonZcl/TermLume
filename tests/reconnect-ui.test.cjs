@@ -14,8 +14,8 @@ function desktop(autoReconnect = true) {
   let notify, click, now = 0, sequence = 0;
   const calls = [], timers = new Map(), elements = new Map();
   const element = () => ({
-    classList: { add() {}, remove() {}, toggle() {} },
-    setAttribute() {}, addEventListener() {}, append() {}, remove() {}
+    dataset: {}, style: {setProperty() {}}, classList: { add() {}, remove() {}, toggle() {} },
+    setAttribute() {}, addEventListener() {}, append() {}, remove() {}, querySelector() {return {dataset:{}};}
   });
   const document = {
     addEventListener(type, callback) { if (type === 'click') click = callback; },
@@ -52,6 +52,8 @@ function desktop(autoReconnect = true) {
   const run = code => vm.runInContext(code, context);
   run(source('preferences.js'));
   run(source('routes.js'));
+  run(source('terminal-tabs.js'));
+  run('function closeServerMonitor() {} function closeTerminalSearch() {} function closeTerminalActions() {}');
   run(source('app.js').split('new ResizeObserver(')[0]);
   run('ready = true; applyPreferences = renderSidebar = renderPage = renderHosts = () => {}; confirmAction = async () => true;');
   const host = { id: 'alpha', address: 'test.local', port: 22, username: 'test', authType: 'password', name: 'Test' };
@@ -270,4 +272,148 @@ test('rapid drops do not reset the retry budget, but a stable connection does', 
     page.end(page.run('activeSession'));
   }
   assert.match(page.state(), /^3 秒后重连/);
+});
+
+test('layout restore skips deleted hosts, remaps split peers and never starts SSH or replays input', async () => {
+  const page = desktop();
+  const tab = { hostId: page.host.id, name: '', pinned: false };
+  page.context.restoreTerminalLayout({
+    restore: true, productionHosts: [page.host.id],
+    tabs: [
+      { ...tab, name: 'Left', pinned: true, peer: 2, direction: 'columns', ratio: 40 },
+      { ...tab, hostId: 'deleted' }, { ...tab, name: 'Right' },
+      { ...tab, peer: 4, direction: 'rows', ratio: 50 }, { ...tab, hostId: 'deleted' }
+    ]
+  });
+  const [left, right, single] = page.sessions.values();
+  assert.equal(page.sessions.size, 3);
+  assert.equal(left.split.second, right);
+  assert.equal(right.split.first, left);
+  assert.equal(single.split, null);
+  assert.equal(page.context.isProductionHost(left.host), true);
+  page.context.showSession(left.id);
+  left.terminal.type('not a command');
+  await page.advance(90);
+  assert.ok([...page.sessions.values()].every(s => s.status === 'closed' && s.restored));
+  assert.equal(page.commands('connect').length, 0);
+  assert.equal(page.commands('input').length, 0);
+  assert.deepEqual(JSON.parse(page.run('JSON.stringify(layoutSnapshot())')), [
+    { ...tab, name: 'Left', pinned: true, peer: 1, direction: 'columns', ratio: 40 },
+    { ...tab, name: 'Right' }, tab
+  ]);
+});
+
+test('pinning, moving and reconnecting split tabs preserve the pair and closing one focuses its partner', async () => {
+  const page = desktop(false);
+  const left = page.sessions.get(await page.connect());
+  const right = page.sessions.get(await page.connect());
+  const other = page.sessions.get(await page.connect());
+  page.context.pairTabs(left, right, 'columns');
+  page.context.showSession(left.id);
+  right.pinned = true;
+  page.context.reorderTabs(right, null, false);
+  page.context.reorderTabs(left, other, true);
+  assert.deepEqual([...page.sessions.keys()], [right.id, other.id, left.id]);
+  assert.equal(page.run('activeSession'), left.id);
+  page.context.openSplit('rows');
+  assert.equal(right.split.direction, 'rows');
+  page.context.resizeSplit(left.split, 99);
+  assert.equal(right.split.ratio, 75);
+  page.context.resizeSplit(right.split, 1);
+  assert.equal(left.split.ratio, 25);
+  const oldId = left.id;
+  page.end(oldId);
+  const opening = page.context.reconnectSession(oldId);
+  page.reply(page.latest('connect'));
+  await opening;
+  assert.notEqual(left.id, oldId);
+  assert.equal(right.split.first, left);
+  assert.deepEqual([...page.sessions.keys()], [right.id, other.id, left.id]);
+  const closing = page.context.closeSession(left.id, false);
+  assert.equal(page.latest('disconnect').payload.sessionId, left.id);
+  page.reply(page.latest('disconnect'));
+  await closing;
+  assert.equal(page.run('activeSession'), right.id);
+  assert.equal(right.split, null);
+  assert.equal(right.status, 'connected');
+  page.context.pairTabs(right, other, 'columns');
+  page.context.separateSplit();
+  assert.equal(page.sessions.size, 2);
+  assert.equal(right.split, null);
+  assert.equal(other.split, null);
+  assert.equal(page.commands('disconnect').length, 1);
+});
+
+test('layout saves contain only tab metadata and queued saves are dropped on account or workspace change', async () => {
+  for (const changeAccount of [true, false]) {
+    const page = desktop();
+    page.context.workspaceSyncState.context = { id: 'one' };
+    const session = page.sessions.get(await page.connect());
+    page.context.restoreTerminalLayout({ restore: true, tabs: [], productionHosts: [] });
+    session.terminal.write('private output');
+    session.tabName = 'Custom';
+    page.context.saveTerminalLayout();
+    session.tabName = 'Later';
+    page.context.saveTerminalLayout();
+    await flush();
+    assert.equal(page.commands('terminalLayout').length, 1);
+    const first = page.latest('terminalLayout');
+    assert.deepEqual(JSON.parse(JSON.stringify(first.payload)), {
+      workspaceId: 'one', action: 'save', restore: true,
+      tabs: [{ hostId: page.host.id, name: 'Custom', pinned: false }]
+    });
+    if (changeAccount) page.context.authenticationGeneration++;
+    else page.context.workspaceSyncState.context.id = 'two';
+    page.reply(first);
+    await flush();
+    assert.equal(page.commands('terminalLayout').length, 1);
+  }
+});
+
+test('paste confirmation becomes invalid when focus moves to the other pane or the connection is replaced', async () => {
+  for (const reconnect of [false, true]) {
+    const page = desktop(false);
+    const left = page.sessions.get(await page.connect());
+    const right = page.sessions.get(await page.connect());
+    page.context.pairTabs(left, right, 'columns');
+    let confirm;
+    page.context.confirmAction = () => new Promise(resolve => { confirm = resolve; });
+    const paste = page.context.runShortcut('paste');
+    page.reply(page.latest('paste'), { result: 'one\ntwo' });
+    await flush();
+    assert.equal(typeof confirm, 'function');
+    if (reconnect) {
+      page.end(right.id);
+      const opening = page.context.reconnectSession(right.id);
+      page.reply(page.latest('connect'));
+      await opening;
+    } else page.context.showSession(left.id);
+    confirm(true);
+    await paste;
+    assert.equal(page.commands('input').length, 0);
+  }
+});
+
+test('paste rejects unsafe controls and oversized input, prompts for tabs, newlines and production', async () => {
+  const page = desktop();
+  const session = page.sessions.get(await page.connect());
+  const paste = text => page.context.guardedTerminalPaste(session, text);
+  const prompts = [];
+  page.context.confirmAction = async (title, preview) => { prompts.push({ title, preview }); return false; };
+  for (const text of ['a\x00b', '\x1b[201~', '\x7f', '\x9b', 'x'.repeat(256 * 1024 + 1)])
+    await assert.rejects(paste(text), /控制字符/);
+  assert.equal(prompts.length, 0);
+  assert.equal(page.commands('input').length, 0);
+  await paste('plain');
+  assert.equal(page.latest('input').payload.data, 'plain');
+  for (const text of ['a\tb', 'a\rb', 'a\nb']) await paste(text);
+  assert.equal(prompts.length, 3);
+  assert.match(prompts.at(-1).preview, /a\nb/);
+  page.context.restoreTerminalLayout({ restore: false, tabs: [], productionHosts: [page.host.id] });
+  await paste('private clipboard text');
+  assert.equal(prompts.length, 4);
+  assert.match(prompts.at(-1).title, /生产/);
+  assert.match(prompts.at(-1).preview, /test\.local/);
+  assert.doesNotMatch(prompts.at(-1).preview, /private clipboard text/);
+  assert.equal(page.commands('input').length, 1);
 });

@@ -1,0 +1,42 @@
+#server-monitor { width: min(580px, 94vw); }
+#server-monitor .dialog-heading { margin-bottom: 14px; }
+#server-monitor .dialog-heading p { display: flex; align-items: center; gap: 7px; overflow-wrap: anywhere; }
+#server-monitor p .icon, .monitor-network .icon { width: 14px; height: 14px; }
+#monitor-disclosure { color: #bdbdd2; font-size: 12px; line-height: 1.75; margin: 0; }
+#server-monitor .form-error { margin-top: 12px; font-size: 12px; }
+#server-monitor .form-error:empty { display: none; }
+.monitor-content { margin: 18px 0; font-variant-numeric: tabular-nums; }
+.monitor-intro, .monitor-meter, .monitor-network {
+  padding: 16px;
+  border-radius: 10px;
+  border: 1px solid #414159;
+  background: #202032;
+}
+.monitor-intro { display: flex; align-items: center; gap: 10px; color: #c9cadc; font-size: 12px; line-height: 1.6; }
+.monitor-intro .icon, .monitor-network .icon { color: var(--accent); }
+.monitor-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.monitor-meter { display: grid; gap: 8px; }
+.monitor-meter span, .monitor-network span { color: #c6c6de; font-size: 12px; }
+.monitor-meter strong { font-weight: 550; font-size: 23px; }
+.monitor-meter progress { width: 100%; height: 6px; appearance: none; }
+.monitor-meter progress::-webkit-progress-bar { background: #3b3b52; border-radius: 5px; overflow: hidden; }
+.monitor-meter progress::-webkit-progress-value { background: var(--accent); border-radius: 5px; }
+.monitor-meter small, .monitor-caption { color: #acacc4; font-size: 11px; }
+.monitor-network { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 10px; }
+.monitor-network div + div { border-left: 1px solid #414159; padding-left: 20px; }
+.monitor-network span { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.monitor-network strong { font-size: 17px; font-weight: 550; }
+.monitor-caption, .monitor-controls { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.monitor-caption { margin-top: 10px; }
+.monitor-controls { border-top: 1px solid #414159; padding-top: 16px; margin-top: 16px; }
+.monitor-controls label { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: #c6c6de; cursor: pointer; }
+.monitor-controls input { accent-color: var(--accent); margin: 0; width: 15px; height: 15px; }
+.monitor-controls .primary-button { min-width: 94px; }
+@media (max-width: 550px) {
+  #server-monitor { padding: 18px; }
+  .monitor-summary { grid-template-columns: 1fr; }
+  .monitor-meter { grid-template-columns: 1fr 1fr; align-items: center; padding: 10px; }
+  .monitor-meter strong { font-size: 17px; text-align: right; }
+  .monitor-meter small { text-align: right; }
+  .monitor-network strong { font-size: 14px; }
+}

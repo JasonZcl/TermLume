@@ -30,6 +30,7 @@ function connectionSettingsView() {
     ${duration('keepAliveSeconds', '保活间隔', '定期发送保活消息，减少空闲断开。可设 5 至 300 秒，填 0 关闭。', 0, 300)}
     ${duration('sftpTimeoutSeconds', 'SFTP 操作超时', '单次文件操作的等待时间，5 至 300 秒。', 5, 300)}
   </section>
+  ${terminalLayoutSettings()}
   <section class="preference-card">
     <div class="preference-card-heading"><h3>本机 SSH 凭据</h3><p>仅列出当前工作区已保存的密码和私钥口令。移除后，下次连接需要重新输入。</p></div>
     <div id="saved-credentials" aria-live="polite"></div>
@@ -65,6 +66,7 @@ function bindSavedCredentials() {
 
 function bindConnectionSettings() {
   bindSavedCredentials();
+  bindLayoutSettings();
   const controls = [...$('#page').querySelectorAll('[data-connection]')];
   const reset = $('#connection-defaults');
   const setBusy = busy => { for (const element of [...controls, reset]) element.disabled = busy; };

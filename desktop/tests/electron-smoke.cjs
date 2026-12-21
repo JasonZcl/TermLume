@@ -104,6 +104,107 @@ async function exerciseRoutes(window, evaluate, waitFor) {
   assert.doesNotMatch(await evaluate(button + '.title'), /SOCKS5/);
 }
 
+async function exerciseTerminalLayout(window, evaluate, waitFor) {
+  // Use the actual browser widgets, worker and per-account layout store, with no SSH sockets.
+  assert.equal(await evaluate('sessions.size'), 0);
+  await evaluate(`(async () => {
+    const original = request;
+    globalThis.testSplit = { logins:0, inputs:[], host:workspace.hosts[0] };
+    request = async (op, payload, ...rest) => {
+      if (op === 'connect') { testSplit.logins++; return { workspace }; }
+      if (op === 'input') { testSplit.inputs.push(payload); return true; }
+      if (op === 'disconnect' || op === 'resize') return {};
+      if (op === 'monitor') throw new Error('Unexpected sampling');
+      return original(op, payload, ...rest);
+    };
+    testSplit.cleanup = async () => {
+      try {
+        resetTerminalTools();
+        closeTerminalActions();
+        for (const id of [...sessions.keys()]) await closeSession(id, false);
+        await setHostProduction(testSplit.host, false);
+        await layoutWrites;
+      } finally { request = original; delete globalThis.testSplit; }
+    };
+    await connectHost(testSplit.host.id);
+    testSplit.first = sessions.get(activeSession);
+    testSplit.first.terminal.writeln('fixture first');
+    testSplit.first.terminal.writeln('fixture second');
+  })()`);
+  try {
+    const openMenu = async index => {
+      await evaluate(`$('.tab.active .tab-options').click(); $('#tab-menu [data-menu="${index}"]').click()`);
+    };
+    await openMenu(0);
+    await waitFor("$('#editor-dialog').open && !!$('#tab-name')");
+    await evaluate("$('#tab-name').value = 'Build logs'; $('#editor-form').requestSubmit()");
+    await waitFor("!$('#editor-dialog').open && testSplit.first.tabName === 'Build logs'");
+    await openMenu(1);
+    await waitFor("!!$('.tab.pinned')");
+    await openMenu(2);
+    await waitFor("sessions.size === 2 && sessions.get(activeSession).status === 'connected'");
+    await evaluate("showSession(testSplit.first.id); $('[data-action=splitColumns]').click()");
+    await waitFor("$('#editor-dialog').open && $('#split-target')?.value.startsWith('tab:')");
+    await evaluate("$('#editor-form').requestSubmit()");
+    await waitFor("!$('#editor-dialog').open && $('#terminals').dataset.split === 'columns'");
+    await waitFor("testSplit.first.terminal.cols > 1 && testSplit.first.terminal.cols < 80 && testSplit.first.terminal.rows > 2");
+    assert.ok(await evaluate(`(() => {
+      const [a, b] = [...sessions.values()].map(s => s.pane.getBoundingClientRect());
+      return a.width > 100 && b.width > 100 && a.right <= b.left + 1;
+    })()`));
+    await evaluate("testSplit.first.pane.querySelector('.pane-heading').click()");
+    await waitFor("activeSession === testSplit.first.id");
+    await evaluate("setHostProduction(testSplit.host, true)");
+    await waitFor("!!$('.tab.pinned .production-badge')");
+    await evaluate(`void guardedTerminalPaste(testSplit.first, 'private-text')`);
+    await waitFor("$('#confirm-dialog').open");
+    assert.doesNotMatch(await evaluate("$('#confirm-description').textContent"), /private-text/);
+    await evaluate("$('#confirm-cancel').click(); document.dispatchEvent(new KeyboardEvent('keydown', {code:'KeyF',shiftKey:true,ctrlKey:!isMacOS,metaKey:isMacOS}))");
+    await waitFor("!!$('#terminal-search-input')");
+    await evaluate("$('#terminal-search-input').value = 'fixture'; $('#terminal-search-input').dispatchEvent(new Event('input'))");
+    await waitFor("$('#terminal-search-count')?.textContent === '1 / 2'");
+    await captureCurrentPage(window, 'terminal-layout.png');
+    await evaluate("closeTerminalSearch(); $('[data-action=splitRows]').click()");
+    await waitFor("$('#terminals').dataset.split === 'rows'");
+    await evaluate("for (let i = 0; i < 2; i++) $('#split-handle').dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowUp'}))");
+    assert.ok(await evaluate(`(() => {
+      const [a, b] = [...sessions.values()].map(s => s.pane.getBoundingClientRect());
+      return a.height > 60 && a.height < b.height && a.bottom <= b.top + 1;
+    })()`));
+    await evaluate("$('#monitor-button').click()");
+    await waitFor("$('#server-monitor')?.open");
+    await evaluate("closeServerMonitor(); $('[data-action=broadcast]').click()");
+    await waitFor("$('#broadcast-dialog')?.open");
+    assert.equal(await evaluate("$('#broadcast-preview').disabled && !$('#broadcast-dialog input:checked')"), true);
+    await evaluate(`
+      $('#broadcast-command').value = 'pwd';
+      $('#broadcast-dialog input[data-target="0"]').click();
+      $('#broadcast-preview').click()
+    `);
+    await waitFor("$('#broadcast-send')?.disabled && !!$('#broadcast-production-confirm')");
+    assert.equal(await evaluate("testSplit.inputs.length"), 0);
+    await evaluate("$('#broadcast-production-confirm').click(); $('#broadcast-send').click()");
+    await waitFor("!!$('#broadcast-results [data-state=queued]')");
+    assert.ok(await evaluate("testSplit.inputs.length === 1 && testSplit.inputs[0].sessionId === testSplit.first.id && testSplit.inputs[0].data === 'pwd\\r'"));
+    await evaluate("testSplit.inputs.length = 0; closeTerminalActions(); document.dispatchEvent(new KeyboardEvent('keydown', {code:'KeyP',shiftKey:true,ctrlKey:!isMacOS,metaKey:isMacOS}))");
+    await waitFor("$('#command-palette')?.open");
+    await evaluate("closeTerminalActions()");
+    assert.ok(await evaluate(`(async () => {
+      await layoutWrites;
+      const snapshot = await request('terminalLayout', {action:'read'});
+      for (const id of [...sessions.keys()]) await closeSession(id, false);
+      restoreTerminalLayout(snapshot);
+      const first = [...sessions.values()][0];
+      showSession(first.id);
+      return first.pinned && first.tabName === 'Build logs' && first.split?.direction === 'rows'
+        && first.split.ratio === 40 && [...sessions.values()].every(s => s.status === 'closed')
+        && testSplit.logins === 2 && !testSplit.inputs.length && isProductionHost(first.host);
+    })()`));
+  } finally {
+    await evaluate('testSplit.cleanup()');
+  }
+}
+
 async function exerciseForwarding(window, evaluate, waitFor) {
   // The credential test deliberately cancels the only SSH login. Simulate just that tab's
   // transport to exercise the real xterm, toolbar, native dialog and forms without opening sockets.
@@ -164,7 +265,7 @@ async function exerciseForwarding(window, evaluate, waitFor) {
 clipboard.readText = () => { clipboardReads++; return 'synthetic-clipboard-only'; };
 clipboard.writeText = () => { clipboardWrites++; };
 dialog.showOpenDialog = async () => { filePickers++; return { canceled: true, filePaths: [] }; };
-const timeout = setTimeout(() => { console.error('Desktop smoke test timed out'); app.exit(1); }, 30000);
+const timeout = setTimeout(() => { console.error('Desktop smoke test timed out'); app.exit(1); }, 65000);
 dialog.showErrorBox = (_title, message) => { console.error(message); clearTimeout(timeout); app.exit(1); };
 app.on('browser-window-created', (_event, window) => {
   window.show = () => {};
@@ -304,6 +405,7 @@ app.on('browser-window-created', (_event, window) => {
       })()`), true);
       await exerciseRoutes(window, evaluate, waitFor);
       await exerciseForwarding(window, evaluate, waitFor);
+      await exerciseTerminalLayout(window, evaluate, waitFor);
       const context = window.webContents.getLastWebPreferences();
       assert.equal(context.nodeIntegration, false); assert.equal(context.contextIsolation, true); assert.equal(context.sandbox, true);
       await window.webContents.executeJavaScript("settingsSection = 'account'; showView('settings')");
@@ -336,7 +438,7 @@ app.on('browser-window-created', (_event, window) => {
       assert.deepEqual(oidc.browserErrors, []);
       completed = true;
       clearTimeout(timeout);
-      console.log(`PASS: isolated Electron login gate, browser callback, account, logout, sandbox, localization, workspace administration and native credentials (${root})`);
+      console.log(`PASS: isolated Electron login gate, browser callback, account, logout, sandbox, localization, workspace administration, terminal layout, search, actions and native credentials (${root})`);
       window.close();
     } catch (error) { console.error(error); clearTimeout(timeout); app.exit(1); }
   });

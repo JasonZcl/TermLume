@@ -50,7 +50,7 @@ async function applySnippet(snippet, sessionId, mode) {
   const command = snippetCommand(snippet.command, mode);
   const session = sessions.get(sessionId);
   if (session?.status !== 'connected') throw new Error('目标会话已断开，请重新选择在线终端。');
-  if (mode === 'run' && !await confirmAction(t('在此终端执行片段？'), t('目标：{0}\n地址：{1}@{2}:{3}\n\n{4}\n\n将立即发送命令及回车，多行命令会依次发送。请确认终端处于 shell 提示符且没有未提交的输入；这不是独立的脚本任务。', session.host.name, session.host.username, session.host.address, session.host.port, command))) return false;
+  if (mode === 'run' && !await confirmAction(t(typeof isProductionHost === 'function' && isProductionHost(session.host) ? '确认在生产环境执行片段？' : '在此终端执行片段？'), t('目标：{0}\n地址：{1}@{2}:{3}\n\n{4}\n\n将立即发送命令及回车，多行命令会依次发送。请确认终端处于 shell 提示符且没有未提交的输入；这不是独立的脚本任务。', session.host.name, session.host.username, session.host.address, session.host.port, command))) return false;
   if (sessions.get(sessionId) !== session || session.status !== 'connected') throw new Error('目标会话已断开，请重新选择在线终端。');
   if (mode === 'run') await request('input', { sessionId, data: command.replace(/\n/g, '\r').replace(/\r+$/, '') + '\r' });
   else session.terminal.paste(command);

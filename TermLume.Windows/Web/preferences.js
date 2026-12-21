@@ -194,10 +194,10 @@ async function runShortcut(action) {
       if (session?.status !== 'connected') break;
       const id = activeSession;
       const text = await request('paste');
-      if (activeSession === id && sessions.get(id) === session && session.status === 'connected') session.terminal.paste(text);
+      if (activeSession === id && sessions.get(id) === session && session.status === 'connected') await guardedTerminalPaste(session, text);
       break;
     }
-    case 'clearTerminal': session?.terminal.clear(); break;
+    case 'clearTerminal': closeTerminalSearch(); session?.terminal.clear(); break;
     case 'snippets': toggleSnippets(); break;
     case 'toggleSidebar': {
       const collapsed = document.body.classList.toggle('sidebar-collapsed');
@@ -226,6 +226,17 @@ document.addEventListener('keydown', event => {
   let binding;
   try { binding = bindingFromEvent(event); } catch { return; }
   const definition = shortcutDefinitions.find(item => preferenceValues().shortcuts[item.id] === binding);
+  // 旧的自定义快捷键优先，避免给旧版工作区 API 写入它无法识别的偏好字段。
+  if (!definition && !tabMenu) {
+    const prefix = isMacOS ? 'Meta+Shift+' : 'Ctrl+Shift+';
+    const open = binding === prefix + 'KeyP' ? openCommandPalette :
+      binding === prefix + 'KeyF' && activeSession ? openTerminalSearch : null;
+    if (open) {
+      event.preventDefault(); event.stopImmediatePropagation();
+      if (!event.repeat) open();
+      return;
+    }
+  }
   if (!definition || definition.terminalOnly && (!activeSession || event.target.closest('input, select, [contenteditable="true"], textarea:not(.xterm-helper-textarea)'))) return;
   event.preventDefault(); event.stopImmediatePropagation();
   if (!event.repeat) runShortcut(definition.id).catch(error => toast(error.message, true));
