@@ -432,10 +432,11 @@ async function checkLocalForwarding(call, request, sessionId, remotePort) {
         assert.equal((await request('forwarding', { sessionId, action: 'list' })).ok, false);
       }
       // 同时验证已有连接和监听端口均已关闭，不能只检查后端返回的列表。
-      await until(() => socket.destroyed, 20000);
+      // 停止或断开操作返回时，监听必须已关闭。不能依赖旧套接字稍后结束来掩盖竞态。
       const next = net.createConnection(localPort, address);
-      try { await assert.rejects(once(next, 'connect'), { code: 'ECONNREFUSED' }); }
+      try { await assert.rejects(once(next, 'connect'), { code: 'ECONNREFUSED' }, end + ' left the forwarding port open'); }
       finally { next.destroy(); }
+      await until(() => socket.destroyed, 20000);
     } finally { socket.destroy(); }
   }
 }

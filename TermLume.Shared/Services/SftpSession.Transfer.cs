@@ -4,11 +4,12 @@ using Renci.SshNet.Common;
 namespace TermLume.Shared.Services;
 
 // 断点只在当前工作区的控制器内存中存在。路径、已确认长度和摘要均不从页面读取。
-internal sealed class SftpTransfer(bool upload, string local, string remote, bool resumable)
+internal sealed class SftpTransfer(bool upload, string local, string remote, bool resumable, bool folder = false)
 {
     internal const string Changed = "源文件或临时文件已更改，无法安全续传。请检查文件后重新传输。";
     internal readonly bool Upload = upload;
-    internal readonly bool SupportsResume = resumable;
+    internal readonly bool IsFolder = folder;
+    internal readonly bool SupportsResume = resumable && !folder;
     internal readonly string Local = local;
     internal readonly string Remote = remote;
     internal readonly string Temporary = upload
@@ -47,7 +48,11 @@ public sealed partial class SftpSession
         TransferAsync(new SftpTransfer(upload, localPath, remotePath, false), progress, cancellation, validateLocal);
 
     internal Task<bool> TransferAsync(SftpTransfer state, Action<long, long> progress, CancellationToken cancellation,
-        Action? validateLocal = null) => RunAsync(async token =>
+        Action? validateLocal = null) => RunAsync(token => TransferFileAsync(state, progress, cancellation, validateLocal, token), cancellation);
+
+    // 文件夹任务已经持有会话锁，直接复用单文件传输的创建、核验和无覆盖提交路径。
+    private async Task<bool> TransferFileAsync(SftpTransfer state, Action<long, long> progress, CancellationToken cancellation,
+        Action? validateLocal, CancellationToken token, (long Length, DateTime Modified)? planned = null)
     {
         validateLocal?.Invoke();
         var upload = state.Upload;
@@ -64,9 +69,12 @@ public sealed partial class SftpSession
                 throw new IOException("本地已存在同名文件，请更换文件夹或重命名；未覆盖任何文件。");
 
             var stamp = await SourceStampAsync(state, token).ConfigureAwait(false);
+            if (planned.HasValue && stamp != planned.Value)
+                throw new InvalidDataException("文件夹中的源文件已更改，请检查后重新传输。");
             if (resume && state.Source != stamp) throw new InvalidDataException(SftpTransfer.Changed);
             state.Source = stamp;
             if (resume) await CheckTemporaryAsync(state, token).ConfigureAwait(false);
+            if (upload && planned.HasValue && !LocalFolderFiles.IsRegular(state.Local)) throw new InvalidDataException(FolderLink);
             await using (Stream source = upload
                 ? new FileStream(state.Local, FileMode.Open, FileAccess.Read, FileShare.Read)
                 : client.OpenRead(state.Remote))
@@ -169,7 +177,7 @@ public sealed partial class SftpSession
                 catch (Exception error) when (error is IOException or SshException or UnauthorizedAccessException or ObjectDisposedException or InvalidDataException) { }
             }
         }
-    }, cancellation);
+    }
 
     internal Task<bool> DiscardUploadAsync(SftpTransfer state, CancellationToken cancellation) => RunAsync(async token =>
     {

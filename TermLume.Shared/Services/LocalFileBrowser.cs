@@ -83,12 +83,17 @@ public sealed class LocalFileBrowser(string root, bool allDrives = false)
 
     public string Destination(string directory, string name)
     {
-        Validate(directory);
+        return Path.Combine(Validate(directory), ValidateDestinationName(name));
+    }
+
+    // 文件夹预检时子目录尚未创建。先校验每个名称，落盘前仍通过 Destination 校验实际父目录。
+    internal static string ValidateDestinationName(string name)
+    {
         if (string.IsNullOrWhiteSpace(name) || name is "." or ".." || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
             name.Length > 240 || OperatingSystem.IsWindows() && (name.EndsWith('.') || name.EndsWith(' ') ||
             System.Text.RegularExpressions.Regex.IsMatch(name, @"^(CON|CONIN\$|CONOUT\$|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(\.|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase)))
             throw new InvalidDataException("远端文件名不兼容本地系统，请先在远端重命名。");
-        return Path.Combine(directory, name);
+        return name;
     }
 
     private static StringComparison PathComparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;

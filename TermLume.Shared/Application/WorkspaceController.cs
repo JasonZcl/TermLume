@@ -88,6 +88,7 @@ public sealed partial class WorkspaceController
                 "connectionRoute" => ConfigureRoute(payload),
                 "agentKeys" => await SshAgent.ListKeysAsync(accountCancellation.Token),
                 "sshCredentials" => ManageCredentials(payload),
+                "sftpPlaces" => ConfigureSftpPlaces(payload),
                 "terminalLayout" => ConfigureTerminalLayout(payload),
                 "monitor" => await MonitorAsync(payload, generation),
                 "forwarding" => await HandleForwardingAsync(payload, generation),
@@ -113,7 +114,7 @@ public sealed partial class WorkspaceController
                 "preferences" => synchronization.Enabled ? await ChangeWorkspaceAsync(operation, payload, generation) : SavePreferences(payload),
                 "forgetKey" => ForgetKey(payload.GetProperty("endpoint").GetString()!),
                 "connect" => await ConnectAsync(payload),
-                "disconnect" => Disconnect(payload.GetProperty("sessionId").GetString()!),
+                "disconnect" => await DisconnectAsync(payload.GetProperty("sessionId").GetString()!),
                 "input" => WriteInput(payload),
                 "resize" => Resize(payload),
                 "ack" => Acknowledge(payload),
@@ -430,10 +431,11 @@ public sealed partial class WorkspaceController
         });
     }
 
-    private bool Disconnect(string sessionId)
+    private async Task<bool> DisconnectAsync(string sessionId)
     {
         EndSessionActivity(sessionId, "connection.disconnected", "用户主动断开 SSH 连接。");
-        if (sessions.Remove(sessionId, out var session)) _ = Task.Run(session.Dispose);
+        // 等待后台清理后再回复，避免用户立即重连时上一会话的本地转发仍在监听。
+        if (sessions.Remove(sessionId, out var session)) await Task.Run(session.Dispose);
         return true;
     }
 

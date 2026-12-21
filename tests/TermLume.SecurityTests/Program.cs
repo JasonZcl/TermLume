@@ -115,12 +115,16 @@ var fixtureOutput = fixture.StandardOutput.ReadToEndAsync();
 try
 {
     var portFile = Path.Combine(root, "port.txt");
-    for (var attempt = 0; !File.Exists(portFile) && attempt < 100; attempt++)
+    // Parallel integration runs can delay the loopback fixture. Wait for a complete port value.
+    var fixtureStartup = Stopwatch.StartNew();
+    int port;
+    while (!File.Exists(portFile) || !int.TryParse(File.ReadAllText(portFile), out port) || port is < 1 or > 65535)
     {
         if (fixture.HasExited) throw new InvalidOperationException(await fixtureErrors);
+        if (fixtureStartup.Elapsed > TimeSpan.FromSeconds(30))
+            throw new TimeoutException("Loopback SSH fixture did not publish a port within 30 seconds.");
         await Task.Delay(100);
     }
-    var port = int.Parse(File.ReadAllText(portFile));
     HostProfile Server(string username) => new() { Address = "127.0.0.1", Port = port, Username = username };
     Check(SshSession.MaximumBufferedOutput == 4 * 1024 * 1024, "The dependency enforces a 4 MiB receive limit");
     Check(typeof(SshClient).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.StartsWith("2026.0.0.2", StringComparison.Ordinal), "The patched SSH.NET assembly is loaded");

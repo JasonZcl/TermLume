@@ -1,0 +1,26 @@
+#sftp-editor { width: min(860px, 92vw); padding: 24px; }
+#sftp-editor.sftp-permissions { width: min(500px, 92vw); }
+#sftp-editor .dialog-heading { margin-bottom: 16px; }
+#sftp-editor .dialog-heading > div { min-width: 0; }
+#sftp-editor h2 { display: flex; align-items: center; gap: 10px; }
+#sftp-editor .dialog-heading p { margin-top: 6px; overflow-wrap: anywhere; }
+#sftp-editor .dialog-heading bdi { display: block; color: #c8cae5; font: 12px/1.55 Consolas, monospace; overflow-wrap: anywhere; max-height: 10vh; overflow: auto; }
+#sftp-editor .form-error { white-space: pre-line; overflow-wrap: anywhere; }
+#sftp-editor .form-error:empty { display: none; }
+#sftp-editor .dialog-footer { align-items: center; margin-top: 16px; padding-top: 16px; }
+#sftp-editor .editor-state { margin-right: auto; color: #edc49c; font-size: 12px; }
+#sftp-editor [data-editor-save][hidden] { display: none; }
+#sftp-text, #sftp-mode { box-sizing: border-box; background: #141521; color: #e1e3f7; border: 1px solid #474961; border-radius: 8px; outline: none; }
+#sftp-text { display: block; width: 100%; height: clamp(160px, 52vh, 640px); padding: 14px 16px; resize: vertical; tab-size: 4; white-space: pre; overflow: auto; font: 14px/1.55 Consolas, "SFMono-Regular", monospace; }
+#sftp-mode { width: 76px; font: 600 16px Consolas, monospace; padding: 8px; letter-spacing: 2px; text-align: center; }
+#sftp-text:focus, #sftp-mode:focus { border-color: var(--accent); }
+#sftp-text::selection, #sftp-mode::selection { color: white; background: #624fa8; }
+#sftp-editor .editor-encoding, #sftp-editor .editor-numeric { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 9px; font-size: 12px; color: #b3b6d1; }
+#sftp-editor .editor-encoding span:last-child, #sftp-editor .editor-numeric span { margin-left: auto; }
+#sftp-editor .editor-permission table { width: 100%; padding: 9px; background: #1e1f30; border-radius: 9px; margin: 18px 0 12px; }
+#sftp-editor .editor-permission th { color: #c5c7e0; font-size: 12px; font-weight: 500; }
+#sftp-editor .editor-permission th:first-child { text-align: left; padding-left: 10px; }
+#sftp-editor .editor-permission td { text-align: center; }
+#sftp-editor .editor-permission :is(th,td) { height: 32px; vertical-align: middle; }
+#sftp-editor .editor-permission input[type=checkbox] { width: 16px; height: 16px; padding: 0; cursor: pointer; accent-color: var(--accent); }
+#sftp-editor .editor-note { color: var(--muted); font-size: 12px; }

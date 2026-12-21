@@ -26,6 +26,9 @@ public sealed partial class WorkspaceController
         public required string SessionId { get; init; }
         public required string Name { get; init; }
         public required string Direction { get; init; }
+        public bool Directory { get; init; }
+        public int FilesDone { get; set; }
+        public int FilesTotal { get; set; }
         public string Status { get; set; } = "queued";
         public long Bytes { get; set; }
         public long Total { get; set; }
@@ -79,6 +82,18 @@ public sealed partial class WorkspaceController
         if (operation is "sftpResume" or "sftpDiscard")
             return await HandleCheckpointAsync(sessionId, session, payload, operation == "sftpDiscard");
         var remotePath = payload.GetProperty("path").GetString() ?? "";
+        if (operation == "sftpEditor")
+        {
+            if (transferJobs.Values.Any(job => job.SessionId == sessionId)) throw new InvalidOperationException("请等待当前传输结束或取消传输后再修改远端文件。");
+            var result = await session.EditorAsync(remotePath, payload);
+            RequireAuthenticationGeneration(generation);
+            // 仅记录成功提交的操作类别。路径、正文、权限值和校验票据不得进入活动日志。
+            var action = payload.GetProperty("action").GetString();
+            if (action is "save" or "chmod")
+                Record("sftp.fileChanged", action == "save" ? "已保存 SFTP 远端文本文件。" : "已修改 SFTP 远端权限。",
+                    session.Host, sessionId, details: new() { ["operation"] = action });
+            return result;
+        }
         if (operation == "sftpList") return await session.ListAsync(remotePath);
         if (operation == "sftpTransfer") return StartTransfer(sessionId, session, payload);
         if (operation == "sftpMutate")
@@ -161,23 +176,31 @@ public sealed partial class WorkspaceController
 
     private object StartTransfer(string sessionId, SftpSession session, JsonElement payload)
     {
-        if (payload.EnumerateObject().Any(item => item.Name is not ("sessionId" or "direction" or "path" or "localPath")))
+        if (payload.EnumerateObject().Any(item => item.Name is not ("sessionId" or "direction" or "path" or "localPath" or "directory")) ||
+            payload.TryGetProperty("directory", out var flag) && flag.ValueKind is not (JsonValueKind.False or JsonValueKind.True))
             throw new InvalidDataException("操作参数无效。");
+        var folder = payload.TryGetProperty("directory", out var kind) && kind.GetBoolean();
         if (transferJobs.Count >= 100) throw new InvalidOperationException("传输队列最多 100 个文件，请等待任务结束。");
         var browser = localFiles ?? throw new InvalidOperationException("请先选择本地文件夹。");
         var upload = payload.GetProperty("direction").GetString() switch
         {
             "upload" => true, "download" => false, _ => throw new InvalidDataException("无效的传输方向。")
         };
-        var remotePath = payload.GetProperty("path").GetString()!;
-        var localPath = payload.GetProperty("localPath").GetString()!;
+        var remotePath = payload.GetProperty("path").GetString() ?? "";
+        var localPath = payload.GetProperty("localPath").GetString() ?? "";
+        if (folder && !remotePath.StartsWith('/')) throw new InvalidDataException("请使用完整远端路径。");
         if (upload)
         {
             localPath = browser.Validate(localPath);
-            var file = new FileInfo(localPath);
-            if (!file.Exists || (file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
-                throw new InvalidDataException("仅支持上传普通文件。");
-            remotePath = SftpSession.Join(remotePath, file.Name);
+            if (folder && (!Directory.Exists(localPath) || string.IsNullOrEmpty(Path.GetFileName(localPath))))
+                throw new InvalidDataException("请选择普通文件夹，不能传输磁盘根目录。");
+            if (!folder)
+            {
+                var file = new FileInfo(localPath);
+                if (!file.Exists || (file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                    throw new InvalidDataException("仅支持上传普通文件。");
+            }
+            remotePath = SftpSession.Join(remotePath, Path.GetFileName(localPath));
         }
         else
         {
@@ -185,7 +208,7 @@ public sealed partial class WorkspaceController
             localPath = browser.Destination(localPath, name);
         }
         return QueueTransfer(sessionId, session, new(CurrentGeneration, sftpIdentities[sessionId], browser,
-            new SftpTransfer(upload, localPath, remotePath, true)));
+            new SftpTransfer(upload, localPath, remotePath, true, folder)));
     }
 
     private async Task<object> StartDroppedUploadsAsync(JsonElement payload, IReadOnlyList<string> nativePaths)
@@ -281,7 +304,7 @@ public sealed partial class WorkspaceController
         var job = new TransferJob
         {
             SessionId = sessionId, Name = Path.GetFileName(transfer.Local), Direction = transfer.Upload ? "upload" : "download",
-            Bytes = transfer.Offset, Total = transfer.Source?.Length ?? 0
+            Bytes = transfer.Offset, Total = transfer.Source?.Length ?? 0, Directory = transfer.IsFolder
         };
         transferJobs.Add(job.Id, job);
         job.Completion = RunTransferAsync(job, session, checkpoint);
@@ -301,29 +324,37 @@ public sealed partial class WorkspaceController
         var timer = Stopwatch.StartNew();
         var lastUpdate = -200L;
         long latestBytes = 0, latestTotal = 0;
+        int latestDone = 0, latestCount = 0;
+        void Progress(long bytes, long total, int done, int count)
+        {
+            latestBytes = bytes; latestTotal = total;
+            var scanned = count != latestCount;
+            latestDone = done; latestCount = count;
+            var now = timer.ElapsedMilliseconds;
+            // 文件夹可能包含大量空文件，不能在每次 bytes == total 时都向界面发送消息。
+            if (now - lastUpdate < 150 && !scanned && (job.Directory || bytes != total)) return;
+            lastUpdate = now;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (!CanReport() || job.Status is "completed" or "cancelled" or "failed") return;
+                job.Status = "running"; job.Bytes = bytes; job.Total = total;
+                job.FilesDone = done; job.FilesTotal = count;
+                Post(new { type = "sftpProgress", job });
+            });
+        }
         try
         {
-            await session.TransferAsync(transfer, (bytes, total) =>
-            {
-                Interlocked.Exchange(ref latestBytes, bytes);
-                Interlocked.Exchange(ref latestTotal, total);
-                var now = timer.ElapsedMilliseconds;
-                // 限制进度通知频率，但完成字节数必须立即发送，避免高频刷新拖慢界面。
-                if (now - lastUpdate < 150 && bytes != total) return;
-                lastUpdate = now;
-                Dispatcher.BeginInvoke(() =>
-                {
-                    if (!CanReport() || job.Status is "completed" or "cancelled" or "failed") return;
-                    job.Status = "running"; job.Bytes = bytes; job.Total = total;
-                    Post(new { type = "sftpProgress", job });
-                });
-            }, job.Cancellation.Token, () => checkpoint.Browser.Validate(upload ? transfer.Local : Path.GetDirectoryName(transfer.Local)!));
+            if (job.Directory)
+                await session.TransferFolderAsync(transfer, checkpoint.Browser, Progress, job.Cancellation.Token);
+            else
+                await session.TransferAsync(transfer, (bytes, total) => Progress(bytes, total, 0, 0),
+                    job.Cancellation.Token, () => checkpoint.Browser.Validate(upload ? transfer.Local : Path.GetDirectoryName(transfer.Local)!));
             if (!CanReport()) return;
             job.Status = "completed";
-            job.Bytes = Interlocked.Read(ref latestBytes);
-            job.Total = Interlocked.Read(ref latestTotal);
-            Record("sftp.transferred", upload ? "SFTP 文件上传完成。" : "SFTP 文件下载完成。", session.Host, job.SessionId,
-                details: new() { ["direction"] = job.Direction, ["bytes"] = job.Bytes.ToString() });
+            var message = job.Directory ? (upload ? "SFTP 文件夹上传完成。" : "SFTP 文件夹下载完成。")
+                                        : (upload ? "SFTP 文件上传完成。" : "SFTP 文件下载完成。");
+            Record("sftp.transferred", message, session.Host, job.SessionId,
+                details: new() { ["direction"] = job.Direction, ["bytes"] = latestBytes.ToString() });
         }
         catch (Exception exception)
         {
@@ -350,6 +381,12 @@ public sealed partial class WorkspaceController
         }
         finally
         {
+            // 串行任务已经退出，读取最后一次采样，包括因限频未发出的进度。断点使用已确认的偏移量。
+            if (!job.Resumable && (job.Directory || job.Status == "completed"))
+            {
+                job.Bytes = latestBytes; job.Total = latestTotal;
+                job.FilesDone = latestDone; job.FilesTotal = latestCount;
+            }
             transferJobs.Remove(job.Id);
             job.Cancellation.Dispose();
             if (CanReport()) Post(new { type = "sftpProgress", job });

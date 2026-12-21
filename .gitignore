@@ -17,6 +17,7 @@
 !.env.sample
 *.local.json
 terminal-layout.json
+sftp-places.json
 *.dump
 *.dump.json
 *.pfx

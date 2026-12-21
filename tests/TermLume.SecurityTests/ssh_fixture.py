@@ -5,6 +5,7 @@ import logging
 import os
 import posixpath
 import socket
+import stat
 import sys
 import threading
 import time
@@ -92,10 +93,21 @@ class FixtureSftp(paramiko.SFTPServerInterface):
     def list_folder(self, path):
         entries = []
         for item in self.local(path).iterdir():
-            attributes = paramiko.SFTPAttributes.from_stat(item.stat())
+            info = item.lstat()
+            attributes = paramiko.SFTPAttributes.from_stat(info)
+            # Windows 无特权目录联接在 lstat 中仍带 S_IFDIR，SFTP 端应将其报告为链接。
+            if os.name == "nt" and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                attributes.st_mode = stat.S_IFLNK | 0o777
             attributes.filename = item.name
             entries.append(attributes)
         return entries
+
+    def mkdir(self, path, attributes):
+        try:
+            self.local(path).mkdir()
+            return paramiko.SFTP_OK
+        except OSError as error:
+            return paramiko.SFTPServer.convert_errno(error.errno)
 
     def open(self, path, flags, attributes):
         try:
@@ -388,7 +400,8 @@ if routes:
     manifest.update(jumpKey=fingerprint(jump_key), targetKey=fingerprint(host_key))
     (root / "routes.tmp").write_text(json.dumps(manifest))
     (root / "routes.tmp").rename(root / "routes.json")
-(root / "port.txt").write_text(str(listener.getsockname()[1]))
+(root / "port.tmp").write_text(str(listener.getsockname()[1]))
+(root / "port.tmp").replace(root / "port.txt")
 threading.Thread(target=watch_stdin, daemon=True).start()
 try:
     accept_connections(listener, serve)

@@ -36,6 +36,7 @@ function desktop() {
     performance: { now: () => now },
     setTimeout(callback, delay) { timers.set(++sequence, { at: now + delay, callback }); return sequence; },
     clearTimeout(id) { timers.delete(id); },
+    resetSftpPlaces() {}, closeSftpEditor() {}, sftpPlacesToolbar() { return ""; },
     resetCollaboration() {}, resetUpdates() {}, clearTerminalLayout() {}, knownHostRecords: [], knownHostsLoaded: false,
     logsLoaded: false, logSnapshot: {}, logRefreshTimer: null, connectionSettingsError: '',
     connectionSettings: { autoReconnect: true }

@@ -205,6 +205,118 @@ async function exerciseTerminalLayout(window, evaluate, waitFor) {
   }
 }
 
+async function exerciseSftpTools(window, evaluate, waitFor) {
+  // Run the actual UI with synthetic listings and an in-memory transport. No local browsing or real SSH writes.
+  await evaluate(`(() => {
+    const original = request;
+    const entries = [
+      {name:'deploy', directory:true, size:0},
+      {name:'empty', directory:true, size:0},
+      {name:'notes.txt', size:18},
+      {name:'build.log', size:239091},
+      {name:'.hidden', size:12},
+      {name:'link', link:true, size:12}
+    ];
+    const listing = path => ({path, parent:'/', entries:entries.map(item=>({...item, path:path+'/'+item.name, modified:'2026-09-10T10:30:00Z'}))});
+    const remote = listing('/srv/remote');
+    const fake = globalThis.fileTest = { writes:[], transfers:[] };
+    const host = workspace.hosts[0];
+    Object.assign(sftpState, {hostId:host.id, target:connectionSnapshot(host), sessionId:'synthetic-session'});
+    Object.assign(sftpState.local, {initialized:true, listing:listing('/fixture')});
+    sftpState.remote.listing = remote;
+    const stamp = {directory:false, size:18, owner:1000, group:1000, mode:'644'};
+    request = async (op, data, ...rest) => {
+      if (op === 'sftpList') return remote;
+      if (op === 'sftpPlaces') return {favorites:data.action === 'pin' ? [data.path] : [],recent:[data.path],remember:true};
+      if (op === 'sftpEditor') {
+        if (['read','permissions'].includes(data.action))
+          return {ticket:'fake',stamp,text:'<em>demo</em>\\n',bom:false,eol:'LF'};
+        fake.writes.push(data);
+        return {cleanup:true};
+      }
+      if (op === 'sftpTransfer') {
+        fake.transfers.push(data);
+        return {id:'task1',sessionId:data.sessionId,name:'deploy',status:'queued',direction:data.direction, directory:true};
+      }
+      if (op.startsWith('sftp')) throw new Error('Unexpected synthetic operation: ' + op);
+      return original(op, data, ...rest);
+    };
+    fake.cleanup = () => {
+      resetSftpConnection();
+      sftpState.sessionId = null;
+      for (const pane of [sftpState.local,sftpState.remote]) {
+        pane.listing = null;
+        pane.initialized = false;
+        pane.selected.clear();
+      }
+      sftpState.jobs.clear();
+      request = original;
+      delete globalThis.fileTest;
+      showView('hosts');
+    };
+    showView('sftp');
+  })()`);
+  try {
+    await evaluate("$('[data-sftp-places=remote]').click()");
+    await waitFor("$('[data-place-action=favorite]')?.disabled === false");
+    await evaluate("$('[data-place-action=favorite]').click()");
+    await waitFor("!!$('[data-sftp-places=remote].pinned')");
+    await evaluate("$('[data-place-action=close]').click(); $('#sftp-remote [data-field=size]').click()");
+    assert.equal(await evaluate("$('#sftp-remote .sftp-file-row:nth-child(3)').dataset.sftpEntry"), '/srv/remote/build.log');
+    const select = `$('[data-sftp-entry="/srv/remote/notes.txt"]').click()`;
+    await evaluate(select);
+    await evaluate("$('[data-action=sftpEditFile]').click()");
+    await waitFor("!!$('#sftp-text')");
+    assert.equal(await evaluate("$('#sftp-text').value"), '<em>demo</em>\n');
+    await evaluate("$('#sftp-text').value = 'new text'; $('#sftp-text').dispatchEvent(new Event('input', {bubbles:true})); $('[data-editor-save]').click()");
+    await waitFor("$('#confirm-dialog').open");
+    assert.equal(await evaluate("fileTest.writes.length"), 0);
+    await evaluate("$('#confirm-accept').click()");
+    await waitFor("!$('#sftp-editor') && !sftpState.remote.busy && fileTest.writes.length === 1");
+    assert.equal(await evaluate("fileTest.writes[0].text"), 'new text');
+    await evaluate(select);
+    await evaluate("$('[data-action=sftpPermissions]').click()");
+    await waitFor("$('#sftp-mode')?.value === '644'");
+    await captureCurrentPage(window, 'sftp-permissions.png');
+    await evaluate("$('#sftp-mode').value = '640'; $('#sftp-mode').dispatchEvent(new Event('input', {bubbles:true})); $('[data-editor-save]').click()");
+    await waitFor("$('#confirm-dialog').open");
+    await evaluate("$('#confirm-cancel').click()");
+    assert.equal(await evaluate("fileTest.writes.length"), 1);
+    await evaluate("$('[data-editor-close]').click()");
+    await waitFor("$('#confirm-dialog').open");
+    await evaluate("$('#confirm-accept').click()");
+    await waitFor("!$('#sftp-editor')");
+    await evaluate(`$('[data-sftp-entry="/fixture/deploy"]').click(); $('#sftp-local [data-action=sftpTransfer]').click()`);
+    await waitFor("$('#confirm-dialog').open");
+    assert.equal(await evaluate("fileTest.transfers.length"), 0);
+    await evaluate("$('#confirm-accept').click()");
+    await waitFor("sftpState.jobs.size === 1");
+    assert.equal(await evaluate("fileTest.transfers[0].directory"), true);
+    await evaluate(`(() => {
+      const job = sftpState.jobs.get('task1');
+      onSftpProgress({...job,status:'running',bytes:1024,total:102400,filesDone:1,filesTotal:7});
+      sftpState.jobs.get('task1').sample.at -= 1000;
+      onSftpProgress({...job,status:'running',bytes:30720,total:102400,filesDone:3,filesTotal:7});
+    })()`);
+    await waitFor("$('.sftp-rate')?.textContent.includes('/s')");
+    assert.ok(await evaluate("$('[data-action=sftpPermissions]').disabled && $('.sftp-job-status').innerText.includes('3/7')"));
+    await captureCurrentPage(window, 'sftp-workspace.png');
+    const [width, height] = window.getContentSize();
+    try {
+      window.setContentSize(960, 720);
+      await evaluate("uiLanguage='zh-CN'; renderSftp()");
+      await waitFor("$('#sftp-local .sftp-file-columns').innerText.includes('名称')");
+      assert.ok(await evaluate("[...document.querySelectorAll('.sftp-pane-footer')].every(node => node.scrollWidth <= node.clientWidth + 1)"));
+      await captureCurrentPage(window, 'sftp-compact.png');
+    } finally {
+      window.setContentSize(width, height);
+      await evaluate("uiLanguage='en'");
+    }
+  } finally {
+    await evaluate('fileTest.cleanup()');
+  }
+}
+
 async function exerciseForwarding(window, evaluate, waitFor) {
   // The credential test deliberately cancels the only SSH login. Simulate just that tab's
   // transport to exercise the real xterm, toolbar, native dialog and forms without opening sockets.
@@ -406,6 +518,7 @@ app.on('browser-window-created', (_event, window) => {
       await exerciseRoutes(window, evaluate, waitFor);
       await exerciseForwarding(window, evaluate, waitFor);
       await exerciseTerminalLayout(window, evaluate, waitFor);
+      await exerciseSftpTools(window, evaluate, waitFor);
       const context = window.webContents.getLastWebPreferences();
       assert.equal(context.nodeIntegration, false); assert.equal(context.contextIsolation, true); assert.equal(context.sandbox, true);
       await window.webContents.executeJavaScript("settingsSection = 'account'; showView('settings')");
@@ -438,7 +551,7 @@ app.on('browser-window-created', (_event, window) => {
       assert.deepEqual(oidc.browserErrors, []);
       completed = true;
       clearTimeout(timeout);
-      console.log(`PASS: isolated Electron login gate, browser callback, account, logout, sandbox, localization, workspace administration, terminal layout, search, actions and native credentials (${root})`);
+      console.log(`PASS: isolated Electron login gate, browser callback, account, logout, sandbox, localization, workspace administration, terminal layout, search, actions, SFTP tools and native credentials (${root})`);
       window.close();
     } catch (error) { console.error(error); clearTimeout(timeout); app.exit(1); }
   });

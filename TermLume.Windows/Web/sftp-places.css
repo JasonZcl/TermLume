@@ -1,0 +1,25 @@
+.sftp-path [data-sftp-places].pinned, #sftp-places-dialog button.pinned { color: #edc27e; }
+.sftp-path [data-sftp-places].pinned .icon, #sftp-places-dialog button.pinned .icon { fill: #edc27e40; }
+#sftp-places-dialog { width: min(560px, 92vw); padding: 24px; }
+#sftp-places-dialog .dialog-heading { margin-bottom: 18px; }
+#sftp-places-dialog .dialog-heading p { margin-top: 5px; }
+.sftp-place-current, .sftp-place-open, .sftp-place-tabs button { display: flex; gap: 10px; align-items: center; }
+.sftp-place-current { background: #1e1e30; border-radius: 8px; padding: 9px 9px 9px 14px; margin-bottom: 16px; }
+.sftp-place-current > .icon, .sftp-place-open .icon { color: var(--accent); width: 16px; height: 16px; flex: none; }
+.sftp-place-current .subtle-button { flex: none; }
+#sftp-places-dialog bdi { flex: 1; min-width: 0; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.65 Consolas, monospace; }
+.sftp-place-current bdi { max-height: 12vh; overflow: auto; }
+.sftp-place-tabs { display: flex; gap: 18px; border-bottom: 1px solid #424258; }
+.sftp-place-tabs button { padding: 10px 4px; border: 0; border-bottom: 2px solid transparent; background: transparent; font-size: 12px; color: #ababbe; }
+.sftp-place-tabs button .icon { width: 14px; height: 14px; }
+.sftp-place-tabs span { font-size: 10px; color: #babace; font-variant-numeric: tabular-nums; }
+.sftp-place-tabs button[aria-pressed=true] { color: var(--text); border-bottom-color: var(--accent); }
+.sftp-place-list { margin-top: 8px; max-height: 41vh; overflow: auto; scrollbar-width: thin; }
+.sftp-place-list p { margin: 36px 0; text-align: center; color: var(--muted); font-size: 12px; }
+.sftp-place-row, #sftp-places-dialog footer, #sftp-places-dialog .sftp-error { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.sftp-place-row { border-radius: 7px; padding-right: 6px; }
+.sftp-place-row:hover, .sftp-place-row:focus-within { background: #ffffff0a; }
+.sftp-place-open { padding: 10px; min-width: 0; flex: 1; background: transparent; border: 0; color: #dbdbed; }
+.sftp-place-list button:focus-visible { outline-offset: -2px; }
+#sftp-places-dialog footer { padding-top: 10px; margin-top: 8px; border-top: 1px solid #424258; }
+#sftp-places-dialog .sftp-error { margin: 12px 0 4px; }

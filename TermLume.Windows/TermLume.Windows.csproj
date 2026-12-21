@@ -9,7 +9,7 @@
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
         <UseWPF>true</UseWPF>
-        <Version>0.13.0</Version>
+        <Version>0.14.0</Version>
         <RuntimeFrameworkVersion>11.0.1</RuntimeFrameworkVersion>
         <NuGetAudit>true</NuGetAudit>
         <NuGetAuditMode>all</NuGetAuditMode>
