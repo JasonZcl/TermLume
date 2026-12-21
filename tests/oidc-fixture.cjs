@@ -42,8 +42,18 @@ async function createOidcFixture() {
     const parts = [Buffer.from(JSON.stringify({ alg: 'RS256', kid: 'fixture-key', typ: 'JWT' })).toString('base64url'), Buffer.from(JSON.stringify(payload)).toString('base64url')].join('.');
     return parts + '.' + crypto.sign('sha256', Buffer.from(parts), behavior.bad === 'signature' ? other.privateKey : key.privateKey).toString('base64url');
   }
+  // Optional loopback API test. The issuer, test identity and signing key exist only in this fixture.
+  function workspaceToken() {
+    const now = Math.floor(Date.now() / 1000);
+    const payload = { iss: issuer, sub: currentProfile().sub, aud: ['termlume-desktop'], client_id: 'termlume-desktop',
+      token_use: 'oauth_access', sid: crypto.randomUUID(), gid: crypto.randomUUID(), scope: 'openid profile email offline_access', iat: now, exp: now + 600 };
+    const data = [{ alg: 'RS256', kid: 'fixture-key', typ: 'at+jwt' }, payload]
+      .map(item => Buffer.from(JSON.stringify(item)).toString('base64url')).join('.');
+    return data + '.' + crypto.sign('sha256', Buffer.from(data), key.privateKey).toString('base64url');
+  }
   function tokens(nonce, refresh = false) {
-    const access = crypto.randomBytes(32).toString('hex'); const rotated = crypto.randomBytes(32).toString('hex');
+    const access = behavior.workspaceJwt ? workspaceToken() : crypto.randomBytes(32).toString('hex');
+    const rotated = crypto.randomBytes(32).toString('hex');
     accessTokens.add(access); refreshTokens.add(rotated);
     return { access_token: access, refresh_token: rotated, token_type: 'Bearer', scope: 'openid profile email offline_access',
       expires_in: !refresh && behavior.shortExpiry ? 30 : 600,
@@ -65,10 +75,12 @@ async function createOidcFixture() {
       const context = { id: personalId, name: '个人工作区', kind: 'personal', role: 'owner', revision: workspaceRevision, canWrite: true, canManage: true };
       if (url.pathname === '/v1/workspace/actions') {
         const { action } = JSON.parse(body);
-        if (action === 'workspace.list') send(200, [context]);
+        if (typeof behavior.personalSettings === 'function' && ['capabilities', 'personal.read', 'personal.save'].includes(action)) {
+          await behavior.personalSettings(action, JSON.parse(body).payload, send);
+        } else if (action === 'workspace.list') send(200, [context]);
         else if (action === 'workspace.members') send(200, [{ id: personalId, name: currentProfile().name, role: 'owner', current: true, joinedAt: new Date().toISOString() }]);
         else if (action === 'device.list') send(200, [{ id: req.headers['x-termlume-device'], name: 'Synthetic laptop', platform: 'windows', version: '0.8.0', active: true, current: true, lastSeen: new Date().toISOString() }]);
-        else if (['workspace.invites', 'workspace.history', 'trust.list'].includes(action)) send(200, []);
+        else if (['workspace.invites', 'workspace.history', 'hostTrash.list', 'trust.list'].includes(action)) send(200, []);
         else if (['activity.list', 'audit.list'].includes(action)) send(200, { entries: [], hasMore: false, offset: 0 });
         else if (action === 'activity.upload') send(200, { accepted: JSON.parse(body).payload.entries.length });
         else if (action === 'capabilities') send(200, { version: '0.8.0' });
@@ -180,7 +192,25 @@ async function createOidcFixture() {
     async close() { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); } };
 }
 
-module.exports = { createOidcFixture, callbackUri };
+function createPersonalSettingsFixture() {
+  const cloud = { revision: 0, settings: null, calls: [], failNextSave: false };
+  cloud.personalSettings = (action, payload, send) => {
+    cloud.calls.push({ action, payload });
+    if (action === 'capabilities') return send(200, { personalSettings: true });
+    if (action === 'personal.save') {
+      if (cloud.failNextSave || cloud.revision !== payload.expectedRevision) {
+        cloud.failNextSave = false;
+        return send(409, {});
+      }
+      cloud.revision++;
+      cloud.settings = payload.settings;
+    }
+    send(200, { revision: cloud.revision, settings: cloud.settings });
+  };
+  return cloud;
+}
+
+module.exports = { createOidcFixture, callbackUri, createPersonalSettingsFixture };
 if (require.main === module) {
   createOidcFixture().then(fixture => {
     console.log(fixture.issuer);

@@ -2,10 +2,10 @@ using System.Text.Json;
 
 namespace TermLume.Shared.Services;
 
-/// <summary>设备级设置，只应用于新连接。不得进入工作区、离线队列或导出文件。</summary>
+/// <summary>仅新连接使用。旧版设备设置作为默认值，自动重连始终留在本机。</summary>
 public sealed record ConnectionSettings
 {
-    private const string FileName = "connection-settings.json";
+    internal const string FileName = "connection-settings.json";
     public int KeepAliveSeconds { get; init; } = 25;
     public int ConnectTimeoutSeconds { get; init; } = 20;
     public int SftpTimeoutSeconds { get; init; } = 30;

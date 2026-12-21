@@ -1,4 +1,4 @@
-# PostgreSQL 工作区（服务端 0.9.0 / 桌面端 0.14.0）
+# PostgreSQL 工作区（服务端 0.10.0 / 桌面端 0.15.0）
 
 桌面程序通过基于 ABP Framework 10.7.1 的 `TermLume.Api` 访问 PostgreSQL，必须先通过 Aegis-IAM 登录。安装包只携带 API 地址和公共客户端配置；数据库密码只在服务端保存。所有账号和工作区共用一套 API 及 `termlume` 业务库。
 
@@ -10,6 +10,8 @@
 | --- | --- |
 | 账号与个人工作区 | 验证后的 IAM `issuer + sub`；个人工作区始终保留 |
 | 共享工作区 | 所有者、管理员、编辑者、只读成员；一次性邀请、退出、成员移除、所有权转让 |
+| 主机回收站 | `host_trash` 保存删除的共享主机字段，30 天内可恢复，要求编辑权限 |
+| 可选个人设置 | `personal_settings` 按账号、工作区隔离，保存用户主动上传的超时、保活、路线、认证偏好、端口转发模板和远端 SFTP 收藏 |
 | 主机、分组、片段 | 工作区共享；编辑者以上可维护，只读成员可连接 |
 | 收藏、最近 SSH 连接 | 按账号、工作区和主机隔离，成员之间不共享 |
 | 偏好 | 通用偏好随账号同步；快捷键、字体与侧栏分别保存 Windows / macOS 配置 |
@@ -21,7 +23,7 @@
 | 离线修改 | 本机持久队列，最多 200 项 / 4 MiB；恢复服务后重试，操作 ID 去重，冲突需显式处理 |
 | 导入 / 导出 | 原生文件对话框；导出当前草稿，导入合并配置；不含私钥路径和本机信任 |
 | SSH 凭据 / 私钥 | 密码或私钥口令可选保存在本机系统凭据库。私钥、路径、Agent 选择和交互回答不上传 |
-| 会话 / 传输队列 | 运行时状态，不保存到数据库，不在设备间迁移 |
+| 会话 / 传输队列 | 会话仅在运行时存在。双栏普通文件断点仅在本机加密保存，不写入数据库，不在设备间迁移 |
 | 登录刷新凭据 | Windows 凭据管理器 / macOS 钥匙串，不进入页面、JSON、日志或数据库 |
 
 跨设备日志会在客户端和服务端双重过滤：只保留事件代码、时间、主机等有限元数据，以及白名单数值、方向和指纹。消息原文、异常详情、任意字段、路径和终端输入输出不会上传。主机地址和用户名仍属于可同步元数据；不要在主机名、备注或命令片段中保存秘密。
@@ -86,7 +88,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Stop-WorkspaceApi.ps
 
 API 暂时不可达时，已通过 IAM 校验且有本账号缓存的设备可以读取并修改草稿。队列先落盘，再尝试提交；新主机和片段使用稳定标识，服务端在事务中记录操作 ID。响应丢失、重启、重试不会重复创建或反复切换收藏。IAM 仍必须验证登录，缓存不会绕过 IAM；服务端拒绝授权时也不会降级为缓存登录。
 
-冲突时暂停重放，保留草稿并提示：先「导出草稿」留存，再选择「重试同步」将操作应用到服务端最新版本，或「放弃待同步修改」读取服务端数据。记录已删除、权限下降等情况可能无法重放；已提交到服务端的操作不会因放弃队列回退。文件导入、历史恢复和工作区删除须先处理待同步修改。
+冲突时暂停重放并保留草稿。可先「导出草稿」留存，再选择「对比并处理」，按记录决定保留哪些本机修改，其余记录使用云端版本。记录已删除、权限下降等情况可能无法重放；已提交到服务端的操作不会因放弃队列回退。文件导入、历史恢复和工作区删除须先处理待同步修改。
 
 旧版根目录的 `workspace.json` 不自动归属账号。确认导入后，先生成 `workspace.pre-postgres.json` 并落盘归属，再请求 API；网络失败也不能被其他账号领取。原文件和备份保留。私钥路径和信任只保留在当前设备，不通过旧配置导入上传。
 
@@ -102,6 +104,8 @@ API 暂时不可达时，已通过 IAM 校验且有本账号缓存的设备可�
 | `POST /v1/workspace/import` | 将校验通过的导入配置合并到工作区 |
 | `POST /v1/workspace/actions` | 工作区、成员、设备、历史、日志与指纹管理；`capabilities` 返回服务端版本和能力 |
 
+0.10.0 新增 `hostTrash.list`、`hostTrash.restore`、`personal.read` 和 `personal.save`，均经 `POST /v1/workspace/actions` 调用。前两项要求编辑权限，后两项仅操作本人的配置。个人配置有独立修订号，清空后保留版本，避免旧设备覆盖。片段分组存入 `snippets.group_name`，已有片段默认无分组。首次部署和升级均由迁移命令执行到 `006_workspace_tools.sql`。生产定时备份和恢复演练见 [数据库备份](database-backup.md)。
+
 业务请求通过 `Authorization: Bearer <access-token>` 认证，可携带 `X-TermLume-Workspace`、`X-TermLume-Device`、`X-TermLume-Version` 和 `X-TermLume-Platform`。工作区与设备使用不带连字符的 GUID；平台为 `windows` 或 `macos`。这些请求头是选择参数，仓储仍核验成员权限及设备授权绑定。错误响应为 `{ "error": "安全的错误说明" }`，状态码区分 400 / 401 / 403 / 404 / 409 / 413 / 503；缺失或无效 Bearer 令牌的认证质询带有 `WWW-Authenticate: Bearer`。
 
 JSON 请求严格拒绝未知顶层字段、缺失必填参数和无效类型，正文上限为 3 MiB，工作区本身上限为 2 MiB。日志详情按允许字段过滤，无效或空的可选详情被丢弃，日志批次结构无效时返回 400。
@@ -110,11 +114,11 @@ JSON 请求严格拒绝未知顶层字段、缺失必填参数和无效类型，
 
 API 只接受 `termlume-desktop` 的签名访问令牌（实际 client ID 为 `termlume-desktop`），校验 RS256、issuer、audience、用途、`sub/sid/gid/openid`，拒绝管理台和 ID 令牌。每次请求再调用 IAM UserInfo 校验实时会话 / grant，且核对 subject。JWKS 有缓存与受限即时轮换刷新。不启用 CORS，拒绝 Origin 请求，不记录令牌或请求正文。
 
-16 张业务表启用 RLS。事务内从已验证身份设置 issuer / subject；工作区、成员和资产按角色授权，个人状态按账号隔离。少量固定 search_path 的安全定义函数处理当前角色、邀请兑换、所有权转让和修订号；运行角色只能直接修改工作区名称，不能任意更改 owner 或修订号。审计表只授予 SELECT / INSERT。
+18 张业务表启用 RLS。事务内从已验证身份设置 issuer / subject；工作区、成员和资产按角色授权，个人状态按账号隔离。少量固定 search_path 的安全定义函数处理当前角色、邀请兑换、所有权转让和修订号；运行角色只能直接修改工作区名称，不能任意更改 owner 或修订号。审计表只授予 SELECT / INSERT。
 
 RLS 身份由可信 API 设置，数据库运行凭据必须由服务端保管。它用于约束业务查询和隔离账号，不能代替 API 认证，也不应把运行角色的数据库访问权交给桌面用户。连接上下文仅在当前事务有效，归还连接池后不会保留前一账号身份。
 
-`001` 创建个人数据，`002` 修复级联删除，`003` 增加协作和同步数据，`004` 增加七天日志保留规则，`005` 收紧数据库所有权转让的身份校验。版本与 SQL 的 SHA-256 记录在 `public.termlume_migrations`，迁移在事务与部署锁中执行。已有个人工作区会迁为个人类型并补所有者成员。
+`001` 创建个人数据，`002` 修复级联删除，`003` 增加协作和同步数据，`004` 增加七天日志保留规则，`005` 收紧数据库所有权转让的身份校验，`006` 增加回收站、个人设置与片段分组。版本与 SQL 的 SHA-256 记录在 `public.termlume_migrations`，迁移在事务与部署锁中执行。已有个人工作区会迁为个人类型并补所有者成员。
 
 新增结构变化应增加下一份迁移，不修改已有 SQL 的语句、注释或换行内容。ABP 宿主及应用服务复用已有仓储事务，服务端框架迁移不新增业务库。
 
@@ -141,7 +145,7 @@ Invoke-RestMethod http://127.0.0.1:18741/healthz
 docker compose -f docker/compose.development.yml ps
 ```
 
-镜像为 `termlume-workspace-api:0.9.0`。健康响应包含 `status: ok`、`version: 0.9.0` 和 `framework: ABP`；当前 0.14.0 桌面包可直接连接。需要分步执行时：
+镜像为 `termlume-workspace-api:0.10.0`。健康响应包含 `status: ok`、`version: 0.10.0` 和 `framework: ABP`；当前 0.15.0 桌面包可直接连接。需要分步执行时：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Start-WorkspaceApi.ps1 -PrepareOnly
@@ -163,9 +167,12 @@ Invoke-RestMethod http://127.0.0.1:18741/healthz
 dotnet build TermLume.sln
 dotnet run --project tests/TermLume.AuthenticationTests
 dotnet run --project tests/TermLume.SecurityTests
-node --test tests/workspace-api.integration.cjs
-# 可选：使用刚构建的实际 Docker 镜像运行同一套集成测试
-$env:TERMLUME_TEST_DOCKER_IMAGE = 'termlume-workspace-api:0.9.0'
+# Windows + PowerShell 7.2 以上，使用临时 PostgreSQL 容器验证全新安装和从 0.9.0 升级
+pwsh -NoProfile -File tools/Test-WorkspaceUpgrade.ps1
+pwsh -NoProfile -File tools/Test-WorkspaceUpgrade.ps1 -Upgrade
+# 可选，以下三行需要另行准备专用测试数据库和对应的本地配置
+# 使用刚构建的实际 Docker 镜像运行 API 集成测试
+$env:TERMLUME_TEST_DOCKER_IMAGE = 'termlume-workspace-api:0.10.0'
 node --test tests/workspace-api.integration.cjs
 Remove-Item Env:TERMLUME_TEST_DOCKER_IMAGE
 node --test tests/*.test.cjs
@@ -177,4 +184,4 @@ npm run test:desktop
 
 SSH 测试需可导入 Paramiko 的 Python，通过 `TERMLUME_TEST_PYTHON` 指定。PostgreSQL 集成测试默认读取 `.local/api-settings.local.json` 和 `.local/api/TermLume.Api.exe`，以临时签名颁发方、随机 API 端口和可清理账号验证真实数据库，测试结束只清理该临时 issuer 的数据。隔离库可通过 `TERMLUME_TEST_API_SETTINGS`、`TERMLUME_TEST_API_EXECUTABLE`、`TERMLUME_TEST_DATABASE` 指定。
 
-PostgreSQL 集成套件现包含 24 项检查，覆盖实际 Windows 可执行文件及 Docker 镜像。最新构建、依赖扫描、修复与回归结果见 [提交前安全检查](security-review-2026-11-20.md)，此前记录见 [2026-11-19 检查](security-review-2026-11-19.md)。macOS 共用实现与界面，本次未在 macOS 机器构建或验收安装包。
+`Test-WorkspaceUpgrade.ps1` 使用一次性 PostgreSQL 17.12 容器、随机回环端口和测试账号，运行 29 项 API 检查及一项双设备联调。`-Upgrade` 会先创建含旧片段的 0.9.0 测试库，再重复运行迁移并核对数据。最新构建、依赖扫描、修复与回归结果见 [提交前安全检查](security-review-2026-11-20.md)，此前记录见 [2026-11-19 检查](security-review-2026-11-19.md)。macOS 共用实现与界面，本次未在 macOS 机器构建或验收安装包。

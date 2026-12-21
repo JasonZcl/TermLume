@@ -7,7 +7,7 @@ let collaborationLoading = false;
 let collaborationEpoch = 0;
 let remoteLogOffset = 0;
 const workspaceRoles = { owner: '所有者', admin: '管理员', editor: '编辑者', viewer: '只读成员' };
-const collaborationTabs = { workspaces: '工作区', members: '成员与邀请', history: '历史版本', devices: '设备', activity: '跨设备日志', audit: '服务端审计', trust: '指纹参考' };
+const collaborationTabs = { workspaces: '工作区', members: '成员与邀请', history: '历史版本', trash: '主机回收站', devices: '设备', activity: '跨设备日志', audit: '服务端审计', trust: '指纹参考' };
 const adminRequest = (action, args = {}) => request('workspaceAdmin', { action, arguments: args });
 const collabButton = (label, action, attributes = '', danger = false) => `<button type="button" class="${danger ? 'danger' : 'secondary'}-button" data-collab="${action}" ${attributes}>${escapeHtml(t(label))}</button>`;
 const roleName = role => t(workspaceRoles[role] || role);
@@ -26,7 +26,7 @@ function updateSynchronizationNotice() {
   const pending = Number(state.pending || 0);
   notice.classList.toggle('hidden', !ready || (!pending && state.connected && state.context?.canWrite !== false));
   notice.classList.toggle('sync-conflict', Boolean(state.conflict));
-  notice.innerHTML = `<span>${escapeHtml(state.conflict ? t('待同步修改与远端冲突，请选择处理方式。') : pending ? msg`有 ${pending} 项待同步修改，已保存在本机。` : state.context?.canWrite === false ? t('当前工作区为只读，收藏与个人偏好仍可修改。') : t('服务暂时离线，修改会保存在本机等待同步。'))}</span><div>${pending ? collabButton('重试同步', 'retry') + collabButton('放弃待同步修改', 'discard') : collabButton('刷新', 'refresh')}${collabButton('导出草稿', 'export')}</div>`;
+  notice.innerHTML = `<span>${escapeHtml(state.conflict ? t('待同步修改与远端冲突，请选择处理方式。') : pending ? msg`有 ${pending} 项待同步修改，已保存在本机。` : state.context?.canWrite === false ? t('当前工作区为只读，收藏与个人偏好仍可修改。') : t('服务暂时离线，修改会保存在本机等待同步。'))}</span><div>${state.conflict ? collabButton('对比并处理', 'conflicts') : pending ? collabButton('重试同步', 'retry') + collabButton('放弃待同步修改', 'discard') : collabButton('刷新', 'refresh')}${collabButton('导出草稿', 'export')}</div>`;
   document.querySelectorAll('[data-action="newHost"], [data-action="newGroup"], [data-action="newSnippet"], [data-action="editHost"], [data-action="deleteHost"], [data-action="editSnippet"], [data-action="deleteSnippet"]').forEach(button => button.disabled = state.context?.canWrite === false);
 }
 
@@ -43,8 +43,8 @@ async function loadCollaboration() {
       const invites = workspaceSyncState.context?.canManage ? await adminRequest('workspace.invites') : [];
       data = { members, invites };
     } else {
-      const action = ({ history: 'workspace.history', devices: 'device.list', activity: 'activity.list', audit: 'audit.list', trust: 'trust.list' })[collaborationTab];
-      data = await adminRequest(action, { offset: remoteLogOffset, limit: 50 });
+      const action = ({ history: 'workspace.history', trash: 'hostTrash.list', devices: 'device.list', activity: 'activity.list', audit: 'audit.list', trust: 'trust.list' })[collaborationTab];
+      data = await adminRequest(action, { offset: remoteLogOffset, limit: collaborationTab === 'trash' ? 51 : 50 });
     }
     if (!ready || epoch !== collaborationEpoch || generation !== authenticationGeneration) return;
     collaborationData = data; collaborationError = '';
@@ -62,9 +62,13 @@ function collaborationCard(title, subtitle, controls = '', body = '') {
 }
 
 function renderCollaboration() {
+  if (collaborationTab === 'trash' && !workspaceSyncState.context?.canWrite) {
+    collaborationTab = 'workspaces';
+    resetCollaboration();
+  }
   if (collaborationData === null && !collaborationLoading && !collaborationError) loadCollaboration();
   const context = workspaceSyncState.context || {};
-  const navigation = Object.entries(collaborationTabs).map(([key, label]) => `<button role="tab" aria-selected="${key === collaborationTab}" class="${key === collaborationTab ? 'active' : ''}" data-collab-tab="${key}">${escapeHtml(t(label))}</button>`).join('');
+  const navigation = Object.entries(collaborationTabs).filter(([key]) => key !== 'trash' || context.canWrite).map(([key, label]) => `<button role="tab" aria-selected="${key === collaborationTab}" class="${key === collaborationTab ? 'active' : ''}" data-collab-tab="${key}">${escapeHtml(t(label))}</button>`).join('');
   let actions = collabButton('刷新', 'reload');
   if (collaborationTab === 'workspaces') actions += collabButton('新建共享工作区', 'create') + collabButton('使用邀请码加入', 'join');
   if (collaborationTab === 'members' && context.canManage && context.kind === 'shared') actions += collabButton('邀请成员', 'invite');
@@ -80,6 +84,12 @@ function renderCollaboration() {
     if (data.invites.length) content += `<h2 class="collaboration-section-title">${escapeHtml(t('成员邀请'))}</h2>` + data.invites.map(invite => collaborationCard(roleName(invite.role), `${activityTime(invite.expiresAt)} · ${invite.revoked ? t('已撤销') : invite.used ? t('已使用') : t('等待加入')}`, !invite.revoked && !invite.used ? collabButton('撤销邀请', 'revokeInvite', `data-id="${escapeHtml(invite.id)}"`, true) : '')).join('');
   }
   if (data && collaborationTab === 'history') content = data.map(item => collaborationCard(`${t('版本')} ${item.revision}`, `${activityTime(item.createdAt)} · ${item.actor || '—'} · ${item.operation}`, collabButton(context.canWrite ? '查看与恢复' : '查看版本', 'history', `data-revision="${item.revision}"`))).join('');
+  if (data && collaborationTab === 'trash') {
+    content = data.slice(0, 50).map(item => collaborationCard(item.name, `${item.username}@${serverEndpoint(item.address, item.port)} · ${groupLabel(item.group)}`,
+      collabButton('恢复主机', 'restoreHost', `data-id="${escapeHtml(item.id)}"`),
+      `<p class="trash-dates">${escapeHtml(t('删除于 {0} · 到期于 {1}', activityTime(item.deletedAt), activityTime(item.expiresAt)))}</p>`)).join('');
+    if (remoteLogOffset || data.length > 50) content += `<div class="collaboration-pagination">${collabButton('上一页', 'previous', remoteLogOffset ? '' : 'disabled')}<span>${remoteLogOffset / 50 + 1}</span>${collabButton('下一页', 'next', data.length > 50 ? '' : 'disabled')}</div>`;
+  }
   if (data && collaborationTab === 'devices') content = data.map(item => collaborationCard(item.name, `${item.platform} · ${item.version} · ${t('最近访问')} ${activityTime(item.lastSeen)}${item.current ? ' · ' + t('当前设备') : ''}${item.active ? '' : ' · ' + t('已撤销')}`, collabButton('重命名', 'deviceRename', `data-id="${escapeHtml(item.id)}" data-name="${escapeHtml(item.name)}"`) + (item.active ? collabButton('撤销设备', 'deviceRevoke', `data-id="${escapeHtml(item.id)}"`, true) : ''))).join('');
   if (data && ['activity', 'audit'].includes(collaborationTab)) {
     content = data.entries.map(item => collaborationTab === 'audit' ? collaborationCard(t(item.summary), `${activityTime(item.createdAt)} · ${item.actor || '—'} · ${item.action}`) : collaborationCard(item.entry.hostName || item.entry.event, `${activityTime(item.entry.timestamp)} · ${item.deviceName} · ${t('客户端上报')}`, '', `<code class="collaboration-fingerprint">${escapeHtml([item.entry.event, item.entry.address, item.entry.username].filter(Boolean).join(' · '))}</code>`)).join('');
@@ -89,6 +99,7 @@ function renderCollaboration() {
   const notes = {
     workspaces: '切换工作区会关闭当前连接并取消传输。个人工作区始终保留，待同步修改按工作区分别保存。',
     members: '编辑者可以维护主机和片段；只读成员可以连接主机。SSH 登录凭据仍由每位成员单独提供。邀请码仅可使用一次。',
+    trash: '删除的主机保留 30 天。恢复后会生成新的主机记录，需重新配置本机凭据和连接路线。',
     history: '保留最近 50 个配置版本。恢复主机、分组和片段；个人偏好、收藏、本机私钥路径与信任不随版本回退。',
     devices: '撤销会立即阻止该设备的原登录授权访问工作区。在线桌面端会在下一次请求或 30 秒检查时退出并关闭连接。',
     activity: '当前账号上报的连接与安全事件，服务端保留 7 天。消息原文、异常、路径、密码和终端内容不会上传。可在账号设置暂停日志同步。',
@@ -131,7 +142,7 @@ document.addEventListener('click', async event => {
         if (await confirmAction(t('导入工作区？'), t('将合并文件中的配置。相同标识存在不同内容时会拒绝导入，请先导出备份。'))) { refreshWorkspace(await request('importWorkspace')); await refreshWorkspaceSynchronization(); }
         break;
       case 'retry': case 'discard':
-        if (await confirmAction(t(action === 'retry' ? '重试待同步修改？' : '放弃待同步修改？'), t(action === 'retry' ? '会读取最新配置，再将本机待同步操作应用到最新版本。请先导出草稿留存。' : '会移除尚未确认的本机操作并读取服务端最新配置；已经提交的操作不会回退。请先导出草稿留存。'))) { refreshWorkspace(await request(action === 'retry' ? 'retryPendingChanges' : 'discardPendingChanges')); await refreshWorkspaceSynchronization(); }
+        if (await confirmAction(t(action === 'retry' ? '重试待同步修改？' : '放弃待同步修改？'), t(action === 'retry' ? '将按原版本重试。如有其他设备的修改，会暂停同步并提示对比。' : '会移除尚未确认的本机操作并读取服务端最新配置；已经提交的操作不会回退。请先导出草稿留存。'))) { refreshWorkspace(await request(action === 'retry' ? 'retryPendingChanges' : 'discardPendingChanges')); await refreshWorkspaceSynchronization(); }
         break;
       case 'select': await switchWorkspace(id); break;
       case 'create': collabTextEditor('新建共享工作区', '工作区名称', async name => { const item = await adminRequest('workspace.create', { name }); await reloadCollaboration(); toast('共享工作区已创建，请点击切换使用。'); }); break;
@@ -155,13 +166,20 @@ document.addEventListener('click', async event => {
       case 'removeMember': case 'transfer':
         if (await confirmAction(t(action === 'transfer' ? '转让所有权？' : '移除此成员？'), t(action === 'transfer' ? '该成员将成为唯一所有者，你将成为管理员。只有新所有者可以再次转让或删除工作区。' : '该成员将无法访问工作区，在线连接会在下一次检查时关闭。'))) { await adminRequest(action === 'transfer' ? 'workspace.transfer' : 'workspace.removeMember', { id }); await refreshWorkspaceSynchronization(); await reloadCollaboration(); }
         break;
-      case 'history': {
-        const revision = Number(button.dataset.revision);
-        const item = await adminRequest('workspace.historyItem', { revision });
-        openEditor(editorHeader(`${t('历史版本')} ${revision}`, t('恢复前建议导出当前草稿。恢复会生成一个新版本。'), 'WORKSPACE HISTORY') + `<div class="form-grid"><div class="field full"><textarea readonly rows="12" aria-label="${escapeHtml(t('版本内容'))}">${escapeHtml(JSON.stringify(item, null, 2))}</textarea></div></div>${workspaceSyncState.context?.canWrite ? editorFooter(t('恢复此版本')) : `<div class="dialog-footer"><button type="button" class="secondary-button" data-action="closeEditor">${escapeHtml(t('关闭'))}</button></div>`}`, async () => {
-          if (!await confirmAction(t('恢复此版本？'), t('将用选定版本替换主机、分组和命令片段。个人偏好与本机信任保留。'))) return;
-          await adminRequest('workspace.restore', { revision, expectedRevision: workspaceSyncState.revision }); await refreshWorkspaceSynchronization(); await reloadCollaboration();
-        }); break;
+      case 'history': await reviewHistory(Number(button.dataset.revision)); break;
+      case 'conflicts': await reviewPendingChanges(); break;
+      case 'restoreHost': {
+        const item = collaborationData?.find(entry => entry.id === id);
+        const expectedRevision = workspaceSyncState.revision;
+        const generation = authenticationGeneration;
+        if (!item || !await confirmAction(t('恢复主机？'), t('恢复「{0}」后需重新配置本机凭据和连接路线。', item.name)) || generation !== authenticationGeneration) break;
+        await adminRequest('hostTrash.restore', { id, expectedRevision });
+        if (generation !== authenticationGeneration) break;
+        if (collaborationData?.length === 1) remoteLogOffset = Math.max(0, remoteLogOffset - 50);
+        await refreshWorkspaceSynchronization();
+        await reloadCollaboration();
+        toast('已从回收站恢复主机。');
+        break;
       }
       case 'deviceRename': collabTextEditor('重命名设备', '设备名称', async name => { await adminRequest('device.rename', { id, name }); await reloadCollaboration(); }, button.dataset.name, 80); break;
       case 'deviceRevoke': if (await confirmAction(t('撤销此设备？'), t('该设备的原登录授权将无法访问工作区，在线客户端随后会退出。重新使用需要再次登录。'))) { await adminRequest('device.revoke', { id }); await reloadCollaboration(); } break;

@@ -21,18 +21,12 @@ public sealed partial class SftpSession
         var entries = 1;
         int files = 0, done = 0;
         long total = 0, bytes = 0;
-        var tree = new FolderItem(Path.GetFileName(root.Local));
         progress(0, 0, 0, 0);
-        if (upload)
-        {
-            await ValidateRemoteParentAsync(root.Remote, token).ConfigureAwait(false);
-            if (client.Exists(root.Remote)) throw new IOException(FolderConflict);
-        }
-        else
-        {
-            browser.Validate(Path.GetDirectoryName(root.Local)!);
-            if (Path.Exists(root.Local)) throw new IOException(FolderConflict);
-        }
+        await ValidateRemoteParentAsync(root.Remote, token).ConfigureAwait(false);
+        if (!upload) browser.Validate(Path.GetDirectoryName(root.Local)!);
+        await PrepareDestinationAsync(root, token).ConfigureAwait(false);
+        if (root.Skipped) return false;
+        var tree = new FolderItem(Path.GetFileName(root.Local));
 
         // 先扫描整个源，再创建目标。遇到非法名称、链接、数量或深度超限时没有任何写入。
         await ScanAsync(tree, root.Local, root.Remote, 1).ConfigureAwait(false);
@@ -124,8 +118,15 @@ public sealed partial class SftpSession
                 }
                 // 文件夹不保留断点。只提交已完成验证的文件，失败时不能递归删除用户可能刚刚写入的内容。
                 var state = new SftpTransfer(upload, childLocal, childRemote, false);
-                await TransferFileAsync(state, (current, _) => progress(bytes + current, total, done, files),
-                    cancellation, () => browser.Validate(upload ? childLocal : local), token, stamp).ConfigureAwait(false);
+                try
+                {
+                    await TransferFileAsync(state, (current, _) =>
+                    {
+                        root.Verifying = state.Verifying;
+                        progress(bytes + current, total, done, files);
+                    }, cancellation, () => browser.Validate(upload ? childLocal : local), token, stamp).ConfigureAwait(false);
+                }
+                finally { root.Verifying = false; }
                 bytes += stamp.Length;
                 progress(bytes, total, ++done, files);
             }

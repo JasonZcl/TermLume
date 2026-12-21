@@ -75,6 +75,9 @@ function renderAuthentication() {
 }
 
 function lockWorkspace() {
+  closeProfileSync();
+  resetWorkspaceReview();
+  resetSnippetFilters();
   authenticationGeneration++;
   resetCollaboration();
   $('#workspace-sync-notice')?.classList.add('hidden');

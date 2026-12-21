@@ -97,7 +97,7 @@ function paletteEntries() {
   }
   for (const snippet of workspace.snippets) {
     const snapshot = {...snippet};
-    add('snippets', 'code', terminalActionLabel(snapshot.name), terminalActionLabel(snapshot.command.slice(0, 150)), () => {
+    add('snippets', 'code', terminalActionLabel([snapshot.group, snapshot.name].filter(Boolean).join(' · ')), terminalActionLabel(snapshot.command.slice(0, 150)), () => {
       const current = workspace.snippets.find(item => item.id === snapshot.id);
       if (!current || current.command !== snapshot.command) throw new Error('片段已变化，请重新选择。');
       openSnippetLauncher(snapshot);

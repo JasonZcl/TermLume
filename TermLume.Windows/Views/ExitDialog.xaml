@@ -61,7 +61,7 @@
                     <StackPanel Grid.Column="2"><TextBlock x:Name="TransferCount" FontSize="23" FontWeight="SemiBold" Foreground="#F0C18A" /><TextBlock Text="{local:Translate '文件传输'}" Foreground="#9995B0" FontSize="11" Margin="0,5,0,0" /></StackPanel>
                 </Grid>
             </Border>
-            <TextBlock Text="{local:Translate '退出将断开全部连接并取消传输，远端任务可能被终止。主机配置和已保存的片段会保留。'}"
+            <TextBlock Text="{local:Translate '退出会断开连接，远端任务可能终止。普通文件将尝试保留断点，其他传输会取消。'}"
                        Foreground="#B9B2C9" FontSize="11" LineHeight="20" TextWrapping="Wrap" Margin="0,0,0,24" />
             <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>

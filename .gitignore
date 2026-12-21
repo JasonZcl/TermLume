@@ -18,6 +18,9 @@
 *.local.json
 terminal-layout.json
 sftp-places.json
+sftp-checkpoints.bin
+sftp-checkpoints.bin.*.tmp
+forwarding-templates.json
 *.dump
 *.dump.json
 *.pfx

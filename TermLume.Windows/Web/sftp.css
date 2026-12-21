@@ -15,7 +15,8 @@
 .sftp-connection-state.online { color: #93d6bc; }
 #sftp-retry { display: flex; align-items: center; justify-content: space-between; margin: -8px 0 16px; padding: 5px 12px; color: #edc58b; background: #edc58b0c; border-radius: 8px; font-size: 12px; }
 .sftp-job [data-action="sftpRetryJob"] { flex-shrink: 0; }
-.sftp-job-actions { display: flex; align-items: center; gap: 7px; }
+.sftp-job-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 5px; max-width: 58%; }
+.sftp-job-actions .subtle-button { font-size: 11px; padding: 7px 9px; }
 .sftp-job-actions [data-action="sftpResumeJob"] { color: var(--accent); background: #9285f21c; }
 .sftp-checkpoint-note { margin: 0; padding: 10px 16px; line-height: 1.6; color: #c5c1e1; font-size: 11px; background: #9285f20e; }
 .sftp-connection-state.online .status-dot { background: #93d6bc; box-shadow: 0 0 10px #93d6bc20; }
@@ -77,8 +78,19 @@
 .sftp-empty .secondary-button { padding: 8px 13px; font-size: 11px; }
 .sftp-list-empty { display: grid; place-items: center; height: 100%; color: var(--muted); font-size: 12px; }
 .sftp-error { font-size: 11px; color: #e4a3a6; background: #d76b7210; margin: 0 12px 10px; padding: 9px; border-radius: 6px; overflow-wrap: anywhere; }
-.sftp-safety-note { display: flex; align-items: center; gap: 6px; font-size: 10px; color: #828299; margin: 13px 1px 20px; line-height: 1.6; }
+.sftp-safety-note { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 11px; color: var(--muted); margin: 13px 1px 20px; line-height: 1.6; }
+.sftp-safety-note :is(span,label) { display: flex; gap: 6px; align-items: center; }
+.sftp-safety-note label { margin-left: auto; }
+.sftp-safety-note select { font: inherit; color: var(--text); background: var(--panel); border: 1px solid #ffffff20; border-radius: 6px; padding: 4px 6px; }
 .sftp-safety-note .icon { width: 12px; height: 12px; flex-shrink: 0; }
+#sftp-conflict .dialog-heading p { line-height: 1.6; }
+#sftp-conflict .dialog-footer { flex-wrap: wrap; }
+#sftp-conflict ul { list-style: none; margin: 0; padding: 0; max-height: 34vh; overflow: auto; }
+#sftp-conflict :is(li,.sftp-conflict-path) { display: flex; align-items: center; gap: 8px; padding: 9px 12px; font-size: 12px; }
+#sftp-conflict .sftp-conflict-path { background: #9285f21c; color: var(--accent); border-radius: 7px; }
+#sftp-conflict li { border-bottom: 1px solid #ffffff0a; }
+#sftp-conflict bdi { overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
+#sftp-conflict .icon { flex-shrink: 0; width: 16px; height: 16px; }
 .sftp-transfers { border: 1px solid #ffffff0b; border-radius: 11px; background: #24243699; overflow: hidden; }
 .sftp-transfers > header { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid #ffffff08; }
 .sftp-transfers > header > div { display: flex; align-items: center; gap: 9px; }
@@ -95,10 +107,15 @@
 .sftp-job-icon .icon { width: 16px; }
 .sftp-job-icon.completed { color: #93d6bc; }
 .sftp-job-icon.failed { color: #e8a1a1; }
+.sftp-job-icon.paused { color: #edc58b; }
+.sftp-job-icon.skipped { color: var(--muted); }
 .sftp-job-details { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 .sftp-job-details strong { font-size: 11px; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .sftp-job-status { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; color: #aaaac1; font-size: 11px; font-variant-numeric: tabular-nums; }
 .sftp-job-status progress { flex-basis: 100%; max-width: 520px; }
+.sftp-verified { color: #93d6bc; min-width: 0; }
+.sftp-verified summary { cursor: pointer; }
+.sftp-verified code { display: block; margin-top: 5px; color: var(--text); user-select: all; overflow-wrap: anywhere; }
 .sftp-rate { color: #a5d8c3; }
 .sftp-rate:empty { display: none; }
 .sftp-job-error { width: 100%; }

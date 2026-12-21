@@ -1,0 +1,14 @@
+[Unit]
+Description=Create a checked TermLume PostgreSQL backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/python3 /usr/local/libexec/termlume/database_backup.py backup --container postgres --keep 7
+TimeoutStartSec=2h
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+NoNewPrivileges=true

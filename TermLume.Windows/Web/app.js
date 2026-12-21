@@ -119,7 +119,7 @@ document.addEventListener('click', async event => {
       case 'editHost': if (host) openHostEditor(host); break;
       case 'route': if (host) openRouteEditor(host); break;
       case 'deleteHost':
-        if (host && await confirmAction(t('删除主机？'), msg`将从工作空间移除「${host.name}」。已打开的会话不会断开。`)) { refreshWorkspace(await request('deleteHost', { id })); toast('主机已删除'); }
+        if (host && await confirmAction(t('删除主机？'), msg`将从工作区移除「${host.name}」。同步后可在主机回收站恢复，保留 30 天。已打开的会话不会断开。`)) { refreshWorkspace(await request('deleteHost', { id })); toast('主机已删除'); }
         break;
       case 'favorite': refreshWorkspace(await request('favorite', { id })); break;
       case 'grid': case 'list': listView = action === 'list'; renderPage(); break;
@@ -832,12 +832,28 @@ function openHostEditor(initial = {}, group = currentGroup) {
 }
 
 function renderSnippets() {
-  $('#page').innerHTML = heading('LESS TYPING, MORE DOING', t('命令片段'), t('在终端侧栏快速查找片段，选择目标会话后填入或确认执行。'), ui`<button class="primary-button" data-action="newSnippet">${icon('plus')}新建片段</button>`) + (workspace.snippets.length ? `<div class="snippet-grid">${workspace.snippets.map(snippet => ui`<article class="snippet-card"><div class="snippet-heading">${icon('code')}<span>${escapeHtml(snippet.name)}</span><div class="host-actions"><button class="icon-button" data-action="editSnippet" data-id="${escapeHtml(snippet.id)}" title="编辑片段" aria-label="编辑片段">${icon('edit')}</button><button class="icon-button" data-action="deleteSnippet" data-id="${escapeHtml(snippet.id)}" title="删除片段" aria-label="删除片段">${icon('trash')}</button></div></div><pre>${escapeHtml(snippet.command)}</pre><div class="snippet-footer"><button class="subtle-button" data-action="copySnippet" data-id="${escapeHtml(snippet.id)}">${icon('copy')}复制</button><button class="connect-button" data-action="useSnippet" data-id="${escapeHtml(snippet.id)}">使用片段${icon('arrow')}</button></div></article>`).join('')}</div>` : ui`<div class="no-results">${icon('code')}<br>把重复的敲击，变成一个片段。<br><button class="subtle-button" data-action="newSnippet">创建你的第一个命令片段 ${icon('plus')}</button></div>`) + uiHtml('<p class="settings-note">片段会同步到工作区，并以明文缓存在本机。请勿保存密码、令牌或私钥。</p>');
+  const groups = snippetGroups();
+  if (!groups.includes(snippetGroup)) snippetGroup = null;
+  const options = groups.map((name, index) => `<option value="${index}" ${name === snippetGroup ? 'selected' : ''}>${escapeHtml(name || t('未分组'))}</option>`).join('');
+  const filter = groups.length > 1 ? ui`<select id="snippet-filter" aria-label="片段分组"><option value="-1">全部分组</option>${options}</select>` : '';
+  const snippets = workspace.snippets.filter(item => snippetGroup === null || (item.group || '') === snippetGroup);
+  $('#page').innerHTML = heading('LESS TYPING, MORE DOING', t('命令片段'), t('在终端侧栏快速查找片段，选择目标会话后填入或确认执行。'), ui`<button class="primary-button" data-action="newSnippet">${icon('plus')}新建片段</button>`) + (workspace.snippets.length ? `${filter}<div class="snippet-grid">${snippets.map(snippet => ui`<article class="snippet-card"><div class="snippet-heading">${icon('code')}<span>${escapeHtml(snippet.name)}${snippetBadge(snippet)}</span><div class="host-actions"><button class="icon-button" data-action="editSnippet" data-id="${escapeHtml(snippet.id)}" title="编辑片段" aria-label="编辑片段">${icon('edit')}</button><button class="icon-button" data-action="deleteSnippet" data-id="${escapeHtml(snippet.id)}" title="删除片段" aria-label="删除片段">${icon('trash')}</button></div></div><pre>${escapeHtml(snippet.command)}</pre><div class="snippet-footer"><button class="subtle-button" data-action="copySnippet" data-id="${escapeHtml(snippet.id)}">${icon('copy')}复制</button><button class="connect-button" data-action="useSnippet" data-id="${escapeHtml(snippet.id)}">使用片段${icon('arrow')}</button></div></article>`).join('')}</div>` : ui`<div class="no-results">${icon('code')}<br>把重复的敲击，变成一个片段。<br><button class="subtle-button" data-action="newSnippet">创建你的第一个命令片段 ${icon('plus')}</button></div>`) + uiHtml('<p class="settings-note">片段会同步到工作区，并以明文缓存在本机。请勿保存密码、令牌或私钥。</p>');
+  $('#snippet-filter')?.addEventListener('change', event => {
+    snippetGroup = groups[Number(event.target.value)] ?? null;
+    renderSnippets();
+    $('#snippet-filter')?.focus();
+  });
 }
 
 function openSnippetEditor(snippet = {}) {
-  openEditor(editorHeader(snippet.id ? t('编辑片段') : t('新建命令片段'), t('保存后，工作区成员可查看片段。请勿写入密码、令牌或私钥。'), 'COMMAND SNIPPET') + ui`<div class="form-grid"><div class="field full"><label for="snippet-name">名称</label><input id="snippet-name" name="name" required maxlength="100" value="${escapeHtml(snippet.name)}" placeholder="例如：查看磁盘空间" autofocus></div><div class="field full"><label for="snippet-command">命令</label><textarea class="command-textarea" id="snippet-command" name="command" required maxlength="20000" spellcheck="false" placeholder="df -h">${escapeHtml(snippet.command)}</textarea></div></div>${editorFooter(t('保存片段'))}`, async form => {
-    refreshWorkspace(await request('saveSnippet', { ...snippet, ...Object.fromEntries(new FormData(form)) }));
+  openEditor(editorHeader(snippet.id ? t('编辑片段') : t('新建命令片段'), t('保存后，工作区成员可查看片段。请勿写入密码、令牌或私钥。'), 'COMMAND SNIPPET') + ui`<div class="form-grid"><div class="field full"><label for="snippet-name">名称</label><input id="snippet-name" name="name" required maxlength="100" value="${escapeHtml(snippet.name)}" placeholder="例如：查看磁盘空间" autofocus></div><div class="field full"><label for="snippet-group">片段分组</label><input id="snippet-group" name="group" maxlength="80" list="snippet-groups" value="${escapeHtml(snippet.group ?? snippetGroup ?? '')}" placeholder="选择或输入分组，可留空"><datalist id="snippet-groups">${snippetGroups().filter(Boolean).map(name => `<option value="${escapeHtml(name)}"></option>`).join('')}</datalist></div><div class="field full"><label for="snippet-command">命令</label><textarea class="command-textarea" id="snippet-command" name="command" required maxlength="20000" spellcheck="false" placeholder="df -h">${escapeHtml(snippet.command)}</textarea><small>用 {{var:path}} 插入变量，使用片段时再填写。最多 12 个不同变量。</small></div></div>${editorFooter(t('保存片段'))}`, async form => {
+    const draft = { ...snippet, ...Object.fromEntries(new FormData(form)) };
+    snippetVariables(draft.command);
+    draft.group = draft.group.trim();
+    if (!draft.group && !snippet.group) delete draft.group;
+    const updated = await request('saveSnippet', draft);
+    if (snippetGroup !== null) snippetGroup = draft.group || '';
+    refreshWorkspace(updated);
     toast('命令片段已保存');
   });
 }

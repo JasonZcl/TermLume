@@ -40,14 +40,14 @@
 python tools/build_production_bundle.py
 ```
 
-用 SFTP 把 `artifacts/TermLume-0.9.0-api-production.tar.gz` 和同名的 `.tar.gz.sha256` 上传到 SSH 用户的主目录。**服务器**执行下方命令。示例解压目录已存在时，把第一行改成一个新目录。
+用 SFTP 把 `artifacts/TermLume-0.10.0-api-production.tar.gz` 和同名的 `.tar.gz.sha256` 上传到 SSH 用户的主目录。**服务器**执行下方命令。示例解压目录已存在时，把第一行改成一个新目录。
 
 ```bash
-release_dir="$HOME/termlume-release-0.9.0"
+release_dir="$HOME/termlume-release-0.10.0"
 cd "$HOME" &&
-sha256sum -c TermLume-0.9.0-api-production.tar.gz.sha256 &&
+sha256sum -c TermLume-0.10.0-api-production.tar.gz.sha256 &&
 mkdir "$release_dir" &&
-tar -xzf TermLume-0.9.0-api-production.tar.gz -C "$release_dir" &&
+tar -xzf TermLume-0.10.0-api-production.tar.gz -C "$release_dir" &&
 cd "$release_dir"
 ```
 
@@ -108,7 +108,9 @@ termlume_compose ps
 curl -fsS http://127.0.0.1:18741/healthz
 ```
 
-成功时服务器本机会返回 `{"status":"ok","version":"0.9.0","framework":"ABP"}`。
+成功时服务器本机会返回 `{"status":"ok","version":"0.10.0","framework":"ABP"}`。
+
+首次部署完成后请按 [数据库自动备份与恢复演练](database-backup.md) 创建专用备份账号并启用定时器。仅启动 API 不会启用备份。
 
 ### 6. 把 TermLume 接到现有 Nginx
 
@@ -183,23 +185,23 @@ curl.exe -fsS -m 10 https://termlume.leisora.icu/healthz
 
 ### 最后在桌面端登录
 
-首次使用 Windows 桌面端时，在你的电脑运行 `artifacts/TermLume-0.14.0-win-x64-Setup.exe` 安装。打开 TermLume，点击 **使用浏览器登录**，完成 IAM 授权。进入工作区后保存一条测试配置，退出程序并重开，确认可以恢复登录且能看到该配置。团队工作区另用管理员和只读成员验证权限。
+首次使用 Windows 桌面端时，在你的电脑运行 `artifacts/TermLume-0.15.0-win-x64-Setup.exe` 安装。打开 TermLume，点击 **使用浏览器登录**，完成 IAM 授权。进入工作区后保存一条测试配置，退出程序并重开，确认可以恢复登录且能看到该配置。团队工作区另用管理员和只读成员验证权限。
 
-## 只发布桌面客户端
+## 发布桌面客户端
 
-如果工作区 API 已正常运行，升级到桌面端 0.14.0 可以跳过服务器部署。直接分发安装包和同名的 `.sha256` 文件即可。0.9.x 用户需手动安装一次。
+**先核对工作区 API 为 0.10.0，迁移记录包含 006。** 仍在使用 API 0.9.0 时，先按下方「升级」操作。完成服务器验收后，分发安装包和同名的 `.sha256` 文件。0.9.x 用户需手动安装一次。
 
 若要让 0.10.0 及后续客户端发现新版本，请到 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 发布正式版。
 
-1. 准备与客户端版本一致的标签，例如 `v0.14.0`。填写简短的发布说明，客户端按纯文本显示。
-2. 附上 `TermLume-0.14.0-win-x64-Setup.exe` 和同名的 `.exe.sha256` 文件。发布 macOS 版本时，按实际架构附上 `TermLume-0.14.0-macOS-arm64.dmg` 或 `TermLume-0.14.0-macOS-x64.dmg`，也支持同名 ZIP。每次发布都要同步替换标签和文件名里的版本号。
+1. 准备与客户端版本一致的标签，例如 `v0.15.0`。填写简短的发布说明，客户端按纯文本显示。
+2. 附上 `TermLume-0.15.0-win-x64-Setup.exe` 和同名的 `.exe.sha256` 文件。发布 macOS 版本时，按实际架构附上 `TermLume-0.15.0-macOS-arm64.dmg` 或 `TermLume-0.15.0-macOS-x64.dmg`，也支持同名 ZIP。每次发布都要同步替换标签和文件名里的版本号。
 3. 确认附件已上传完成并公开发布。草稿、预发布版以及缺少当前平台安装包的版本不会触发提示。只有高于当前客户端版本的正式版才会提示下载。
 
 客户端直接查询 GitHub，不需要在 Nginx、工作区 API 或 PostgreSQL 中新增更新服务。可在「设置 → 关于 → 检查更新」验证。
 
 ## 已经部署过，怎样核对服务器版本
 
-桌面端 0.14.0 兼容现有 0.9.0 工作区 API。这次桌面升级无需执行建库、迁移或重启服务。`/healthz` 返回的版本号不能说明服务器已装齐此前的依赖补丁和数据库迁移。
+桌面端 0.15.0 的片段分组、个人设置同步和回收站需要工作区 API 0.10.0 和数据库迁移 006。`/healthz` 返回的版本号不能说明服务器已装齐此前的依赖补丁和数据库迁移。
 
 要核对现有实例，在**服务器**执行以下只读命令。示例沿用第 4 步的 PostgreSQL 容器名和管理员账号。若启用了数据库密码验证，按提示输入，密码不要写在命令里。
 
@@ -214,15 +216,69 @@ sudo docker exec -it postgres psql -X -U postgres -d termlume \
   -c 'SELECT version, applied_at FROM public.termlume_migrations ORDER BY version;'
 ```
 
-当前仓库使用 .NET 和 ASP.NET Core `11.0.1`、`Microsoft.Bcl.Cryptography/11.0.1`，迁移记录应包含 `001` 到 `005_transfer_owner_guard.sql`。若容器 ID 为空或有多行，先用 `sudo docker ps` 确认在运行的 API 容器，再将命令中的 `"$api_id"` 替换为该容器名。若依赖比上述版本旧或缺少迁移，请用当前源码重新生成生产包，按下节升级。不要手动改迁移记录。
+当前仓库使用 .NET 和 ASP.NET Core `11.0.1`、`Microsoft.Bcl.Cryptography/11.0.1`，迁移记录应包含 `001` 到 `006_workspace_tools.sql`。若容器 ID 为空或有多行，先用 `sudo docker ps` 确认在运行的 API 容器，再将命令中的 `"$api_id"` 替换为该容器名。若依赖比上述版本旧或缺少迁移，请用当前源码重新生成生产包，按下节升级。不要手动改迁移记录。
 
 ## 升级
 
-1. 备份 `termlume` 数据库及相关角色信息和 `/etc/termlume`。保留旧发布目录和旧 API 镜像。新版沿用同一镜像标签时，先给旧镜像加独立标签。
-2. 按第 3 步将新包解压到新目录，沿用原数据库、`/etc/termlume` 配置和 `termlume-production` 项目名。从第 5 步构建、迁移和启动，迁移程序会应用尚未执行的迁移。
-3. 重新验收。续期证书时执行 `sudo nginx -t && sudo systemctl reload nginx`，再检查 HTTPS。
+从工作区 API 0.9.0 升级到 0.10.0 时，沿用服务器上的 PostgreSQL、`/etc/termlume`、IAM 和 Nginx。**跳过首次部署的第 4 步**，不要再初始化数据库、创建应用账号或改密码。安排一个短暂停写窗口，提醒成员先同步或导出离线草稿。
 
-回退前确认旧镜像兼容当前数据库结构。需要恢复数据库时，先在隔离环境用对应版本验证备份。
+### 第一步　准备新包和回退资料
+
+按上面第 3 步上传、校验并解压到一个新目录。保留旧发布目录、旧 API 镜像，并安全备份 `/etc/termlume` 和数据库角色。下面命令都在**服务器的新解压目录**执行。
+
+```bash
+cd "$HOME/termlume-release-0.10.0" &&
+sudo test -s /etc/termlume/compose.env &&
+sudo test -s /etc/termlume/api-settings.local.json &&
+sudo test -s /etc/termlume/migration-settings.local.json &&
+test -s TermLume.Api/Migrations/006_workspace_tools.sql &&
+echo 'OK'
+```
+
+看到 `OK` 再继续。先构建镜像，此时旧 API 仍可使用。SSH 重连后请重新进入新目录并定义下面的函数。
+
+```bash
+termlume_compose() {
+  sudo docker compose -p termlume-production \
+    --env-file /etc/termlume/compose.env \
+    -f docker/compose.production.yml "$@"
+}
+termlume_compose config --quiet &&
+termlume_compose build --pull workspace-api
+```
+
+### 第二步　停止旧 API，备份并验证现有数据
+
+第一次使用随包备份工具时，先按照 [备份指南](database-backup.md) 第 1、2 步安装工具和创建专用备份账号。已有定时器时避开正在执行的任务。已有经过验证的整库备份流程也可沿用。下列命令仅停止 TermLume 工作区 API，IAM、Nginx 和 PostgreSQL 继续运行。
+
+```bash
+termlume_compose stop workspace-api &&
+sudo systemctl daemon-reload &&
+sudo systemctl start termlume-backup.service &&
+sudo /usr/bin/python3 /usr/local/libexec/termlume/database_backup.py status &&
+sudo /usr/bin/python3 /usr/local/libexec/termlume/database_backup.py drill
+```
+
+记下备份目录并另存到受保护的位置，避免日常轮换覆盖。确认看到 `SHA256 OK` 和 `restore, migrations, tables, role and cleanup OK`。如果此处失败，不要执行迁移。可运行 `termlume_compose start workspace-api` 恢复仍未替换的旧容器，排除备份问题后再安排升级。
+
+### 第三步　迁移并启动新 API
+
+```bash
+termlume_compose --profile migration run --rm migrate &&
+termlume_compose up -d --no-build --wait --wait-timeout 90 workspace-api &&
+termlume_compose ps &&
+curl -fsS https://termlume.leisora.icu/healthz
+```
+
+应看到迁移成功，容器为 `healthy`，响应版本为 `0.10.0`。按上节查迁移清单，最后一项应以 `006_workspace_tools.sql` 结尾。该迁移给原有片段添加空分组，创建回收站和个人设置表。升级前已删除的主机不会自动进入回收站，可查看历史版本。
+
+### 第四步　验证客户端再发布
+
+1. 按「验收」检查匿名请求返回 401，原账号登录可看到原主机和片段。
+2. 用专门的测试主机验证删除、恢复和历史差异。用第二台设备对比个人配置，确认只有主动应用才改变连接方式。
+3. 再做一次备份和演练。按 [备份指南](database-backup.md) 第 4、5 步确认定时器已启用，最后分发桌面版 0.15.0。
+
+迁移或启动失败时保留日志和现有数据，停止发布客户端。在新目录运行 `termlume_compose logs --tail 100 workspace-api` 查看启动错误。不要改写迁移清单。迁移后如需回退，在隔离实例用升级前备份和旧版镜像核对数据，确认回退窗口内的新增数据已妥善处理后再切换。恢复演练命令只操作临时容器。
 
 ## 排障
 
@@ -283,7 +339,7 @@ API 报无法读取配置时，检查 `/etc/termlume` 由 root 持有、权限 `
 ### 自定义端口或重打包桌面端
 
 - 默认回环端口 `18741` 已被占用时，首次初始化加上 `--api-port` 和空闲端口，并在 Nginx 上游和本机健康检查中使用同一个端口。已部署的实例同步修改 `/etc/termlume/compose.env` 的 `TERMLUME_API_PORT` 与 Nginx 上游，再启动 API 并重载 Nginx。
-- 使用自有域名时，更新 IAM 的 issuer、TermLume 初始化命令和 Nginx 站点，并在完整仓库的 `aegis-iam.json`、`workspace-api.json` 填写对应的正式 HTTPS 地址。Windows 用 `powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Build-Installer.ps1` 生成 `artifacts/TermLume-0.14.0-win-x64-Setup.exe`，macOS 按完整仓库的 `desktop/README.md` 分架构构建。
+- 使用自有域名时，更新 IAM 的 issuer、TermLume 初始化命令和 Nginx 站点，并在完整仓库的 `aegis-iam.json`、`workspace-api.json` 填写对应的正式 HTTPS 地址。Windows 用 `powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Build-Installer.ps1` 生成 `artifacts/TermLume-0.15.0-win-x64-Setup.exe`，macOS 按完整仓库的 `desktop/README.md` 分架构构建。
 
 ### 文件和运维命令
 

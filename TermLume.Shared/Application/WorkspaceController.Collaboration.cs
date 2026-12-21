@@ -10,7 +10,7 @@ public sealed partial class WorkspaceController
     {
         var action = payload.GetProperty("action").GetString() ?? "";
         var arguments = payload.TryGetProperty("arguments", out var value) ? value : JsonSerializer.SerializeToElement(new { });
-        var allowed = new HashSet<string>(["capabilities", "workspace.list", "workspace.create", "workspace.rename", "workspace.delete", "workspace.invite", "workspace.invites", "workspace.revokeInvite", "workspace.join", "workspace.members", "workspace.memberRole", "workspace.removeMember", "workspace.leave", "workspace.transfer", "workspace.history", "workspace.historyItem", "workspace.restore", "device.list", "device.rename", "device.revoke", "trust.list", "trust.publish", "trust.remove", "activity.list", "activity.clear", "audit.list", "activity.settings"], StringComparer.Ordinal);
+        var allowed = new HashSet<string>(["capabilities", "workspace.list", "workspace.create", "workspace.rename", "workspace.delete", "workspace.invite", "workspace.invites", "workspace.revokeInvite", "workspace.join", "workspace.members", "workspace.memberRole", "workspace.removeMember", "workspace.leave", "workspace.transfer", "workspace.history", "workspace.historyItem", "hostTrash.list", "hostTrash.restore", "workspace.restore", "device.list", "device.rename", "device.revoke", "trust.list", "trust.publish", "trust.remove", "activity.list", "activity.clear", "audit.list", "activity.settings"], StringComparer.Ordinal);
         if (!allowed.Contains(action)) throw new InvalidDataException("不支持的工作区管理操作。");
         await workspaceGate.WaitAsync(accountCancellation.Token);
         try
@@ -22,7 +22,8 @@ public sealed partial class WorkspaceController
                 File.WriteAllText(Path.Combine(store.DirectoryPath, "activity-sync-enabled.json"), JsonSerializer.Serialize(enabled));
                 return new { enabled };
             }
-            if (outbox!.Pending.Count > 0 && action is "workspace.restore" or "workspace.delete" or "workspace.leave" or "workspace.transfer")
+            if (action is "hostTrash.list" or "hostTrash.restore" && workspaceContext is { CanWrite: false }) throw new WorkspacePermissionException();
+            if (outbox!.Pending.Count > 0 && action is "hostTrash.restore" or "workspace.restore" or "workspace.delete" or "workspace.leave" or "workspace.transfer")
                 throw new InvalidOperationException("请先处理待同步修改，再执行此操作。");
             if (action == "trust.publish")
             {
@@ -32,9 +33,11 @@ public sealed partial class WorkspaceController
             }
             var result = await Administration.ExecuteAsync(action, arguments, accountCancellation.Token);
             RequireAuthenticationGeneration(generation);
-            if (action == "workspace.restore")
+            if (action is "workspace.restore" or "hostTrash.restore")
             {
-                var snapshot = result.Deserialize<WorkspaceSnapshot>(WorkspaceStore.JsonOptions)!;
+                var snapshot = action == "hostTrash.restore"
+                    ? await synchronization.ReadAsync(accountCancellation.Token)
+                    : result.Deserialize<WorkspaceSnapshot>(WorkspaceStore.JsonOptions)!;
                 WorkspaceChanges.Validate(snapshot.Workspace, OperatingSystem.IsMacOS());
                 CommitSnapshot(snapshot, workspace, generation);
                 host.Send(new { type = "workspaceChanged", workspace });

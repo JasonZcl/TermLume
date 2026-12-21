@@ -21,7 +21,20 @@ public sealed partial class WorkspaceRepository
         object result;
         switch (action)
         {
-            case "capabilities": result = new { version = TermLumeApiModule.ApiVersion, collaboration = true, offlineOperations = true }; break;
+            case "capabilities": result = new
+            {
+                version = TermLumeApiModule.ApiVersion, collaboration = true, offlineOperations = true,
+                hostTrash = true, snippetGroups = true, personalSettings = true
+            }; break;
+            case "hostTrash.list":
+                RequireWrite(session);
+                result = await ListDeletedHosts(session, Number("offset"), Number("limit", 500), token); break;
+            case "hostTrash.restore":
+                RequireWrite(session);
+                result = await RestoreHost(session, Id(), Number("expectedRevision", -1), platform, token); break;
+            case "personal.read":
+            case "personal.save":
+                result = await PersonalSettingsAsync(session, action == "personal.save", payload, token); break;
             case "workspace.list":
             {
                 var list = new List<WorkspaceDescriptor>();

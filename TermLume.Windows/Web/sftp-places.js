@@ -95,7 +95,7 @@ function renderSftpPlaces() {
   const focus = dialog.querySelector(':focus')?.dataset.placeAction;
   dialog.innerHTML = ui`<div class="dialog-heading">
       <div><h2 id="sftp-places-title">${t(scope.side === 'local' ? '本地目录' : '远端目录')}</h2>
-      <p>${t(scope.side === 'local' ? '仅保存在本机当前工作区。' : '仅保存在本机当前工作区，按主机和远端账号区分。')}</p></div>
+      <p>${t(scope.side === 'local' ? '仅保存在本机当前工作区。' : '按主机和远端账号区分。可在连接设置中手动同步收藏，最近目录留在本机。')}</p></div>
       <button class="icon-button" data-place-action="close" aria-label="关闭">${icon('close')}</button>
     </div>
     ${path ? `<div class="sftp-place-current">${icon('folder')}<bdi title="${escapeHtml(path)}">${escapeHtml(path)}</bdi>

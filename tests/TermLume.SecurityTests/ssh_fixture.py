@@ -33,7 +33,7 @@ transports = []
 
 
 class InterruptibleHandle(paramiko.SFTPHandle):
-    """仅供回环续传测试在已写入一部分后断开真实 SSH 连接或等待取消。"""
+    """只在 --resume 回环测试中模拟中断、等待用户操作及一次性的同长度内容错误。"""
 
     def __init__(self, flags, transport):
         super().__init__(flags)
@@ -57,15 +57,23 @@ class InterruptibleHandle(paramiko.SFTPHandle):
             while hold.exists() and time.monotonic() < limit and not stopped.wait(0.02):
                 pass
 
+    @staticmethod
+    def maybe_corrupt(direction, offset, data):
+        marker = root / ("corrupt-" + direction)
+        if offset == 0 and isinstance(data, bytes) and data and marker.exists():
+            marker.unlink()
+            return bytes([data[0] ^ 1]) + data[1:]
+        return data
+
     def write(self, offset, data):
         self.checkpoint("upload", offset)
         with (root / "upload-offsets").open("a") as offsets:
             offsets.write(f"{offset}\n")
-        return super().write(offset, data)
+        return super().write(offset, self.maybe_corrupt("upload", offset, data))
 
     def read(self, offset, length):
         self.checkpoint("download", offset)
-        return super().read(offset, length)
+        return self.maybe_corrupt("download", offset, super().read(offset, length))
 
 
 class FixtureSftp(paramiko.SFTPServerInterface):
@@ -132,7 +140,17 @@ class FixtureSftp(paramiko.SFTPServerInterface):
         self.local(path).unlink()
         return paramiko.SFTP_OK
 
+    def chattr(self, path, attributes):
+        if not resume or attributes.st_mode is None or not path.endswith(".part"):
+            return paramiko.SFTP_OP_UNSUPPORTED
+        self.local(path).chmod(stat.S_IMODE(attributes.st_mode) & 0o777)
+        return paramiko.SFTP_OK
+
     def rename(self, source, destination):
+        reject = root / "reject-replacement"
+        if resume and source.endswith(".part") and reject.exists():
+            reject.unlink()
+            return paramiko.SFTP_FAILURE
         target = self.local(destination)
         if target.exists():
             return paramiko.SFTP_FAILURE

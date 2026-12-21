@@ -69,7 +69,7 @@ public sealed partial class WorkspaceController
             if (shuttingDown && operation != "shutdown") throw new OperationCanceledException("应用正在退出。");
             var payload = request.GetProperty("payload");
             var protectedOperation = operation is not ("authStatus" or "authLogin" or "authCancel" or "authLogout" or "status" or "shutdown");
-            var sessionOperation = operation is "input" or "resize" or "ack" or "disconnect" or "sftpCancel" or "sftpDisconnect";
+            var sessionOperation = operation is "input" or "resize" or "ack" or "disconnect" or "sftpCancel" or "sftpPause" or "sftpDisconnect";
             var generation = protectedOperation ? await RequireAuthenticationAsync(sessionOperation) : CurrentGeneration;
             requestGeneration = generation;
             if (protectedOperation && !sessionOperation) { await EnsureWorkspaceAsync(generation); RequireAuthenticationGeneration(generation); }
@@ -88,6 +88,9 @@ public sealed partial class WorkspaceController
                 "connectionRoute" => ConfigureRoute(payload),
                 "agentKeys" => await SshAgent.ListKeysAsync(accountCancellation.Token),
                 "sshCredentials" => ManageCredentials(payload),
+                "forwardTemplates" => ConfigureForwardTemplates(payload),
+                "profileSync" => await SyncProfileAsync(payload, generation),
+                "workspaceConflicts" => await ReviewConflictsAsync(payload, generation),
                 "sftpPlaces" => ConfigureSftpPlaces(payload),
                 "terminalLayout" => ConfigureTerminalLayout(payload),
                 "monitor" => await MonitorAsync(payload, generation),
@@ -95,8 +98,8 @@ public sealed partial class WorkspaceController
                 "updates" => await HandleUpdatesAsync(payload, generation),
                 "workspaceAdmin" => await AdministerWorkspaceAsync(payload, generation),
                 "selectWorkspace" => await SelectWorkspaceAsync(payload, generation, selected => requestGeneration = selected),
-                "retryPendingChanges" => await ResolveOutboxAsync(true, generation),
-                "discardPendingChanges" => await ResolveOutboxAsync(false, generation),
+                "retryPendingChanges" => await RefreshWorkspaceAsync(generation),
+                "discardPendingChanges" => await DiscardPendingChangesAsync(generation),
                 "exportWorkspace" => await ExportWorkspaceAsync(generation),
                 "importWorkspace" => await ImportWorkspaceFileAsync(generation),
                 "adoptTrustReference" => await AdoptTrustReferenceAsync(payload, generation),
@@ -148,7 +151,7 @@ public sealed partial class WorkspaceController
     {
         if (!payload.TryGetProperty("settings", out var settings)) return connectionSettings;
         var next = ConnectionSettings.Parse(settings);
-        next.Save(dataDirectory);
+        next.Save(store.DirectoryPath);
         return connectionSettings = next;
     }
 
@@ -176,7 +179,18 @@ public sealed partial class WorkspaceController
         else authentication.Dispose();
         foreach (var id in sessionActivity.Keys.ToArray()) EndSessionActivity(id, "connection.disconnected", "应用退出，SSH 连接已关闭。");
         var transfers = transferJobs.Values.ToArray();
-        foreach (var job in transfers) job.Cancellation.Cancel();
+        // Exit asks the transfer loop to stop at a confirmed block. Explicit cancellation
+        // and sign-out still discard partial data instead of leaving a restartable upload.
+        foreach (var job in transfers)
+        {
+            if (job.Pausable && !job.Cancellation.IsCancellationRequested && checkpointStore is not null &&
+                (job.Status is "running" or "verifying" || job.Transfer.CanResume))
+            {
+                job.PauseOnExit = true;
+                job.Transfer.PauseRequested = true;
+            }
+            else job.Cancellation.Cancel();
+        }
         try { await Task.WhenAll(transfers.Select(job => job.Completion)).WaitAsync(TimeSpan.FromSeconds(10)); }
         catch (TimeoutException) { }
         await closingAuthentication;
@@ -267,6 +281,9 @@ public sealed partial class WorkspaceController
     {
         var snippet = payload.Deserialize<Snippet>(WorkspaceStore.JsonOptions) ?? throw new InvalidDataException("代码片段无效。");
         snippet.Name = snippet.Name.Trim();
+        snippet.Group = snippet.Group?.Trim() ?? "";
+        if (snippet.Group.Length > 80 || snippet.Group.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format))
+            throw new InvalidDataException("片段分组名称无效或超过 80 个字符。");
         if (snippet.Name.Length is < 1 or > 100 || snippet.Command.Length is < 1 or > 20000)
             throw new InvalidDataException("请填写名称与命令，命令最多 20,000 字符。");
         var index = workspace.Snippets.FindIndex(item => item.Id == snippet.Id);

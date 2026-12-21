@@ -15,7 +15,6 @@ public sealed partial class WorkspaceController
     private readonly Dictionary<string, SftpIdentity> sftpIdentities = [];
     private readonly Dictionary<string, SftpCheckpoint> sftpResumes = [];
     private sealed record SftpIdentity(Endpoint Target, Route? Route, string TrustEndpoint, string Fingerprint, DateTimeOffset? TrustedAt);
-    private sealed record SftpCheckpoint(long Generation, SftpIdentity Identity, LocalFileBrowser Browser, SftpTransfer Transfer);
     private const string ResumeUnavailable = "此断点已失效，请重新传输。";
     private const string IdentityChanged = "连接目标或服务器信任已变化，无法使用此断点。";
     private LocalFileBrowser? localFiles;
@@ -24,7 +23,19 @@ public sealed partial class WorkspaceController
     {
         public string Id { get; } = Guid.NewGuid().ToString("N");
         public required string SessionId { get; init; }
-        public required string Name { get; init; }
+        public required string Name { get; set; }
+        public required string HostId { get; init; }
+        public bool Persistent { get; set; }
+        public bool Verified { get; set; }
+        public string? VerifiedHash { get; set; }
+        public bool Renamed { get; set; }
+        public string Conflict => Transfer.Conflict;
+        public bool Pausable => Transfer.SupportsResume;
+        public string? TargetPath => OverwriteTarget(Transfer);
+        [System.Text.Json.Serialization.JsonIgnore]
+        public SftpTransfer Transfer { get; init; } = null!;
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool PauseOnExit { get; set; }
         public required string Direction { get; init; }
         public bool Directory { get; init; }
         public int FilesDone { get; set; }
@@ -70,6 +81,14 @@ public sealed partial class WorkspaceController
             var browser = localFiles ?? throw new InvalidOperationException("请先选择本地文件夹。");
             var path = payload.GetProperty("path").GetString()!;
             return await Task.Run(() => browser.List(path));
+        }
+        if (operation == "sftpCheckpoints") return ListSftpCheckpoints();
+        if (operation == "sftpPause") return PauseSftpTransfer(payload.GetProperty("id").GetString()!);
+        if (operation == "sftpForgetCheckpoint")
+        {
+            if (payload.EnumerateObject().Count() != 1) throw new InvalidOperationException(ResumeUnavailable);
+            ConsumeSftpCheckpoint(payload.GetProperty("id").GetString()!);
+            return true;
         }
         if (operation == "sftpCancel")
         {
@@ -176,10 +195,11 @@ public sealed partial class WorkspaceController
 
     private object StartTransfer(string sessionId, SftpSession session, JsonElement payload)
     {
-        if (payload.EnumerateObject().Any(item => item.Name is not ("sessionId" or "direction" or "path" or "localPath" or "directory")) ||
+        if (payload.EnumerateObject().Any(item => item.Name is not ("sessionId" or "direction" or "path" or "localPath" or "directory" or "conflict" or "confirmOverwrite")) ||
             payload.TryGetProperty("directory", out var flag) && flag.ValueKind is not (JsonValueKind.False or JsonValueKind.True))
             throw new InvalidDataException("操作参数无效。");
         var folder = payload.TryGetProperty("directory", out var kind) && kind.GetBoolean();
+        var conflict = ConflictPolicy(payload, folder);
         if (transferJobs.Count >= 100) throw new InvalidOperationException("传输队列最多 100 个文件，请等待任务结束。");
         var browser = localFiles ?? throw new InvalidOperationException("请先选择本地文件夹。");
         var upload = payload.GetProperty("direction").GetString() switch
@@ -208,7 +228,7 @@ public sealed partial class WorkspaceController
             localPath = browser.Destination(localPath, name);
         }
         return QueueTransfer(sessionId, session, new(CurrentGeneration, sftpIdentities[sessionId], browser,
-            new SftpTransfer(upload, localPath, remotePath, true, folder)));
+            new SftpTransfer(upload, localPath, remotePath, true, folder, conflict)));
     }
 
     private async Task<object> StartDroppedUploadsAsync(JsonElement payload, IReadOnlyList<string> nativePaths)
@@ -218,6 +238,7 @@ public sealed partial class WorkspaceController
         if (!sftpSessions.TryGetValue(sessionId, out var session)) throw new InvalidOperationException("SFTP 会话已断开，请重新连接。");
         if (nativePaths.Count == 0 || nativePaths.Count > 100 - transferJobs.Count)
             throw new InvalidOperationException("请选择文件；传输队列最多容纳 100 个活动任务。");
+        var conflict = ConflictPolicy(payload);
         var directory = payload.GetProperty("path").GetString()!;
         var paths = nativePaths.ToArray();
         var files = await Task.Run(() => paths.Select(source =>
@@ -236,41 +257,51 @@ public sealed partial class WorkspaceController
         if (files.Length > 100 - transferJobs.Count) throw new InvalidOperationException("传输队列最多 100 个文件，请等待任务结束。");
         // 系统拖放授权仅用于本次上传。再次发送必须重新拖入原文件。
         return files.Select(file => QueueTransfer(sessionId, session, new(generation, sftpIdentities[sessionId], file.Browser,
-            new SftpTransfer(true, file.Path, file.Remote, false)))).ToArray();
+            new SftpTransfer(true, file.Path, file.Remote, false, conflict: conflict)))).ToArray();
     }
 
     private async Task<object> HandleCheckpointAsync(string sessionId, SftpSession session, JsonElement payload, bool discard)
     {
-        if (payload.EnumerateObject().Count() != 2 || !payload.TryGetProperty("id", out var value) ||
+        if (payload.EnumerateObject().Any(item => item.Name is not ("sessionId" or "id" or "confirmOverwrite")) ||
+            !payload.TryGetProperty("id", out var value) ||
             value.GetString() is not { } id || !sftpResumes.TryGetValue(id, out var checkpoint) ||
             checkpoint.Generation != CurrentGeneration || !checkpoint.Transfer.CanResume)
             throw new InvalidOperationException(ResumeUnavailable);
-        var identity = checkpoint.Identity;
+        if (!sftpIdentities.TryGetValue(sessionId, out var identity) || identity.Target.Id != checkpoint.HostId ||
+            ProfileDigest(identity) != checkpoint.IdentityDigest) throw new InvalidOperationException(IdentityChanged);
         var target = identity.Target;
-        if (sftpIdentities.GetValueOrDefault(sessionId) != identity || Endpoint.From(GetHost(target.Id)) != target ||
+        if (Endpoint.From(GetHost(target.Id)) != target ||
             ReadRoutes().GetValueOrDefault(target.Id) != identity.Route ||
             workspace.KnownHosts.GetValueOrDefault(identity.TrustEndpoint) != identity.Fingerprint ||
             workspace.KnownHostDetails.GetValueOrDefault(identity.TrustEndpoint)?.FirstTrustedAt != identity.TrustedAt)
             throw new InvalidOperationException(IdentityChanged);
 
         var transfer = checkpoint.Transfer;
+        if (!discard && transfer.Conflict == "overwrite") RequireOverwriteConfirmation(payload);
+        else if (payload.TryGetProperty("confirmOverwrite", out _)) throw new InvalidDataException("操作参数无效。");
         if (!discard)
         {
             if (transferJobs.Count >= 100) throw new InvalidOperationException("传输队列最多 100 个文件，请等待任务结束。");
             var browser = localFiles ?? throw new InvalidOperationException("请先选择本地文件夹。");
             browser.Validate(transfer.Upload ? transfer.Local : Path.GetDirectoryName(transfer.Local)!);
-            sftpResumes.Remove(id);
+            ConsumeSftpCheckpoint(id);
+            checkpoint.Persistent = false;
+            transfer.PauseRequested = false;
+            transfer.Verifying = false;
             return QueueTransfer(sessionId, session, checkpoint);
         }
         sftpResumes.Remove(id);
         try
         {
             var removed = await DiscardCheckpointAsync(checkpoint, session, accountCancellation.Token);
+            RequireAuthenticationGeneration(checkpoint.Generation);
+            SaveSftpCheckpoints();
             return new { removed };
         }
         catch (InvalidDataException)
         {
-            // 临时文件已替换为链接或父目录发生变化。只移除内存断点，不动替换后的文件。
+            // 临时文件已替换为链接或父目录发生变化。只移除断点，不动替换后的文件。
+            if (checkpoint.Generation == CurrentGeneration && !accountCancellation.IsCancellationRequested) SaveSftpCheckpoints();
             return new { removed = false };
         }
         catch
@@ -286,6 +317,19 @@ public sealed partial class WorkspaceController
 
     private void ClearSftpResumes()
     {
+        var storage = checkpointStore;
+        checkpointStore = null;
+        if (shuttingDown)
+        {
+            sftpResumes.Clear();
+            sftpIdentities.Clear();
+            return;
+        }
+        if (storage is not null && (sftpResumes.Count != 0 || checkpointReadFailed))
+        {
+            try { storage.Delete(); }
+            catch (Exception error) when (CheckpointError(error)) { Post(new { type = "credentialWarning", error = "未能清除本机断点，请检查系统凭据库和应用目录。" }); }
+        }
         var pending = sftpResumes.Values.Where(item => !item.Transfer.Upload).ToArray();
         sftpResumes.Clear();
         sftpIdentities.Clear();
@@ -303,7 +347,8 @@ public sealed partial class WorkspaceController
         var transfer = checkpoint.Transfer;
         var job = new TransferJob
         {
-            SessionId = sessionId, Name = Path.GetFileName(transfer.Local), Direction = transfer.Upload ? "upload" : "download",
+            Transfer = transfer, HostId = checkpoint.HostId,
+            SessionId = sessionId, Name = TransferName(transfer), Direction = transfer.Upload ? "upload" : "download",
             Bytes = transfer.Offset, Total = transfer.Source?.Length ?? 0, Directory = transfer.IsFolder
         };
         transferJobs.Add(job.Id, job);
@@ -318,12 +363,14 @@ public sealed partial class WorkspaceController
         var transfer = checkpoint.Transfer;
         var upload = transfer.Upload;
         var accountToken = accountCancellation.Token;
+        var originalStore = checkpointStore;
         bool CanReport() => !accountToken.IsCancellationRequested && !shuttingDown && !signingOut &&
             authentication.State.IsAuthenticated && generation == CurrentGeneration;
 
         var timer = Stopwatch.StartNew();
         var lastUpdate = -200L;
         long latestBytes = 0, latestTotal = 0;
+        var wasVerifying = false;
         int latestDone = 0, latestCount = 0;
         void Progress(long bytes, long total, int done, int count)
         {
@@ -332,12 +379,14 @@ public sealed partial class WorkspaceController
             latestDone = done; latestCount = count;
             var now = timer.ElapsedMilliseconds;
             // 文件夹可能包含大量空文件，不能在每次 bytes == total 时都向界面发送消息。
-            if (now - lastUpdate < 150 && !scanned && (job.Directory || bytes != total)) return;
+            var verifying = transfer.Verifying;
+            if (now - lastUpdate < 150 && !scanned && verifying == wasVerifying && (job.Directory || bytes != total || verifying)) return;
+            wasVerifying = verifying;
             lastUpdate = now;
             Dispatcher.BeginInvoke(() =>
             {
-                if (!CanReport() || job.Status is "completed" or "cancelled" or "failed") return;
-                job.Status = "running"; job.Bytes = bytes; job.Total = total;
+                if (!CanReport() || !transferJobs.ContainsKey(job.Id)) return;
+                job.Status = verifying ? "verifying" : "running"; job.Bytes = bytes; job.Total = total;
                 job.FilesDone = done; job.FilesTotal = count;
                 Post(new { type = "sftpProgress", job });
             });
@@ -350,7 +399,14 @@ public sealed partial class WorkspaceController
                 await session.TransferAsync(transfer, (bytes, total) => Progress(bytes, total, 0, 0),
                     job.Cancellation.Token, () => checkpoint.Browser.Validate(upload ? transfer.Local : Path.GetDirectoryName(transfer.Local)!));
             if (!CanReport()) return;
+            if (transfer.Skipped)
+            {
+                job.Status = "skipped";
+                return;
+            }
             job.Status = "completed";
+            job.VerifiedHash = transfer.VerifiedHash;
+            job.Verified = job.Directory || job.VerifiedHash is not null;
             var message = job.Directory ? (upload ? "SFTP 文件夹上传完成。" : "SFTP 文件夹下载完成。")
                                         : (upload ? "SFTP 文件上传完成。" : "SFTP 文件下载完成。");
             Record("sftp.transferred", message, session.Host, job.SessionId,
@@ -358,19 +414,29 @@ public sealed partial class WorkspaceController
         }
         catch (Exception exception)
         {
-            var retain = transfer.CanResume && !job.Cancellation.IsCancellationRequested && CanReport() && sftpResumes.Count < 100;
+            var retain = transfer.CanResume && !job.Cancellation.IsCancellationRequested &&
+                originalStore is not null && ReferenceEquals(originalStore, checkpointStore) &&
+                (CanReport() || job.PauseOnExit) && sftpResumes.Count < 100;
             if (transfer.CanResume && !retain)
             {
                 try { await DiscardCheckpointAsync(checkpoint, session, CancellationToken.None); }
                 catch (Exception) { /* 断线或账号已退出，不能通过新连接继续清理。 */ }
             }
-            if (!CanReport()) return;
             job.Resumable = retain;
             if (job.Resumable)
             {
                 sftpResumes.Add(job.Id, checkpoint);
+                SaveSftpCheckpoints();
+                job.Persistent = checkpoint.Persistent;
                 job.Bytes = transfer.Offset;
                 job.Total = transfer.Source!.Value.Length;
+            }
+            if (!CanReport()) return;
+            if (retain && transfer.PauseRequested && exception is OperationCanceledException)
+            {
+                job.Status = "paused";
+                job.Error = job.Persistent ? null : SftpCheckpointStore.WriteFailure;
+                return;
             }
             job.Status = !job.Resumable && (exception is OperationCanceledException || job.Cancellation.IsCancellationRequested) ? "cancelled" : "failed";
             job.Error = job.Status == "cancelled" ? "传输已取消。" : UserMessages.From(exception, "sftpTransfer");
@@ -387,6 +453,9 @@ public sealed partial class WorkspaceController
                 job.Bytes = latestBytes; job.Total = latestTotal;
                 job.FilesDone = latestDone; job.FilesTotal = latestCount;
             }
+            var finalName = TransferName(transfer);
+            job.Renamed = job.Name != finalName;
+            job.Name = finalName;
             transferJobs.Remove(job.Id);
             job.Cancellation.Dispose();
             if (CanReport()) Post(new { type = "sftpProgress", job });

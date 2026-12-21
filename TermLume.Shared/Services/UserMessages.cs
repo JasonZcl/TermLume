@@ -30,7 +30,7 @@ public static class UserMessages
             _ when operation == "startup" => "无法读取启动配置，请检查本地配置文件。",
             _ when operation is "connect" or "sftpConnect" => "SSH 连接失败，请检查服务器和认证设置。",
             _ when operation == "sftpTransfer" => "文件传输失败，请检查连接、路径、权限和可用空间。",
-            _ when operation is "workspace" or "workspaceAdmin" or "workspaceSync" => "工作区请求失败，请刷新后重试。",
+            _ when operation is "workspace" or "workspaceAdmin" or "workspaceSync" or "workspaceConflicts" or "profileSync" => "工作区请求失败，请刷新后重试。",
             JsonException or InvalidDataException or FormatException => "数据格式无效，请检查后重试。",
             IOException => "文件操作失败，请检查路径、权限和可用空间。",
             _ => "操作失败，请稍后重试。"

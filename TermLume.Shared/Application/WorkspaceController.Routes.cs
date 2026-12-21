@@ -14,8 +14,12 @@ public sealed partial class WorkspaceController
         public static Endpoint From(HostProfile h) => new(h.Id, h.Address, h.Port, h.Username, h.AuthType, h.PrivateKeyPath);
     }
     private sealed record Route(string Type, Endpoint Target, Endpoint? JumpHost = null, string? ProxyHost = null, int? ProxyPort = null,
-        string Authentication = "default", string? AgentFingerprint = null);
-    private static bool ValidAuthentication(Route route) => route.Authentication switch
+        string Authentication = "default", string? AgentFingerprint = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        bool SelectAgent = false);
+    private static bool ValidAuthentication(Route route) => route.SelectAgent
+        ? route.Authentication is "agent" or "agentInteractive" && route.AgentFingerprint is null
+        : route.Authentication switch
     {
         "default" or "interactive" => route.AgentFingerprint is null,
         "keyInteractive" => route.AgentFingerprint is null && route.Target.AuthType == "key",
@@ -25,7 +29,7 @@ public sealed partial class WorkspaceController
 
     private string RoutesFile => Path.Combine(store.DirectoryPath, "connection-routes.json");
 
-    // 按账号与工作区目录隔离。只接受本机显式保存的连接方式，不从同步数据或备份导入代理。
+    // 按账号与工作区目录隔离。只有在本机保存或明确确认应用后才使用代理。
     private Dictionary<string, Route> ReadRoutes()
     {
         try
@@ -54,7 +58,7 @@ public sealed partial class WorkspaceController
         catch (InvalidDataException) { return null; }
     }
 
-    private Route? ParseRoute(HostProfile target, JsonElement payload)
+    private Route? ParseRoute(HostProfile target, JsonElement payload, bool allowUnboundAgent = false)
     {
         if (!payload.TryGetProperty("route", out var route) || route.ValueKind == JsonValueKind.Null) return null;
         var type = route.GetProperty("type").GetString();
@@ -65,10 +69,12 @@ public sealed partial class WorkspaceController
         if (auth is "agent" or "agentInteractive")
         {
             fingerprint = route.TryGetProperty("agentFingerprint", out var key) ? key.GetString() : null;
-            if (!SshAgent.IsValidFingerprint(fingerprint)) throw new InvalidDataException("请选择 SSH Agent 密钥。");
+            if (!(allowUnboundAgent && fingerprint is null) && !SshAgent.IsValidFingerprint(fingerprint))
+                throw new InvalidDataException("请选择 SSH Agent 密钥。");
         }
         if (type == "direct" && auth == "default") return null;
-        var selected = new Route(type ?? "", Endpoint.From(target), Authentication: auth, AgentFingerprint: fingerprint);
+        var selected = new Route(type ?? "", Endpoint.From(target), Authentication: auth, AgentFingerprint: fingerprint,
+            SelectAgent: auth is "agent" or "agentInteractive" && fingerprint is null);
         if (type == "direct") return selected;
         if (target.Address.Any(char.IsControl) || Uri.CheckHostName(target.Address) == UriHostNameType.Unknown)
             throw new InvalidDataException("请填写有效的目标主机地址。");
@@ -107,6 +113,12 @@ public sealed partial class WorkspaceController
                 throw new InvalidOperationException("仅支持单跳，请先将跳板机设为直连。");
             routes[target.Id] = route;
         }
+        WriteRoutes(routes);
+        return new { routes = VisibleRoutes() };
+    }
+
+    private void WriteRoutes(Dictionary<string, Route> routes)
+    {
         var data = JsonSerializer.SerializeToUtf8Bytes(routes, WorkspaceStore.JsonOptions);
         if (data.Length > 8 * 1024 * 1024) throw new InvalidDataException("连接方式文件过大。");
         var file = RoutesFile;
@@ -117,7 +129,6 @@ public sealed partial class WorkspaceController
             File.Move(temp, file, true);
         }
         finally { File.Delete(temp); }
-        return new { routes = VisibleRoutes() };
     }
 
     private async Task<object> ConnectViaRouteAsync(HostProfile target, JsonElement payload, long generation, string id,
@@ -126,6 +137,7 @@ public sealed partial class WorkspaceController
         var expected = ParseRoute(target, payload);
         var endpoint = Endpoint.From(target);
         var jumpRoute = expected?.JumpHost is { } hop ? ReadRoutes().GetValueOrDefault(hop.Id) : null;
+        if (jumpRoute?.SelectAgent == true) throw new InvalidOperationException("请选择 SSH Agent 密钥。");
         if (jumpRoute is not null && (jumpRoute.Type != "direct" || jumpRoute.Target != expected!.JumpHost))
             throw new InvalidOperationException(RouteChanged);
         var settings = connectionSettings;

@@ -1,0 +1,15 @@
+.trash-dates { color: var(--muted); font-size: 12px; margin: 12px 0 0; }
+#editor-dialog:has(.workspace-review) { width: min(780px, 94vw); }
+.workspace-review { display: grid; gap: 10px; max-height: 52vh; overflow-y: auto; scrollbar-gutter: stable; padding-right: 6px; }
+.workspace-review article { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; min-width: 0; }
+.workspace-review summary { font-size: 13px; cursor: pointer; overflow-wrap: anywhere; padding: 14px; }
+.workspace-review summary span { float: right; color: var(--accent); font-size: 12px; margin-left: 6px; }
+.workspace-review table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12px; text-align: left; }
+.workspace-review th, .workspace-review td { vertical-align: top; padding: 9px 12px; overflow-wrap: anywhere; border-top: 1px solid var(--border); }
+.workspace-review th { color: var(--muted); font-weight: 500; }
+.workspace-review th:first-child { width: 19%; }
+.workspace-review td { white-space: pre-wrap; font: 12px/1.6 Consolas, monospace; }
+.workspace-review td:last-child { background: #8b83e610; }
+.workspace-review label { display: flex; gap: 8px; align-items: center; font-size: 12px; padding: 10px; border-top: 1px solid var(--border); cursor: pointer; }
+.workspace-review label:has(:disabled) { color: var(--muted); cursor: default; }
+.workspace-review input { accent-color: var(--accent); }

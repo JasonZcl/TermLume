@@ -16,7 +16,7 @@
   const usingSaved = () => manual && data.hasSaved === true && saved.checked;
   document.documentElement.lang = english ? 'en' : 'zh-CN';
   element('title').textContent = data.title;
-  element('description').textContent = exit ? text('退出将断开所有连接并取消未完成的传输，工作空间配置会保留。', 'Quitting disconnects sessions and cancels unfinished transfers. Your saved workspace is kept.') : data.endpoint;
+  element('description').textContent = exit ? text('退出会断开连接，远端任务可能终止。普通文件将尝试保留断点，其他传输会取消。', 'Quitting disconnects sessions and may stop remote tasks. TermLume will try to pause regular files and cancel other transfers.') : data.endpoint;
   if (challenge || agent) {
     element('detail').hidden = false;
     element('detail-label').textContent = challenge ? text('服务器提问', 'Server prompt') : text('SSH Agent 公钥指纹', 'SSH agent public key fingerprint');

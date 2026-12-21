@@ -2,7 +2,7 @@ using Npgsql;
 
 namespace TermLume.Api;
 
-/// <summary>启动时及每小时清理过期业务日志，不依赖账号再次登录或上传。</summary>
+/// <summary>启动时及每小时清理过期业务日志、主机回收站，不依赖账号再次登录或上传。</summary>
 public sealed class ServerLogRetentionService(NpgsqlDataSource database, ILogger<ServerLogRetentionService> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -13,7 +13,7 @@ public sealed class ServerLogRetentionService(NpgsqlDataSource database, ILogger
             try
             {
                 // 固定策略在数据库中执行；运行角色仍无审计表的 UPDATE / DELETE 权限。
-                await using var command = database.CreateCommand("SELECT termlume.prune_expired_logs()");
+                await using var command = database.CreateCommand("SELECT termlume.prune_expired_logs(); SELECT termlume.prune_host_trash()");
                 command.CommandTimeout = 30;
                 await command.ExecuteNonQueryAsync(stoppingToken);
             }

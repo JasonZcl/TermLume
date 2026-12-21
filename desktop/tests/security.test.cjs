@@ -24,7 +24,7 @@ test('renderer cannot invoke shutdown, native host calls or spoof file-drop path
   assert.throws(() => validateRequest({ id: 'test', op: 'input', payload: { data: 'a'.repeat(2 * 1024 * 1024) } }));
   assert.throws(() => validateRequest({ id: 'test', op: 'workspace', payload: [] }));
   assert.throws(() => validateRequest({ id: '', op: 'workspace', payload: {} }));
-  for (const op of ['workspaceSync', 'importLegacyWorkspace', 'agentKeys', 'terminalLayout', 'monitor', 'sshCredentials', 'sftpResume', 'sftpDiscard', 'sftpPlaces', 'sftpEditor']) assert.equal(validateRequest({ id: 'test', op, payload: {} }).op, op);
+  for (const op of ['workspaceSync', 'importLegacyWorkspace', 'agentKeys', 'terminalLayout', 'monitor', 'sshCredentials', 'sftpPause', 'sftpCheckpoints', 'sftpForgetCheckpoint', 'sftpResume', 'sftpDiscard', 'sftpPlaces', 'profileSync', 'forwardTemplates', 'workspaceConflicts', 'sftpEditor']) assert.equal(validateRequest({ id: 'test', op, payload: {} }).op, op);
 });
 
 test('login opens only HTTPS or loopback HTTP authorization URLs', () => {

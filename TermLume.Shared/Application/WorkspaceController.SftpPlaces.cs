@@ -102,6 +102,12 @@ public sealed partial class WorkspaceController
         if (updated == current) return current;
 
         all[scope] = updated;
+        WriteSftpPlaces(file, all);
+        return updated;
+    }
+
+    private static void WriteSftpPlaces(string file, Dictionary<string, SftpPlaces> all)
+    {
         var output = JsonSerializer.SerializeToUtf8Bytes(all, SftpPlacesJson);
         if (output.Length > SftpPlacesMaxBytes) throw new InvalidDataException("SFTP 目录记录已满，请清空最近目录或取消部分收藏。");
         var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -111,6 +117,5 @@ public sealed partial class WorkspaceController
             File.Move(temp, file, true);
         }
         finally { File.Delete(temp); }
-        return updated;
     }
 }

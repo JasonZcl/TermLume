@@ -43,7 +43,7 @@ function openRouteEditor(host) {
   const title = escapeHtml(host.name + ' · ' + routeEndpoint(host));
   openEditor(editorHeader(t('连接方式'), title, 'SSH / SFTP') + ui`<div class="form-grid route-grid">
     ${changed ? ui`<div class="field full route-warning">主机或跳板机已变化，请核对地址后重新保存。</div>` : ''}
-    <div class="field full"><label for="route-type">连接方式<span>仅此设备</span></label>
+    <div class="field full"><label for="route-type">连接方式<span>默认仅此设备</span></label>
       <select id="route-type">${names.map(type => `<option value="${type}" ${selected?.type === type ? 'selected' : ''}>${routeName({type})}</option>`).join('')}</select>
     </div>
     <div id="route-jump-field" class="field full">
@@ -59,7 +59,7 @@ function openRouteEditor(host) {
       <input id="route-port" required type="number" min="1" max="65535" value="${selected?.proxyPort || ''}"></div>
     <div class="field full"><p class="route-explanation" id="route-help"></p></div>
     <label class="field full production-toggle"><input type="checkbox" id="route-production" ${isProductionHost(host) ? 'checked' : ''}>标记为生产环境<span>仅此工作区和设备</span></label>
-    <div class="field full"><label for="route-auth">SSH 认证<span>仅此设备</span></label>
+    <div class="field full"><label for="route-auth">SSH 认证<span>默认仅此设备</span></label>
       <select id="route-auth">${modes.map(mode => `<option value="${mode}" ${selected?.authentication === mode ? 'selected' : ''}>${authenticationName(mode)}${mode === 'default' ? ' · ' + t(host.authType === 'key' ? '私钥' : '密码') : ''}</option>`).join('')}</select>
       <p class="route-explanation" id="auth-help"></p>
     </div>
@@ -69,7 +69,7 @@ function openRouteEditor(host) {
       <code id="route-fingerprint"></code>
       <p class="route-explanation" role="status" id="route-key-status"></p>
     </div>
-  </div><div class="form-security">${icon('shield')}设置仅保存在本机当前工作区，对下次 SSH 和 SFTP 连接生效。</div>` + editorFooter(t('保存连接方式')), async () => {
+  </div><div class="form-security">${icon('shield')}设置对下次 SSH 和 SFTP 连接生效。可手动同步连接方式和认证偏好，密钥始终留在本机。</div>` + editorFooter(t('保存连接方式')), async () => {
     const type = $('#route-type').value;
     const authentication = $('#route-auth').value;
     const route = { type, authentication };

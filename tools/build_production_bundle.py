@@ -14,6 +14,8 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parent.parent
 FILES = ('.dockerignore', 'global.json', 'NuGet.config', 'docker/compose.production.yml',
          'docker/production/init-database.sql', 'docker/production/nginx.conf.example',
+         'tools/database_backup.py', 'docs/database-backup.md',
+         'docker/production/backup-role.sql', 'docker/production/termlume-backup.service', 'docker/production/termlume-backup.timer',
          'tools/prepare_production.py', 'docs/production.md', 'docs/aegis-client.json',
          'TermLume.Api/Dockerfile', 'TermLume.Api/TermLume.Api.csproj', 'TermLume.Api/appsettings.json',
          'TermLume.Shared/TermLume.Shared.csproj', 'TermLume.Shared/Resources/LoginCallback.html',

@@ -42,7 +42,7 @@ test('SFTP folder transfers on an isolated loopback connection', { timeout: 1200
     return reply.result;
   };
   const finish = async job => {
-    const terminal = () => events.find(item => item.id === job.id && ['completed', 'cancelled', 'failed'].includes(item.status));
+    const terminal = () => events.find(item => item.id === job.id && ['completed', 'cancelled', 'failed', 'skipped'].includes(item.status));
     await until(terminal, 'folder transfer');
     const result = terminal();
     assert.equal(result.directory, true);
@@ -107,6 +107,7 @@ test('SFTP folder transfers on an isolated loopback connection', { timeout: 1200
         fs.writeFileSync(path.join(from, 'zero'), '');
         const result = await finish(await start(name));
         assert.equal(result.status, 'completed', result.error);
+        assert.equal(result.verified, true);
         assert.equal(result.filesTotal, 3);
         assert.equal(result.filesDone, 3);
         assert.equal(result.bytes, contents.length + 5);
@@ -121,6 +122,34 @@ test('SFTP folder transfers on an isolated loopback connection', { timeout: 1200
         assert.equal((await finish(await start(name))).status, 'failed');
         assert.equal(fs.readFileSync(path.join(to, '.hidden'), 'utf8'), 'edited');
         assert.equal(fs.existsSync(path.join(to, 'new')), false, 'must not merge existing folders');
+        const requestData = transfer(direction, name);
+        const skipped = await finish(await call('sftpTransfer', { ...requestData, conflict: 'skip' }));
+        assert.equal(skipped.status, 'skipped');
+        assert.equal(skipped.verified, false);
+        const renamed = await finish(await call('sftpTransfer', { ...requestData, conflict: 'rename' }));
+        assert.equal(renamed.status, 'completed', renamed.error);
+        assert.equal(renamed.verified, true);
+        assert.equal(fs.readFileSync(path.join(to + ' (1)', 'new'), 'utf8'), 'new');
+        assert.equal((await request('sftpTransfer',
+          { ...requestData, conflict: 'overwrite', confirmOverwrite: true })).ok, false);
+        assert.equal(fs.readFileSync(path.join(to, '.hidden'), 'utf8'), 'edited');
+        assert.equal(fs.existsSync(path.join(to, 'new')), false);
+      });
+
+      await t.test(direction + ' detects corruption in a nested file before publishing it', async () => {
+        const name = 'verify-' + direction;
+        fs.mkdirSync(path.join(source, name, 'nested'), { recursive: true });
+        fs.writeFileSync(path.join(source, name, 'nested', 'data'), 'test payload');
+        const marker = path.join(root, 'corrupt-' + direction);
+        fs.writeFileSync(marker, '');
+        try {
+          const failed = await finish(await start(name));
+          assert.equal(fs.existsSync(marker), false);
+          assert.equal(failed.status, 'failed');
+          assert.equal(failed.verified, false);
+          assert.equal(failed.filesDone, 0);
+          assert.equal(fs.existsSync(path.join(target, name, 'nested', 'data')), false);
+        } finally { fs.rmSync(marker, { force: true }); }
       });
 
       await t.test(direction + ' refuses links and excessive depth before creating any destination', async () => {

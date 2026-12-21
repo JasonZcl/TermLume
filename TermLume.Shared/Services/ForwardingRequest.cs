@@ -37,7 +37,7 @@ public sealed record ForwardingRequest(string SessionId, string Action, int Loca
         return new(sessionId, "start", localPort, NormalizeHost(host.GetString()!), remotePort);
     }
 
-    private static string NormalizeHost(string host)
+    public static string NormalizeHost(string host)
     {
         if (host.Length is 0 or > 253 || host.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)) || host.Contains('%'))
             throw new InvalidDataException(InvalidHost);

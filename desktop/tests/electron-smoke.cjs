@@ -227,6 +227,7 @@ async function exerciseSftpTools(window, evaluate, waitFor) {
     const stamp = {directory:false, size:18, owner:1000, group:1000, mode:'644'};
     request = async (op, data, ...rest) => {
       if (op === 'sftpList') return remote;
+      if (op === 'sftpCheckpoints') return [];
       if (op === 'sftpPlaces') return {favorites:data.action === 'pin' ? [data.path] : [],recent:[data.path],remember:true};
       if (op === 'sftpEditor') {
         if (['read','permissions'].includes(data.action))
@@ -290,7 +291,10 @@ async function exerciseSftpTools(window, evaluate, waitFor) {
     await waitFor("$('#confirm-dialog').open");
     assert.equal(await evaluate("fileTest.transfers.length"), 0);
     await evaluate("$('#confirm-accept').click()");
+    await waitFor("$('#sftp-conflict')?.open");
+    await evaluate("$('[data-sftp-conflict=rename]').click()");
     await waitFor("sftpState.jobs.size === 1");
+    assert.equal(await evaluate("fileTest.transfers[0].conflict"), 'rename');
     assert.equal(await evaluate("fileTest.transfers[0].directory"), true);
     await evaluate(`(() => {
       const job = sftpState.jobs.get('task1');
@@ -332,6 +336,7 @@ async function exerciseForwarding(window, evaluate, waitFor) {
       }
       if (id && payload?.sessionId === id) {
         if (['resize', 'input', 'disconnect'].includes(op)) return {};
+        if (op === 'forwardTemplates') return { templates: [] };
         if (op !== 'forwarding') throw new Error('Unexpected synthetic operation: ' + op);
         const { action, localPort, remoteHost, remotePort } = payload;
         if (action === 'start') forwards.push({ localPort, remoteHost, remotePort });
@@ -349,6 +354,15 @@ async function exerciseForwarding(window, evaluate, waitFor) {
   })()`);
   try {
     assert.equal(await evaluate("$('#forwarding-button').disabled"), false);
+    await evaluate(`(() => {
+      openSnippetLauncher({ name: 'Example', command: 'df {{var:path}} {{var:path}}' });
+      const input = $('#var-path');
+      input.value = '/var/log';
+      input.dispatchEvent(new Event('input'));
+    })()`);
+    assert.equal(await evaluate("$('#snippet-preview').value"), 'df /var/log /var/log');
+    await evaluate("$('#editor-dialog').close()");
+    await waitFor("$('#var-path').value === '' && $('#snippet-preview').value === ''");
     await evaluate("$('#forwarding-button').click()");
     await waitFor("$('#forwarding-dialog')?.open && $('[data-stop-port=\"15432\"]') !== null");
     await evaluate(`(() => {
@@ -423,9 +437,9 @@ app.on('browser-window-created', (_event, window) => {
       for (let attempt = 0; attempt < 100 && !await window.webContents.executeJavaScript('collaborationData !== null || !!collaborationError'); attempt++) await new Promise(resolve => setTimeout(resolve, 20));
       assert.equal(await window.webContents.executeJavaScript('collaborationError'), '');
       assert.equal(await window.webContents.executeJavaScript('collaborationData[0].role'), 'owner');
-      assert.equal(await window.webContents.executeJavaScript("document.querySelectorAll('.collaboration-tabs button').length"), 7);
+      assert.equal(await window.webContents.executeJavaScript("document.querySelectorAll('.collaboration-tabs button').length"), 8);
       await captureCurrentPage(window, 'workspaces-0.8.png');
-      for (const tab of ['members', 'history', 'devices', 'activity', 'audit', 'trust']) {
+      for (const tab of ['members', 'history', 'trash', 'devices', 'activity', 'audit', 'trust']) {
         await window.webContents.executeJavaScript(`collaborationTab = '${tab}'; resetCollaboration(); renderCollaboration()`);
         for (let attempt = 0; attempt < 100 && !await window.webContents.executeJavaScript('collaborationData !== null || !!collaborationError'); attempt++) await new Promise(resolve => setTimeout(resolve, 20));
         assert.equal(await window.webContents.executeJavaScript('collaborationError'), '', tab + ' must load through the native API bridge');
@@ -446,6 +460,10 @@ app.on('browser-window-created', (_event, window) => {
         assert.fail('Timed out waiting for: ' + expression);
       };
       await evaluate("settingsSection = 'connections'; renderSettings()");
+      await evaluate("openProfileSync()");
+      await waitFor('profileSyncPanel?.dialog.open');
+      assert.equal(await evaluate("profileSyncPanel.dialog.querySelectorAll('[data-category]').length"), 4);
+      await evaluate('closeProfileSync()');
       assert.equal(await evaluate("$('#connection-keepAliveSeconds').value"), '25');
       await evaluate("$('#auto-reconnect').click()");
       await waitFor('!savingConnectionSettings && connectionSettings.autoReconnect');

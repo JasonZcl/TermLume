@@ -65,7 +65,8 @@ public sealed partial class WorkspaceRepository
         {
             var existing = merged.Snippets.Find(item => item.Id == snippet.Id);
             if (existing is null) merged.Snippets.Add(snippet);
-            else if (existing.Name != snippet.Name || existing.Command != snippet.Command) throw new InvalidDataException("旧配置中的片段标识与云端记录冲突，请先导出并整理配置。");
+            else if (existing.Name != snippet.Name || existing.Command != snippet.Command ||
+                snippet.Group != "" && existing.Group != snippet.Group) throw new InvalidDataException("旧配置中的片段标识与云端记录冲突，请先导出并整理配置。");
         }
         if (revision == 0) merged.Preferences = imported.Preferences;
         WorkspaceChanges.Validate(merged, macOS);
@@ -92,9 +93,9 @@ public sealed partial class WorkspaceRepository
                 Username = reader.GetString(4), Group = reader.GetString(5), Color = reader.GetString(6), AuthType = reader.GetString(7),
                 Note = reader.GetString(8), Favorite = reader.GetBoolean(9), LastConnectedAt = reader.IsDBNull(10) ? null : new DateTimeOffset(reader.GetDateTime(10))
             });
-        await using (var command = Command(connection, transaction, "SELECT id,name,command FROM termlume.snippets WHERE workspace_id=$1 ORDER BY sort_order,id", workspaceId))
+        await using (var command = Command(connection, transaction, "SELECT id,name,command,group_name FROM termlume.snippets WHERE workspace_id=$1 ORDER BY sort_order,id", workspaceId))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
-            while (await reader.ReadAsync(cancellationToken)) result.Snippets.Add(new Snippet { Id = reader.GetGuid(0).ToString("N"), Name = reader.GetString(1), Command = reader.GetString(2) });
+            while (await reader.ReadAsync(cancellationToken)) result.Snippets.Add(new Snippet { Id = reader.GetGuid(0).ToString("N"), Name = reader.GetString(1), Command = reader.GetString(2), Group = reader.GetString(3) });
         await using (var command = Command(connection, transaction, "SELECT platform,settings::text FROM termlume.user_preferences WHERE user_id=$1 AND platform IN ('common',$2) ORDER BY platform", userId, platform))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
@@ -122,7 +123,18 @@ public sealed partial class WorkspaceRepository
                 "INSERT INTO termlume.host_groups(id,workspace_id,name,sort_order) VALUES($1,$2,$3,$4) ON CONFLICT(workspace_id,name) DO UPDATE SET sort_order=EXCLUDED.sort_order RETURNING id",
                 cancellationToken, Guid.NewGuid(), workspaceId, name, index))!;
         }
-        await Execute(connection, transaction, "DELETE FROM termlume.hosts WHERE workspace_id=$1 AND NOT(id=ANY($2))", cancellationToken, workspaceId, workspace.Hosts.Select(host => Guid.Parse(host.Id)).ToArray());
+        // 由实际删除结果生成回收站记录，普通删除和回滚历史版本共用同一事务。
+        await Execute(connection, transaction, """
+            WITH removed AS (
+                DELETE FROM termlume.hosts WHERE workspace_id=$1 AND NOT(id=ANY($2)) RETURNING *
+            )
+            INSERT INTO termlume.host_trash(workspace_id,id,name,address,port,username,group_name,auth_type,color,note)
+            SELECT h.workspace_id,h.id,h.name,h.address,h.port,h.username,g.name,h.auth_type,h.color,h.note
+            FROM removed h JOIN termlume.host_groups g ON g.workspace_id=h.workspace_id AND g.id=h.group_id
+            ON CONFLICT(workspace_id,id) DO UPDATE SET name=EXCLUDED.name,address=EXCLUDED.address,port=EXCLUDED.port,
+                username=EXCLUDED.username,group_name=EXCLUDED.group_name,auth_type=EXCLUDED.auth_type,
+                color=EXCLUDED.color,note=EXCLUDED.note,deleted_at=EXCLUDED.deleted_at
+            """, cancellationToken, workspaceId, workspace.Hosts.Select(host => Guid.Parse(host.Id)).ToArray());
         for (var index = 0; index < workspace.Hosts.Count; index++)
         {
             var host = workspace.Hosts[index]; var id = Guid.Parse(host.Id);
@@ -139,9 +151,10 @@ public sealed partial class WorkspaceRepository
         {
             var snippet = workspace.Snippets[index];
             await Execute(connection, transaction, """
-                INSERT INTO termlume.snippets(id,workspace_id,name,command,sort_order) VALUES($1,$2,$3,$4,$5)
-                ON CONFLICT(workspace_id,id) DO UPDATE SET name=EXCLUDED.name,command=EXCLUDED.command,sort_order=EXCLUDED.sort_order
-                """, cancellationToken, Guid.Parse(snippet.Id), workspaceId, snippet.Name, snippet.Command, index);
+                INSERT INTO termlume.snippets(id,workspace_id,name,command,sort_order,group_name) VALUES($1,$2,$3,$4,$5,$6)
+                ON CONFLICT(workspace_id,id) DO UPDATE SET name=EXCLUDED.name,command=EXCLUDED.command,
+                    sort_order=EXCLUDED.sort_order,group_name=EXCLUDED.group_name
+                """, cancellationToken, Guid.Parse(snippet.Id), workspaceId, snippet.Name, snippet.Command, index, snippet.Group);
         }
         }
         foreach (var host in workspace.Hosts)

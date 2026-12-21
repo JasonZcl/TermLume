@@ -1,6 +1,6 @@
 'use strict';
 
-// 连接策略随设备保存，绝不混入会同步到团队工作区的 preferences。
+// 连接策略与共享 preferences 隔离，按账号和工作区保存。
 const defaultConnectionSettings = Object.freeze({
   connectTimeoutSeconds: 20, keepAliveSeconds: 25, sftpTimeoutSeconds: 30, autoReconnect: false
 });
@@ -23,13 +23,17 @@ function connectionSettingsView() {
   </section>
   <section class="preference-card">
     <div class="preference-card-heading connection-settings-heading">
-      <div><h3>超时与保活</h3><p>只保存在本机，对新连接生效。</p></div>
+      <div><h3>超时与保活</h3><p>对新连接生效，可手动同步到其他设备。</p></div>
       <button type="button" class="secondary-button" id="connection-defaults">恢复默认</button>
     </div>
     ${duration('connectTimeoutSeconds', '连接超时', '建立 SSH 或 SFTP 连接的等待时间，5 至 120 秒。', 5, 120)}
     ${duration('keepAliveSeconds', '保活间隔', '定期发送保活消息，减少空闲断开。可设 5 至 300 秒，填 0 关闭。', 0, 300)}
     ${duration('sftpTimeoutSeconds', 'SFTP 操作超时', '单次文件操作的等待时间，5 至 300 秒。', 5, 300)}
   </section>
+  ${workspaceSyncState.enabled ? ui`<section class="preference-card">
+    ${settingRow(t('个人设置同步'), t('按需同步超时、连接方式、转发模板或远端收藏。默认关闭，仅你可见。'),
+      ui`<button type="button" class="secondary-button" id="profile-sync-open">${icon('transfer')}管理同步</button>`)}
+  </section>` : ''}
   ${terminalLayoutSettings()}
   <section class="preference-card">
     <div class="preference-card-heading"><h3>本机 SSH 凭据</h3><p>仅列出当前工作区已保存的密码和私钥口令。移除后，下次连接需要重新输入。</p></div>
@@ -69,7 +73,9 @@ function bindConnectionSettings() {
   bindLayoutSettings();
   const controls = [...$('#page').querySelectorAll('[data-connection]')];
   const reset = $('#connection-defaults');
-  const setBusy = busy => { for (const element of [...controls, reset]) element.disabled = busy; };
+  const sync = $('#profile-sync-open');
+  sync?.addEventListener('click', openProfileSync);
+  const setBusy = busy => { for (const element of [...controls, reset, sync]) if (element) element.disabled = busy; };
   setBusy(savingConnectionSettings);
   async function save(next) {
     if (!ready || savingConnectionSettings) return;

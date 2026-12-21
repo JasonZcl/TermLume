@@ -73,6 +73,9 @@ public sealed partial class WorkspaceController
             { RequireAuthenticationGeneration(generation); synchronizationError = UserMessages.From(error, "workspaceSync"); }
             RequireAuthenticationGeneration(generation);
             store = scopedStore;
+            connectionSettings = ConnectionSettings.Load(File.Exists(Path.Combine(store.DirectoryPath, ConnectionSettings.FileName))
+                ? store.DirectoryPath : dataDirectory);
+            profileTicket = null;
             outbox = nextOutbox;
             if (snapshot is not null && outbox.Pending.Count == 0) outbox.Confirmed = snapshot;
             workspaceContext = snapshot?.Context ?? outbox.Confirmed.Context;
@@ -84,6 +87,7 @@ public sealed partial class WorkspaceController
             activityLog = new ActivityLogStore(scopedStore.DirectoryPath);
             synchronizationAvailable = snapshot is not null;
             if (synchronizationAvailable) synchronizationError = null;
+            RestoreSftpCheckpoints(generation);
             loadedAccount = key;
             ApplyDevicePreferences(workspace.Preferences);
             if (snapshot is not null && outbox.Pending.Count > 0 && !outbox.Conflict) await DrainOutboxAsync(generation);
@@ -288,7 +292,7 @@ public sealed partial class WorkspaceController
         finally { workspaceGate.Release(); }
     }
 
-    private async Task<Workspace> ResolveOutboxAsync(bool retry, long generation)
+    private async Task<Workspace> DiscardPendingChangesAsync(long generation)
     {
         await workspaceGate.WaitAsync(accountCancellation.Token);
         try
@@ -296,19 +300,7 @@ public sealed partial class WorkspaceController
             RequireAuthenticationGeneration(generation);
             var latest = await synchronization.ReadAsync(accountCancellation.Token);
             RequireAuthenticationGeneration(generation);
-            var previous = outbox!.Confirmed;
-            outbox.Confirmed = latest;
-            if (retry)
-            {
-                try { outbox.Draft(); }
-                catch { outbox.Confirmed = previous; throw new InvalidDataException("远端记录已删除或更改，无法重放这些操作。请先导出本机草稿，再放弃待同步修改。"); }
-            }
-            else outbox.Pending.Clear();
-            outbox.Conflict = false;
-            outbox.Save();
-            synchronizationAvailable = true; synchronizationError = null;
-            SaveDraft(generation);
-            if (retry) await DrainOutboxAsync(generation);
+            ReplacePendingChanges(latest, [], generation);
             host.Send(new { type = "workspaceChanged", workspace });
             return workspace;
         }

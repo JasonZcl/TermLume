@@ -37,15 +37,42 @@ internal static class CollaborationTests
                 "Retry after a lost response neither duplicates records nor toggles favorites twice");
             check(api.LastChange is not null && !JsonSerializer.Serialize(api.LastChange).Contains(keyPath, StringComparison.Ordinal), "Private key paths never enter queued HTTP payloads");
             api.Offline = true; await Call("workspace"); await Call("saveGroup", new { name = "Local edit" });
-            api.ExternalGroup("Remote edit"); api.Offline = false; await Call("workspace");
+            api.ExternalGroup("Remote edit"); api.Offline = false; await Call("retryPendingChanges");
             check((await State()).GetProperty("conflict").GetBoolean() && (await State()).GetProperty("pending").GetInt32() == 1, "Concurrent remote edits pause replay without discarding pending data");
             check((await Call("workspace")).GetProperty("result").GetProperty("groups").EnumerateArray().Any(item => item.GetString() == "Local edit"), "A conflicted local draft remains visible and exportable");
             await Call("retryPendingChanges");
-            check(api.Personal.Workspace.Groups.Contains("Remote edit") && api.Personal.Workspace.Groups.Contains("Local edit") && !(await State()).GetProperty("conflict").GetBoolean(), "Explicit retry rebases pending operations onto the latest confirmed workspace");
+            check((await State()).GetProperty("conflict").GetBoolean() && !api.Personal.Workspace.Groups.Contains("Local edit"),
+                "Retry never silently overwrites concurrent changes or bypasses conflict review");
+            var all = (await Call("workspaceConflicts", new { action = "preview" })).GetProperty("result");
+            await Call("workspaceConflicts", new { action = "apply", ticket = all.GetProperty("ticket").GetString(), keep = new[] { "group/Local edit" } });
+            check(api.Personal.Workspace.Groups.Contains("Remote edit") && api.Personal.Workspace.Groups.Contains("Local edit") && !(await State()).GetProperty("conflict").GetBoolean(), "Reviewed local operations rebase onto the latest confirmed workspace");
             api.Offline = true; await Call("workspace"); await Call("saveGroup", new { name = "Discard me" });
             api.ExternalGroup("Keep remote"); api.Offline = false; await Call("workspace"); await Call("discardPendingChanges");
             check(!api.Personal.Workspace.Groups.Contains("Discard me") && api.Personal.Workspace.Groups.Contains("Keep remote") && (await State()).GetProperty("pending").GetInt32() == 0,
                 "Explicit discard removes only pending changes and retains remote edits");
+            api.Offline = true;
+            await Call("workspace");
+            await Call("saveGroup", new { name = "Drop change" });
+            await Call("saveSnippet", new { name = "Check disk", command = "df {{var:path}}", group = " Ops " });
+            api.ExternalGroup("Concurrent");
+            api.Offline = false;
+            await Call("workspace");
+            var review = (await Call("workspaceConflicts", new { action = "preview" })).GetProperty("result");
+            check(review.GetProperty("targets").GetArrayLength() == 2 && !review.ToString().Contains("synthetic-key"), "Preview contains only portable data grouped by affected record");
+            var ticket = review.GetProperty("ticket").GetString();
+            var keep = new[] { review.GetProperty("targets")[1].GetProperty("key").GetString()! };
+            check(!(await Call("workspaceConflicts", new { action = "apply", ticket, keep = new[] { "unknown" } })).GetProperty("ok").GetBoolean(),
+                "Resolution rejects targets outside the captured queue");
+            api.ExternalGroup("Later");
+            check(!(await Call("workspaceConflicts", new { action = "apply", ticket, keep })).GetProperty("ok").GetBoolean() &&
+                (await State()).GetProperty("pending").GetInt32() == 2, "A subsequent remote edit invalidates the preview without dropping any drafts");
+            ticket = (await Call("workspaceConflicts", new { action = "preview" })).GetProperty("result").GetProperty("ticket").GetString();
+            check((await Call("workspaceConflicts", new { action = "apply", ticket, keep })).GetProperty("ok").GetBoolean() &&
+                api.Personal.Workspace.Groups.Contains("Later") && !api.Personal.Workspace.Groups.Contains("Drop change") &&
+                api.Personal.Workspace.Snippets.Last().Group == "Ops" && !(await State()).GetProperty("conflict").GetBoolean(),
+                "Selective resolution keeps only chosen edits, snippet groups and current server changes");
+            check(!(await Call("workspaceConflicts", new { action = "apply", ticket, keep })).GetProperty("ok").GetBoolean(),
+                "A consumed resolution cannot be replayed");
             var portable = WorkspaceChanges.Portable(api.Personal.Workspace);
             var macOS = OperatingSystem.IsMacOS();
             var favoritePayload = JsonSerializer.SerializeToElement(new { id, favorite = true });

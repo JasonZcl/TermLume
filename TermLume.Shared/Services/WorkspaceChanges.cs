@@ -37,8 +37,13 @@ public static class WorkspaceChanges
                 throw new InvalidDataException("主机配置无效，或包含不应同步的本机路径。");
         }
         foreach (var snippet in value.Snippets)
+        {
             if (snippet is null || !Guid.TryParse(snippet.Id, out _) || string.IsNullOrWhiteSpace(snippet.Name) || snippet.Name.Length > 100 || string.IsNullOrEmpty(snippet.Command) || snippet.Command.Length > 20000)
                 throw new InvalidDataException("命令片段无效或超过长度限制。");
+            if (snippet.Group is null or { Length: > 80 } || snippet.Group != snippet.Group.Trim() ||
+                snippet.Group.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format))
+                throw new InvalidDataException("片段分组名称无效或超过 80 个字符。");
+        }
         if (value.Hosts.Select(host => Guid.Parse(host.Id)).Distinct().Count() != value.Hosts.Count || value.Snippets.Select(snippet => Guid.Parse(snippet.Id)).Distinct().Count() != value.Snippets.Count)
             throw new InvalidDataException("工作区存在重复标识。");
         value.Preferences = PreferenceSettings.Normalize(value.Preferences, strict: true, macOS: macOS);
@@ -102,10 +107,13 @@ public static class WorkspaceChanges
             case "saveSnippet":
                 var snippet = payload.Deserialize<Snippet>(StrictJson) ?? throw new InvalidDataException("命令片段无效。");
                 snippet.Name = snippet.Name?.Trim() ?? "";
+                if (snippet.Group is not null) snippet.Group = snippet.Group.Trim(' ');
                 if (payload.TryGetProperty("id", out var snippetId) && !string.IsNullOrWhiteSpace(snippetId.GetString()))
                 {
                     var previous = value.Snippets.FindIndex(item => item.Id == snippetId.GetString());
                     if (previous < 0) throw new KeyNotFoundException("命令片段不存在。");
+                    // 旧客户端不发送 group。只有显式提交空字符串才清除已有分组。
+                    if (!payload.TryGetProperty("group", out _)) snippet.Group = value.Snippets[previous].Group;
                     snippet.Id = value.Snippets[previous].Id; value.Snippets[previous] = snippet;
                 }
                 else { snippet.Id = newId ?? Guid.NewGuid().ToString("N"); value.Snippets.Add(snippet); }

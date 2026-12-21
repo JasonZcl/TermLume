@@ -125,10 +125,12 @@ test('PostgreSQL workspace: real persistence, JWT authorization, isolation and c
       const health = await request(null, '/healthz');
       assert.equal(health.status, 200);
       assert.equal(health.data.framework, 'ABP');
-      assert.equal(health.data.version, '0.9.0');
+      assert.equal(health.data.version, '0.10.0');
       const capabilities = await request(alpha, '/v1/workspace/actions', 'POST', { action: 'capabilities', payload: {} });
       assert.equal(capabilities.status, 200);
       assert.equal(capabilities.data.version, health.data.version, 'Service metadata must report the deployed API version');
+      for (const name of ['snippetGroups', 'hostTrash', 'personalSettings']) assert.equal(capabilities.data[name], true);
+      assert.equal(sql("SELECT count(*) FROM public.termlume_migrations WHERE version='TermLume.Api.Migrations.006_workspace_tools.sql'"), '1');
       for (const route of ['/api/abp/application-configuration', '/api/abp/api-definition', '/api/abp/application-localization', '/api/app/workspace']) {
         assert.equal((await request(null, route)).status, 404, 'Framework infrastructure must not expose extra routes');
         assert.equal((await request(alpha, route)).status, 404);
@@ -203,7 +205,7 @@ test('PostgreSQL workspace: real persistence, JWT authorization, isolation and c
       assert.equal(sql(`${scope} WITH changed AS (UPDATE termlume.hosts SET name='Hijacked' WHERE workspace_id=${literal(workspaceId)} RETURNING id) SELECT count(*) FROM changed; ROLLBACK;`).split('\n').at(-1), '0');
       sql(`${scope} INSERT INTO termlume.snippets(id,workspace_id,name,command,sort_order) VALUES(gen_random_uuid(),${literal(workspaceId)},'Hijacked','false',0); COMMIT;`, true);
       assert.equal(sql("SELECT rolsuper,rolbypassrls,rolcreatedb,rolcreaterole FROM pg_roles WHERE rolname='termlume_app'"), 'f|f|f|f');
-      assert.equal(sql("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='termlume' AND c.relkind='r' AND c.relrowsecurity"), '16');
+      assert.equal(sql("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='termlume' AND c.relkind='r' AND c.relrowsecurity"), '18');
       assert.equal(sql("SELECT count(*) FROM information_schema.columns WHERE table_schema='termlume' AND column_name <> 'token_hash' AND column_name ~ '(password|secret|private|token|fingerprint)'"), '0');
     });
     await t.test('simultaneous edits detect conflicts without losing a successful update', async () => {
@@ -225,6 +227,25 @@ test('PostgreSQL workspace: real persistence, JWT authorization, isolation and c
       snapshot = (await request(alpha)).data;
       assert.equal(snapshot.workspace.preferences.fontSize, 20); assert.equal(snapshot.workspace.preferences.shortcuts.newHost, 'Ctrl+Alt+KeyN');
       assert.equal(snapshot.workspace.preferences.fontFamily, 'consolas'); assert.equal(snapshot.workspace.preferences.sidebarCollapsed, true);
+    });
+    await t.test('snippet groups persist across legacy edits and are validated on both save and import', async () => {
+      const { id, command, name, group } = snapshot.workspace.snippets[0];
+      assert.equal(group, '');
+      await change('saveSnippet', { id, name, command, group: '  网络  ' });
+      await change('saveSnippet', { id, name: 'Edited by an older client', command });
+      await change('saveHost', snapshot.workspace.hosts[0]);
+      assert.equal((await request(alpha)).data.workspace.snippets[0].group, '网络');
+      const history = await action(alpha, 'workspace.historyItem', { revision: snapshot.revision });
+      assert.equal(history.data.snippets[0].group, '网络');
+      for (const group of ['x'.repeat(81), 'two\nlines', '\u202espoof', null]) {
+        const payload = { id, name, command, group };
+        assert.equal((await request(alpha, '/v1/workspace/changes', 'POST',
+          { expectedRevision: snapshot.revision, operation: 'saveSnippet', payload })).status, 400);
+        assert.equal((await request(alpha, '/v1/workspace/import', 'POST',
+          { expectedRevision: snapshot.revision, workspace: { snippets: [payload] } })).status, 400);
+      }
+      await change('saveSnippet', { id, name, command, group: '' });
+      assert.equal((await request(alpha)).data.workspace.snippets[0].group, '');
     });
     await t.test('rejects secret fields, device paths, malformed imports and oversized bodies', async () => {
       for (const payload of [{ name: 'Invalid', address: 'x.test', password: 'synthetic-only' }, { name: 'Invalid', address: 'x.test', privateKeyPath: 'C:\\private-key' },
@@ -289,10 +310,63 @@ test('PostgreSQL workspace: real persistence, JWT authorization, isolation and c
       sql(`${scoped} INSERT INTO termlume.host_groups(id,workspace_id,name,sort_order) VALUES(gen_random_uuid(),${literal(team)},'forbidden',0); COMMIT;`, true);
       assert.equal((await action(beta, 'audit.list', {}, team)).status, 403);
       assert.equal((await action(beta, 'workspace.history', {}, team)).status, 200);
+      assert.equal((await action(beta, 'hostTrash.list', {}, team)).status, 403);
+      assert.equal((await action(beta, 'hostTrash.restore', { id: current.workspace.hosts[0].id, expectedRevision: current.revision }, team)).status, 403);
+      const settings = { connection: { keepAliveSeconds: 25, connectTimeoutSeconds: 20, sftpTimeoutSeconds: 30 } };
+      assert.deepEqual((await action(beta, 'personal.save', { expectedRevision: 0, settings }, team)).data, { revision: 1, settings });
+      assert.deepEqual((await action(alpha, 'personal.read', {}, team)).data, { revision: 0, settings: null });
+      assert.deepEqual((await action(beta, 'personal.read')).data, { revision: 0, settings: null });
       assert.equal((await action(alpha, 'workspace.memberRole', { id: betaMember, role: 'editor' }, team)).status, 200);
       current = (await request(beta, '/v1/workspace', 'GET', undefined, { 'X-TermLume-Workspace': team })).data;
       assert.equal((await request(beta, '/v1/workspace/changes', 'POST', { expectedRevision: current.revision, operation: 'saveSnippet', payload: { name: 'Team command', command: 'uptime' } }, { 'X-TermLume-Workspace': team })).status, 200);
       assert.equal((await action(beta, 'workspace.invite', { role: 'viewer' }, team)).status, 403);
+    });
+    await t.test('personal settings are private, do not advance shared revisions and reject stale or malformed writes', async () => {
+      const initial = (await request(alpha)).data;
+      const [host, jump] = initial.workspace.hosts;
+      const hostId = host.id;
+      const route = { hostId, type: 'jump', authentication: 'keyInteractive', endpoint: 'A'.repeat(64),
+        jumpHostId: jump.id, jumpEndpoint: 'B'.repeat(64) };
+      const proxy = { hostId: jump.id, type: 'socks5', authentication: 'agent', endpoint: 'B'.repeat(64),
+        proxyHost: 'proxy.example.test', proxyPort: 1080 };
+      const connection = { keepAliveSeconds: 0, connectTimeoutSeconds: 30, sftpTimeoutSeconds: 90 };
+      const place = { hostId, scope: 'C'.repeat(64), paths: ['/home/test', '/备份/文件'] };
+      const forward = { id: crypto.randomUUID().replaceAll('-', ''), hostId, name: 'Test TCP', localPort: 15432,
+        remoteHost: 'db.example.test', remotePort: 5432 };
+      const settings = { connection, routes: [route, proxy], sftp: [place], forwards: [forward] };
+      const save = (settings, expectedRevision = 0) => action(alpha, 'personal.save', { expectedRevision, settings });
+      for (const invalid of [
+        { secret: 'synthetic' }, { connection: { ...connection, autoReconnect: true } }, { connection: { ...connection, keepAliveSeconds: 1 } },
+        { connection: { ...connection, connectTimeoutSeconds: '30' } }, { connection: { keepAliveSeconds: 25 } },
+        { routes: [null] }, { routes: [route, route] }, { routes: [{ ...route, jumpHostId: hostId }] },
+        { routes: [{ ...route, endpoint: 'invalid' }] }, { routes: [{ ...route, privateKeyPath: '/local/key' }] },
+        { routes: [{ ...proxy, agentFingerprint: 'synthetic' }] }, { routes: [{ ...proxy, proxyHost: 'user:password@proxy.test' }] },
+        { routes: [{ ...proxy, authentication: 'unknown' }] }, { routes: [{ ...proxy, proxyPort: 0 }] },
+        { sftp: [{ ...place, paths: ['/path/../other'] }] }, { sftp: [{ ...place, paths: ['C:\\local'] }] },
+        { sftp: [{ ...place, paths: [null] }] }, { sftp: [{ ...place, paths: Array.from({ length: 21 }, (_, i) => '/' + i) }] },
+        { forwards: [{ ...forward, localPort: 1023 }] }, { forwards: [{ ...forward, password: 'synthetic' }] },
+        { forwards: [forward, { ...forward, id: jump.id, name: 'TEST TCP' }] }, { forwards: [{ ...forward, remoteHost: 'bad\nhost' }] }
+      ]) assert.equal((await save(invalid)).status, 400, 'Invalid personal setting must not be accepted');
+      const duplicate = '{"action":"personal.save","payload":{"expectedRevision":0,"settings":{"routes":[],"routes":[]}}}';
+      assert.equal((await request(alpha, '/v1/workspace/actions', 'POST', duplicate)).status, 400);
+      assert.equal((await action(alpha, 'personal.save', { settings })).status, 400);
+      assert.equal((await action(alpha, 'personal.read', { userId: betaMember })).status, 400);
+      assert.deepEqual((await action(alpha, 'personal.read')).data, { revision: 0, settings: null });
+      const writes = await Promise.all([save(settings), save(settings)]);
+      assert.deepEqual(writes.map(item => item.status).sort(), [200, 409]);
+      assert.deepEqual((await action(alpha, 'personal.read')).data, { revision: 1, settings });
+      assert.deepEqual((await request(alpha)).data, initial);
+      assert.deepEqual((await action(alpha, 'personal.read', {}, team)).data, { revision: 0, settings: null });
+      assert.deepEqual((await action(beta, 'personal.read')).data, { revision: 0, settings: null });
+      const scoped = "BEGIN; SET LOCAL ROLE termlume_app; SELECT set_config('termlume.issuer'," + literal(issuer) +
+        ",true),set_config('termlume.subject','alpha',true);";
+      const foreign = ' FROM termlume.personal_settings WHERE workspace_id=' + literal(team);
+      assert.equal(sql(scoped + ' SELECT count(*)' + foreign + '; ROLLBACK;').split('\n').at(-1), '0');
+      assert.equal(sql(scoped + ' WITH changed AS (UPDATE termlume.personal_settings SET settings=NULL WHERE workspace_id=' +
+        literal(team) + ' RETURNING user_id) SELECT count(*) FROM changed; ROLLBACK;').split('\n').at(-1), '0');
+      assert.deepEqual((await save(null, 1)).data, { revision: 2, settings: null });
+      assert.equal((await save(settings, 0)).status, 409);
+      assert.deepEqual((await action(alpha, 'personal.read')).data, { revision: 2, settings: null });
     });
     await t.test('operation IDs prevent duplicate creates and favorite toggles after lost responses', async () => {
       const before = (await request(alpha)).data;
@@ -311,12 +385,107 @@ test('PostgreSQL workspace: real persistence, JWT authorization, isolation and c
       const history = await action(alpha, 'workspace.history', {}, team); assert.equal(history.status, 200); assert.ok(history.data.length >= 3);
       const baseline = history.data.find(item => item.revision === 0); assert.ok(baseline);
       const current = (await request(alpha, '/v1/workspace', 'GET', undefined, { 'X-TermLume-Workspace': team })).data;
+      const connection = (await action(beta, 'personal.read', {}, team)).data.settings.connection;
+      const routes = [{ hostId: current.workspace.hosts[0].id, endpoint: 'A'.repeat(64), type: 'direct', authentication: 'interactive' }];
+      const settings = { connection, routes };
+      assert.equal((await action(beta, 'personal.save', { expectedRevision: 1, settings }, team)).status, 200);
       assert.equal((await action(beta, 'workspace.restore', { revision: 0, expectedRevision: current.revision - 1 }, team)).status, 409);
+      assert.deepEqual((await action(beta, 'personal.read', {}, team)).data, { revision: 2, settings });
       const restore = await action(alpha, 'workspace.restore', { revision: 0, expectedRevision: current.revision }, team); assert.equal(restore.status, 200); assert.deepEqual(restore.data.workspace.hosts, []); assert.deepEqual(restore.data.workspace.snippets, []);
+      assert.equal((await action(beta, 'hostTrash.list', {}, team)).data[0].id, current.workspace.hosts[0].id);
+      assert.deepEqual((await action(beta, 'personal.read', {}, team)).data, { revision: 3, settings: { connection, routes: [] } });
       const audit = await action(alpha, 'audit.list', {}, team); assert.equal(audit.status, 200); assert.ok(audit.data.entries.some(row => row.action === 'workspace.restored'));
       const scope = `BEGIN; SET LOCAL ROLE termlume_app; SELECT set_config('termlume.issuer',${literal(issuer)},true),set_config('termlume.subject','alpha',true);`;
       sql(`${scope} DELETE FROM termlume.audit_events; COMMIT;`, true); sql(`${scope} UPDATE termlume.audit_events SET summary='forged'; COMMIT;`, true);
       assert.equal((await action(alpha, 'workspace.delete', {}, (await request(alpha)).data.context.id)).status, 403);
+    });
+    await t.test('only true host deletions remove linked settings, even when a host ID is later reused', async () => {
+      const token = issue('cleanup');
+      await change('saveHost', { name: 'Server', address: 'server.test' }, token);
+      const saved = await change('saveHost', { name: 'Gateway', address: 'gateway.test' }, token);
+      const [host, jump] = saved.workspace.hosts;
+      const forward = { id: host.id, hostId: host.id, name: 'Server TCP', localPort: 14433, remoteHost: '127.0.0.1', remotePort: 443 };
+      const settings = {
+        routes: [{ hostId: host.id, endpoint: 'A'.repeat(64), type: 'jump', authentication: 'default', jumpHostId: jump.id, jumpEndpoint: 'B'.repeat(64) }],
+        sftp: [{ hostId: jump.id, scope: 'C'.repeat(64), paths: ['/tmp'] }],
+        forwards: [forward, { ...forward, id: jump.id, hostId: jump.id }]
+      };
+      assert.deepEqual((await action(token, 'personal.save', { expectedRevision: 0, settings })).data, { revision: 1, settings });
+      await change('saveHost', { ...jump, name: 'Renamed' }, token);
+      const starred = await change('favorite', { id: host.id }, token);
+      const imported = await request(token, '/v1/workspace/import', 'POST', {
+        expectedRevision: starred.revision, workspace: { groups: ['extra'] }
+      });
+      assert.equal(imported.status, 200);
+      assert.equal((await action(token, 'workspace.restore', { expectedRevision: imported.data.revision, revision: saved.revision })).status, 200);
+      assert.deepEqual((await action(token, 'personal.read')).data, { revision: 1, settings });
+      const removed = await change('deleteHost', { id: jump.id }, token);
+      const cleaned = { revision: 2, settings: { routes: [], sftp: [], forwards: [forward] } };
+      assert.deepEqual((await action(token, 'personal.read')).data, cleaned);
+      assert.equal((await action(token, 'personal.save', { expectedRevision: 1, settings })).status, 409);
+      assert.equal((await action(token, 'workspace.restore', { expectedRevision: removed.revision, revision: saved.revision })).status, 200);
+      assert.deepEqual((await action(token, 'personal.read')).data, cleaned);
+    });
+    await t.test('recycle bin restores only shared fields with a new ID, once, under revision and membership checks', async () => {
+      const token = issue('recycler');
+      const fields = { name: 'Recovered SSH', username: 'linux', address: 'recycle.example.test', port: 2201,
+        group: 'Archive', authType: 'key', color: 'blue', note: 'Preserved note' };
+      const created = await change('saveHost', { ...fields, favorite: true }, token);
+      const id = created.workspace.hosts[0].id;
+      await change('connected', { id }, token);
+      const settings = { routes: [{ hostId: id, endpoint: 'D'.repeat(64), type: 'direct', authentication: 'agent' }] };
+      assert.equal((await action(token, 'personal.save', { settings, expectedRevision: 0 })).status, 200);
+      const deleted = await change('deleteHost', { id }, token);
+      const listed = (await action(token, 'hostTrash.list')).data;
+      assert.equal(listed.length, 1); assert.equal(listed[0].id, id);
+      assert.equal(Date.parse(listed[0].expiresAt) - Date.parse(listed[0].deletedAt), 30 * 86400000);
+      assert.deepEqual(Object.keys(listed[0]).sort(), ['address', 'deletedAt', 'expiresAt', 'group', 'id', 'name', 'port', 'username']);
+      assert.deepEqual((await action(token, 'hostTrash.list', { offset: 1, limit: 1 })).data, []);
+      assert.equal((await action(alpha, 'hostTrash.list', {}, deleted.context.id)).status, 403);
+      assert.equal((await action(alpha, 'hostTrash.restore', { id, expectedRevision: snapshot.revision })).status, 404);
+      const scope = `BEGIN; SET LOCAL ROLE termlume_app; SELECT set_config('termlume.issuer',${literal(issuer)},true),set_config('termlume.subject','alpha',true);`;
+      assert.equal(sql(`${scope} SELECT count(*) FROM termlume.host_trash WHERE id=${literal(id)}; ROLLBACK;`).split('\n').at(-1), '0');
+      assert.deepEqual((await action(token, 'personal.read')).data.settings.routes, []);
+      const restore = expectedRevision => action(token, 'hostTrash.restore', { id, expectedRevision });
+      assert.equal((await restore(deleted.revision - 1)).status, 409);
+      const writes = await Promise.all([restore(deleted.revision), restore(deleted.revision)]);
+      assert.deepEqual(writes.map(item => item.status).sort(), [200, 409]);
+      const result = writes.find(item => item.status === 200).data;
+      assert.notEqual(result.id, id); assert.equal(result.revision, deleted.revision + 1);
+      assert.equal((await restore(result.revision)).status, 404);
+      const current = (await request(token)).data;
+      assert.deepEqual(current.workspace.hosts, [{ ...fields, id: result.id, lastConnectedAt: null, favorite: false, privateKeyPath: '' }]);
+      assert.deepEqual((await action(token, 'hostTrash.list')).data, []);
+      assert.deepEqual((await action(token, 'personal.read')).data.settings.routes, []);
+      assert.equal((await action(token, 'workspace.history')).data[0].operation, 'restoreHost');
+      assert.equal((await action(token, 'audit.list')).data.entries.filter(row => row.action === 'workspace.restoreHost').length, 1);
+
+      // 即使旧客户端显式复用已删 ID，也不能用回收站覆盖后来创建的主机。
+      const removed = await change('deleteHost', { id: result.id }, token);
+      const recreated = await request(token, '/v1/workspace/changes', 'POST', {
+        expectedRevision: removed.revision, operation: 'saveHost', newId: result.id, payload: { name: 'New host', address: 'new.example.test' }
+      });
+      assert.equal(recreated.status, 200);
+      assert.equal((await action(token, 'hostTrash.restore', { id: result.id, expectedRevision: recreated.data.revision })).status, 409);
+      assert.equal((await request(token)).data.workspace.hosts[0].name, 'New host');
+    });
+    await t.test('expired trash is inaccessible until cleanup, which preserves other recent deletions', async () => {
+      const token = issue('expiry');
+      const archive = async name => {
+        const added = await change('saveHost', { name, address: 'expire.example.test' }, token);
+        const id = added.workspace.hosts[0].id;
+        const deleted = await change('deleteHost', { id }, token);
+        return { id, revision: deleted.revision, workspace: deleted.context.id };
+      };
+      const expired = await archive('old');
+      const recent = await archive('recent');
+      sql(`UPDATE termlume.host_trash SET deleted_at=now()-interval '31 days' WHERE workspace_id=${literal(expired.workspace)} AND id=${literal(expired.id)};`);
+      assert.deepEqual((await action(token, 'hostTrash.list')).data.map(row => row.id), [recent.id]);
+      assert.equal((await action(token, 'hostTrash.restore', { id: expired.id, expectedRevision: recent.revision })).status, 404);
+      const count = `SELECT count(*) FROM termlume.host_trash WHERE workspace_id=${literal(expired.workspace)};`;
+      assert.equal(sql(count), '2');
+      assert.equal(sql(`BEGIN; SET LOCAL ROLE termlume_app; SELECT termlume.prune_host_trash(); RESET ROLE; ${count} ROLLBACK;`), '1');
+      assert.equal((await action(token, 'hostTrash.restore', { id: recent.id, expectedRevision: recent.revision })).status, 200);
     });
     await t.test('cloud trust requires managers, validates fingerprints and refuses silent replacement', async () => {
       const entry = { endpoint: '[shared.test]:22 ssh-ed25519', address: 'shared.test', port: 22, algorithm: 'ssh-ed25519', fingerprint: 'SHA256:' + Buffer.alloc(32, 1).toString('base64').replace(/=$/, ''), metadata: {} };

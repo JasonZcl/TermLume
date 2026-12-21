@@ -9,7 +9,7 @@ const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { Backend } = require('../backend.cjs');
-const { createOidcFixture } = require('../../tests/oidc-fixture.cjs');
+const { createOidcFixture, createPersonalSettingsFixture } = require('../../tests/oidc-fixture.cjs');
 
 const runtime = (process.platform === 'darwin' ? 'osx' : process.platform === 'win32' ? 'win' : 'linux') + '-' + process.arch;
 const executable = process.env.TERMLUME_TEST_BACKEND || path.resolve(__dirname, '../backend', runtime, process.platform === 'win32' ? 'TermLume.DesktopBackend.exe' : 'TermLume.DesktopBackend');
@@ -121,9 +121,32 @@ test('SFTP places are isolated by host, session, workspace and account', { timeo
     assert.deepEqual(saved.recent, []);
     assert.equal(saved.favorites.length, 19);
 
+    // 同步仅针对当前已验证的远端和账号。计划与实际写入之间再次校验会话。
+    const cloud = createPersonalSettingsFixture();
+    oidc.setBehavior(cloud);
+    const sync = (action, ticket) => call('profileSync', { action, workspaceId, sessionId, category: 'sftp', ticket, confirmed: true });
+    const preview = await sync('preview');
+    assert.equal(preview.cloud, null);
+    assert.deepEqual(preview.local.sftp[0].paths, saved.favorites);
+    assert.equal(cloud.settings, null);
+    await sync('upload', preview.ticket);
+    assert.deepEqual(cloud.settings, preview.local);
+    assert.doesNotMatch(JSON.stringify(cloud.settings), /recent|missing|remember|test-only|127\.0\.0\.1/);
+    await remoteCall('visit', '/recent');
+    await remoteCall('unpin', '/favorites1');
+    const restore = await sync('preview');
+    assert.equal((await remoteCall('read')).favorites.length, 18);
+    await sync('apply', restore.ticket);
+    assert.deepEqual(await remoteCall('read'), { ...saved, recent: ['/recent'] });
+    assert.deepEqual((await localCall('read')).favorites, [localPath]);
+    await remoteCall('clear');
+    const stale = await sync('preview');
     await call('sftpDisconnect', { sessionId });
+    assert.equal((await request('profileSync', { action: 'apply', workspaceId, sessionId, category: 'sftp',
+      ticket: stale.ticket, confirmed: true })).ok, false);
     await reject({ side: 'remote', sessionId });
     await connect(alias);
+    assert.equal((await sync('preview')).cloud, null);
     assert.deepEqual(await remoteCall('read'), baseline);
     await call('sftpDisconnect', { sessionId });
     await connect();

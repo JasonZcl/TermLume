@@ -13,7 +13,7 @@ RUN dotnet publish TermLume.Api/TermLume.Api.csproj -c Release --no-restore --se
 FROM mcr.microsoft.com/dotnet/aspnet:11.0.1
 WORKDIR /app
 LABEL org.opencontainers.image.title="TermLume Workspace API" \
-      org.opencontainers.image.version="0.9.0" \
+      org.opencontainers.image.version="0.10.0" \
       org.opencontainers.image.description="ABP Framework workspace service with Aegis-IAM and PostgreSQL"
 COPY --from=build /out .
 ENV ASPNETCORE_URLS=http://+:8080

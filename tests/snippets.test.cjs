@@ -159,3 +159,21 @@ test('bridge failures are reported rather than claiming execution success', asyn
   await assert.rejects(state.api.applySnippet({ command: 'pwd' }, 'session-a', 'run'), /queue failure/);
   assert.equal(state.notices.length + state.shown.length, 0);
 });
+
+test('snippet variables are distinct, explicit and transient, without interpreting Docker templates', () => {
+  const { context } = fixture();
+  const example = 'echo {{.Host}} {{var:path}} {{var:path}} {{var:num}}';
+  assert.deepEqual([...context.snippetVariables(example)], ['path', 'num']);
+  const values = new Map([['var-path', '/srv/service'], ['var-num','42']]);
+  assert.equal(context.fillSnippet(example, values), 'echo {{.Host}} /srv/service /srv/service 42');
+  values.delete('var-num');
+  assert.throws(() => context.fillSnippet(example, values));
+  assert.match(context.fillSnippet(example, values, true), /{{var:num}}/);
+  for (const bad of ['', 'two words', 'x\npwd', 'a&&b', '$(pwd)', 'a;pwd', 'a'.repeat(257)]) {
+    values.set('var-num', bad);
+    assert.throws(() => context.fillSnippet(example, values));
+  }
+  assert.throws(() => context.snippetVariables('{{var:1x}}'));
+  assert.throws(() => context.snippetVariables(Array.from({length:13}, (_,i) => '{{var:x'+i+'}}').join(' ')));
+  assert.ok(!context.snippetBadge({ group: '<img>' }).includes('<img>'));
+});

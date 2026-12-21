@@ -355,3 +355,8 @@ dialog::backdrop { background: #10101caa; backdrop-filter: blur(4px); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+#snippet-filter { max-width: 100%; margin-bottom: 16px; border-radius: 8px; padding: 8px 12px; background: var(--panel); color: var(--text); border: 1px solid var(--border); }
+.snippet-heading span { min-width: 0; overflow-wrap: anywhere; }
+.snippet-group { display: block; color: var(--accent); margin-top: 4px; font-weight: 400; font-size: 11px; overflow-wrap: anywhere; }
+#editor-form .field small { color: var(--muted); font-size: 11px; line-height: 1.65; }

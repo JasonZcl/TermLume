@@ -54,7 +54,8 @@ TermLume.Shared → HTTPS / 本机 HTTP → TermLume.Api → PostgreSQL
 - 原生窗口取消返回 `null`。提交返回 `{ secret, remember, useSaved }`，仅由共享核心读取。Agent 与交互模式先确认端点，每个交互问题单独弹出遮罩输入框，最多应答 8 次。原生适配器不保存凭据，不向工作区页面返回密码。
 - `WorkspaceController.Credentials.cs` 在请求前后核对目标、连接方式和当前账号。`SshCredentialStore` 把凭据及绑定摘要交给 `NativeCredentialStore`。本机索引 `ssh-credentials.json` 仅保存元数据。绑定包含工作区、主机、路由和服务器信任记录。每次写入使用独立修订号，防止旧请求的延迟失败删除新凭据。IAM 和 SSH 使用不同的系统凭据名称。
 - `SshAgent` 通过 Windows OpenSSH 管道或 `SSH_AUTH_SOCK` 获取公开指纹，仅允许选中的密钥签署当前 SSH 用户认证请求，不提供代理转发。`SshAuthentication` 为 SSH、SFTP 和跳板机提供相同的认证选项。
-- `WorkspaceController.Sftp.cs` 保管会话内的续传记录。前端只能用任务标识与当前 SFTP 会话请求继续或放弃。`SftpSession.Transfer.cs` 核验路径、源文件元数据、已写入部分和摘要，成功后提交临时文件，不覆盖同名文件。
+- `WorkspaceController.Sftp.cs` 管理任务。`WorkspaceController.SftpCheckpoints.cs` 与 `SftpCheckpointStore.cs` 使用系统凭据库中的密钥和 AES-GCM，将双栏普通文件断点保存在账号工作区目录。仅接受当前工作区的断点标识。重开后须重新取得本地访问范围并核对主机、路线、指纹和两端已传内容。
+- `SftpSession.Transfer.cs` 在已确认的数据块边界暂停。`SftpSession.Commit.cs` 处理同名策略，比较传输流、源文件和接收端临时文件的 SHA-256。覆盖前检查原目标状态，提交后核验备份再清理。
 - 系统剪贴板和私钥文件选择由共享控制器统一鉴权后调用桌面壳；原生实现保留在平台适配器。窗口控制由桌面壳直接处理。
 
 ### 调度与退出
@@ -118,10 +119,16 @@ macOS 的 PortableTests 使用 `-r osx-arm64` 或 `-r osx-x64`。共享控制器
 
 `TermLume.Api` 使用数据库事务、RLS 和固定 search_path 的权限函数执行团队成员、设备、历史、审计与信任参考管理。历史只保存共享资产，个人偏好与本机信任不随恢复回退。客户端上报日志会被双重过滤；服务端审计由 API 生成，运行角色仅可追加读取。完整部署、备份恢复与权限说明见 [PostgreSQL 工作区](postgresql.md)。
 
-## 0.9.0 ABP 工作区服务
+## 变更对比和个人设置
+
+- `WorkspaceController.Conflicts.cs` 在工作区锁内读取最新版本，返回原版本、云端和草稿的可移植快照。客户端按记录选择。提交必须匹配预览票据、账号代次、原队列和服务器版本，只能选择已有操作。先验证整组再替换写前日志，随后按原顺序逐条提交。
+- `WorkspaceController.ProfileSync.cs` 只通过 `PersonalSettings` 交换允许的个人配置。服务端按工作区与用户隔离保存独立的修订号。远端收藏另按已验证的 SFTP 会话限定范围。SSH 私钥、Agent 选择和本机信任不会写入这些记录。
+- 主机删除、回收站和恢复记录由工作区数据库事务管理。恢复只复制共享字段，使用新的主机标识。回收站与 50 份共享历史、7 天日志分别清理。
+
+## 0.10.0 ABP 工作区服务
 
 服务端采用单项目模块结构：`Application/WorkspaceAppService.cs` 实现 ABP 应用服务，`HttpApi/` 提供控制器与兼容桌面端的安全错误响应，`Security/` 将已验证的 IAM 身份映射为标准认证主体及请求作用域上下文。身份、设备和工作区选择始终从已认证请求读取，应用服务仍执行授权检查。
 
 已有 Npgsql 仓储继续负责事务内 RLS 上下文、操作去重和修订号。应用服务及控制器禁用自动 ABP 工作单元，避免与这些显式事务重叠；SQL 迁移及其历史校验值保持稳定。框架参数审计关闭，业务审计由原有仓储写入。仅发现业务及健康控制器，ABP 基础设施 API 不加入路由；严格 JSON、请求大小限制、Origin 拒绝和实时授权校验均有集成测试覆盖。
 
-`tools/Publish-WorkspaceDocker.ps1` 先备份已有 `termlume` 库，再准备配置、构建 `termlume-workspace-api:0.9.0`、验证迁移并启动容器。容器以非 root 身份和只读文件系统运行，数据库配置只读挂载，健康探针访问实际数据库。Docker 与本机开发服务使用相同的 `18741` 端口，部署脚本会关闭自己启动的本机 API。
+`tools/Publish-WorkspaceDocker.ps1` 先备份已有 `termlume` 库，再准备配置、构建 `termlume-workspace-api:0.10.0`、验证迁移并启动容器。容器以非 root 身份和只读文件系统运行，数据库配置只读挂载，健康探针访问实际数据库。Docker 与本机开发服务使用相同的 `18741` 端口，部署脚本会关闭自己启动的本机 API。

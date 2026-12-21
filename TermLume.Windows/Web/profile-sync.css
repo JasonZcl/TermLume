@@ -1,0 +1,29 @@
+#profile-sync { width: min(776px, 94vw); padding: 23px 25px; }
+#profile-sync .dialog-heading { margin-bottom: 16px; }
+#profile-sync .dialog-heading p { margin-top: 6px; overflow-wrap: anywhere; }
+#profile-sync .sync-categories { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; padding: 4px; border-radius: 9px; background: #1f2031; }
+#profile-sync .sync-categories button { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 10px 6px; border-radius: 6px; background: transparent; border: 1px solid transparent; color: #b5b7ce; font-size: 12px; }
+#profile-sync .sync-categories button:hover { background: #38394f; }
+#profile-sync .sync-categories [aria-pressed=true] { background: #41435e; border-color: #555978; color: #eaebff; }
+#profile-sync .sync-categories [aria-pressed=true] .icon, #profile-sync h3 .icon { color: var(--accent); }
+#profile-sync button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#profile-sync .sync-hint, #profile-sync .sync-host, #profile-sync .sync-status { color: #b5b7ce; font-size: 12px; line-height: 1.65; margin: 12px 0 0; overflow-wrap: anywhere; }
+#profile-sync .sync-host { display: block; color: var(--accent); margin-top: 4px; }
+#profile-sync .sync-status { color: var(--accent); }
+#profile-sync .sync-status.failed { color: #ffb5bd; }
+#profile-sync .sync-status:empty { display: none; }
+#profile-sync .sync-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+#profile-sync .sync-compare section { background: #202132; border: 1px solid #404159; border-radius: 9px; overflow: hidden; }
+#profile-sync h3 { display: flex; align-items: center; gap: 7px; padding: 11px 14px; margin: 0; border-bottom: 1px solid #393a50; font-size: 13px; font-weight: 550; }
+#profile-sync h3 small { color: #b8b9d4; margin-left: auto; font-weight: 400; }
+#profile-sync ul { margin: 0; padding: 0 14px; max-height: min(38vh, 380px); overflow-y: auto; list-style: none; }
+#profile-sync li { overflow-wrap: anywhere; padding: 9px 0; font-size: 12px; line-height: 1.5; white-space: pre-wrap; }
+#profile-sync li + li { border-top: 1px solid #343549; }
+#profile-sync li small { display: block; color: #b5b9d6; font-size: 11px; margin-top: 3px; }
+#profile-sync .sync-empty { text-align: center; margin: 32px auto; color: #aaaec8; font-size: 12px; }
+#profile-sync .dialog-footer { flex-wrap: wrap; margin-top: 18px; padding-top: 16px; }
+#profile-sync .danger-button { margin-right: auto; }
+@media (max-width: 660px) {
+  #profile-sync .sync-categories { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #profile-sync .sync-compare { grid-template-columns: minmax(0, 1fr); }
+}

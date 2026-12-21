@@ -61,6 +61,7 @@ public sealed class Snippet
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "";
     public string Command { get; set; } = "";
+    public string Group { get; set; } = "";
 }
 
 /// <summary>前后端共享的偏好结构；加载与保存前由 PreferenceSettings 统一规范化。</summary>

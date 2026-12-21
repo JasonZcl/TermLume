@@ -6,7 +6,8 @@ internal static partial class NativeCredentialStore
 {
     private const string Security = "/System/Library/Frameworks/Security.framework/Security";
     private const string CoreFoundation = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
-    private static string Service(string target) => target.StartsWith("TermLume/SSH/", StringComparison.Ordinal) ? "TermLume SSH" : "TermLume Aegis-IAM";
+    private static string Service(string target) => target.StartsWith("TermLume/SSH/", StringComparison.Ordinal) ? "TermLume SSH" :
+        target.StartsWith("TermLume/SFTP/", StringComparison.Ordinal) ? "TermLume SFTP" : "TermLume Aegis-IAM";
     private static readonly Lazy<IntPtr> securityLibrary = new(() => NativeLibrary.Load(Security));
     private static readonly Lazy<IntPtr> foundationLibrary = new(() => NativeLibrary.Load(CoreFoundation));
     private static IntPtr SecConstant(string name) => Marshal.ReadIntPtr(NativeLibrary.GetExport(securityLibrary.Value, name));

@@ -97,6 +97,10 @@ class BundleTests(unittest.TestCase):
                                  'global.json', 'NuGet.config', 'docker/compose.production.yml',
                                  'tools/prepare_production.py', 'docs/production.md',
                                  'TermLume.Api/Migrations/004_log_retention.sql',
+                                 'TermLume.Api/Migrations/006_workspace_tools.sql',
+                                 'tools/database_backup.py', 'docs/database-backup.md',
+                                 'docker/production/backup-role.sql', 'docker/production/termlume-backup.service',
+                                 'docker/production/termlume-backup.timer',
                                  'vendor/packages/SSH.NET.2026.0.0.2.nupkg'} <= names)
                 self.assertTrue(all(not name.startswith(('desktop/', 'TermLume.Windows/', 'tests/', '.local/')) for name in names))
                 self.assertTrue({'aegis-iam.json', 'workspace-api.json', 'docker/compose.development.yml'}.isdisjoint(names))
@@ -183,13 +187,13 @@ class DockerTests(unittest.TestCase):
                 self.assertEqual(sql("SELECT rolsuper,rolcreatedb,rolcreaterole,rolbypassrls FROM pg_roles WHERE rolname='termlume_app'"), 'f|f|f|f')
                 run(*compose, 'config', '--quiet')
                 run(*compose, '--profile', 'migration', 'run', '--rm', 'migrate')
-                self.assertEqual(sql('SELECT count(*) FROM public.termlume_migrations'), '5')
-                self.assertEqual(sql("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='termlume' AND c.relkind='r' AND c.relrowsecurity"), '16')
+                self.assertEqual(sql('SELECT count(*) FROM public.termlume_migrations'), '6')
+                self.assertEqual(sql("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='termlume' AND c.relkind='r' AND c.relrowsecurity"), '18')
                 run(*compose, 'up', '-d', '--no-build', '--wait', '--wait-timeout', '60', 'workspace-api')
                 run(*compose, 'exec', '-T', 'workspace-api', 'sh', '-c',
                     'test ! -e /app/aegis-iam.json && test ! -e /app/workspace-api.json')
                 with urllib.request.urlopen(f'http://127.0.0.1:{port}/healthz', timeout=5) as response:
-                    self.assertEqual(json.load(response), {'status': 'ok', 'version': '0.9.0', 'framework': 'ABP'})
+                    self.assertEqual(json.load(response), {'status': 'ok', 'version': '0.10.0', 'framework': 'ABP'})
                 with self.assertRaises(urllib.error.HTTPError) as denied:
                     urllib.request.urlopen(f'http://127.0.0.1:{port}/v1/workspace', timeout=5)
                 self.assertEqual(denied.exception.code, 401)

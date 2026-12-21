@@ -48,7 +48,7 @@ Windows 上可执行上述隔离测试，并交叉发布 `osx-arm64` / `osx-x64`
 - `npm run test:backend` 包含回环 SSH、SFTP 及断点续传测试。`npm run test:credentials` 单独检查 Electron 凭据窗口及 IPC 校验。
 - Windows 与 .NET 后端均通过项目引用使用 `TermLume.Shared`，工作区控制器、SSH / SFTP、认证、已知主机、持久化和本地文件服务只有一份实现。平台差异通过 `IWorkspaceHost`、`IWorkspaceDispatcher` 适配；不要在桌面壳或进程入口重复实现业务验证。必须继续使用 `NuGet.config` 固定来源的 `SSH.NET 2026.0.0.2`，不能换回没有接收限额的版本。详细约定见 [架构说明](../docs/architecture.md)。
 - 配置 / 日志位于 `~/Library/Application Support/TermLume/`，Electron 浏览器缓存位于其中的 `Desktop/`。替换应用不会重置数据。默认只卸载 `.app`；彻底删除数据必须由用户明确选择并先备份，不递归清理其他目录。
-- 退出时检查在线连接和传输，默认继续使用；明确确认后取消传输、等待清理并释放连接。后端异常退出会停止界面，不自动重新连接或替换损坏配置。
+- 退出时检查在线连接和传输，默认继续使用；确认退出后尝试保存双栏普通文件的断点，取消其他任务并释放连接。后端异常退出会停止界面，不自动重新连接或替换损坏配置。
 
 ## Developer ID 签名与公证
 
