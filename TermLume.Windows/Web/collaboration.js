@@ -148,12 +148,16 @@ async function reloadCollaboration() { collaborationData = null; collaborationEr
 
 async function switchWorkspace(id) {
   if (!await confirmAction(t('切换工作区？'), t('当前 SSH / SFTP 连接会关闭，传输会取消。待同步修改保留在原工作区。'))) return;
-  const result = await request('selectWorkspace', { id });
+  await request('selectWorkspace', { id });
   // 让切换之前的网页回调失效，原生端也会核验工作区代次。
   lockWorkspace(); authenticationError = '';
-  await unlockWorkspace();
-  refreshWorkspace(result);
-  resetCollaboration(); showView('hosts');
+  const generation = authenticationGeneration;
+  try {
+    await unlockWorkspace();
+  } catch (error) {
+    if (generation !== authenticationGeneration || !authenticationState.isAuthenticated) return;
+    lockWorkspace(); authenticationError = error.message; renderAuthentication();
+  }
 }
 
 document.addEventListener('click', async event => {

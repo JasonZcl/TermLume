@@ -5,26 +5,26 @@
         xmlns:local="clr-namespace:TermLume.Windows.Views"
         Width="520" SizeToContent="Height" WindowStyle="None" ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
-        Background="#252537" Foreground="#ECECF5" FontFamily="Segoe UI, Microsoft YaHei UI"
+        Background="{DynamicResource Native.Panel}" Foreground="{DynamicResource Native.Text}" FontFamily="Segoe UI, Microsoft YaHei UI"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="54" ResizeBorderThickness="0" GlassFrameThickness="0"
                             CornerRadius="12" UseAeroCaptionButtons="False" />
     </shell:WindowChrome.WindowChrome>
-    <Border BorderBrush="#49465E" BorderThickness="1" CornerRadius="12" Padding="28,24">
+    <Border BorderBrush="{DynamicResource Native.Border}" BorderThickness="1" CornerRadius="12" Padding="28,24">
         <StackPanel>
             <TextBlock Text="{Binding Title, RelativeSource={RelativeSource AncestorType=Window}}"
                        FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
-            <TextBox x:Name="Message" Margin="0,18,0,24" Foreground="#D1CFE6" FontSize="14"
+            <TextBox x:Name="Message" Margin="0,18,0,24" Foreground="{DynamicResource Native.Label}" FontSize="14"
                      Background="Transparent" BorderThickness="0" Padding="0" IsReadOnly="True"
                      MaxHeight="320" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap"
                      IsTabStop="False" ContextMenu="{x:Null}" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <StackPanel.Resources>
                     <Style TargetType="Button">
-                        <Setter Property="Foreground" Value="#ECECF5" />
-                        <Setter Property="Background" Value="#38384F" />
-                        <Setter Property="BorderBrush" Value="#575771" />
+                        <Setter Property="Foreground" Value="{DynamicResource Native.Text}" />
+                        <Setter Property="Background" Value="{DynamicResource Native.Button}" />
+                        <Setter Property="BorderBrush" Value="{DynamicResource Native.ButtonBorder}" />
                         <Setter Property="MinWidth" Value="90" />
                         <Setter Property="Padding" Value="18,10" />
                         <Setter Property="Cursor" Value="Hand" />
@@ -39,7 +39,7 @@
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Opacity" Value="0.85" /></Trigger>
                                         <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Opacity" Value="0.65" /></Trigger>
-                                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="#E4DCFF" /></Trigger>
+                                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource Native.Focus}" /></Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
                             </Setter.Value>
@@ -48,7 +48,7 @@
                 </StackPanel.Resources>
                 <Button x:Name="Dismiss" IsCancel="True" Content="{local:Translate '关闭'}" />
                 <Button x:Name="Trust" Content="{local:Translate '信任并保存'}" Visibility="Collapsed"
-                        Margin="10,0,0,0" Background="#AB9AF5" Foreground="#211C36" BorderBrush="#BEAEFF" />
+                        Margin="10,0,0,0" Background="{DynamicResource Native.Action}" Foreground="{DynamicResource Native.ActionText}" BorderBrush="{DynamicResource Native.Action}" />
             </StackPanel>
         </StackPanel>
     </Border>

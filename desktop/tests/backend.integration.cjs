@@ -176,6 +176,42 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
     const host = (await call('saveHost', profile)).hosts[0];
     const hostId = host.id;
     const restricted = (await call('saveHost', { ...profile, name: 'Key only', username: 'publickey-only' })).hosts.find(item => item.username === 'publickey-only');
+    await t.test('host tags and display settings are local, scoped and recover safely from invalid changes', async () => {
+      const { context, dataDirectory } = await call('workspaceSync');
+      const file = path.join(dataDirectory, 'workspace-display.json');
+      const display = payload => call('workspaceDisplay', { workspaceId: context.id, ...payload });
+      const reject = async payload => {
+        const response = await backend.request({ id: crypto.randomUUID(), op: 'workspaceDisplay', payload: { workspaceId: context.id, ...payload } });
+        assert.equal(response.ok, false);
+      };
+      const initial = await display({ action:'read' });
+      assert.deepEqual(initial, { width:182, list:false, recent:false, dismissed:false, tags:{} });
+      const start = oidc.requests.length;
+      const tags = ['synthetic-tag', '主机'];
+      await display({ action:'tags', hostId, tags });
+      const layout = { action:'layout', width:237, list:true, recent:true, dismissed:true };
+      await display(layout);
+      const saved = await display({ action:'read' });
+      assert.deepEqual(saved, { width:237, list:true, recent:true, dismissed:true, tags:{ [hostId]:tags } });
+      const before = fs.readFileSync(file);
+      for (const invalid of [[], ['name', 'NAME'], ['comma,'], ['中，文'], [' space'], ['line\nbreak'], ['x'.repeat(25)], Array.from({ length:13 }, (_,i) => String(i))]) {
+        await reject({ action:'tags', hostId, tags:invalid, ...(invalid.length ? {} : { workspaceId:'stale' }) });
+      }
+      await reject({ action:'tags', hostId:'deleted', tags:['invalid'] });
+      await reject({ ...layout, width:361 });
+      await reject({ ...layout, width:167 });
+      await reject({ ...layout, workspaceId:'stale' });
+      assert.deepEqual(fs.readFileSync(file), before);
+      assert.doesNotMatch(JSON.stringify(oidc.requests.slice(start)), /synthetic-tag/);
+      assert.doesNotMatch(JSON.stringify(await call('workspace')), /synthetic-tag/);
+      fs.writeFileSync(file, '{invalid');
+      await reject(layout);
+      assert.equal(fs.readFileSync(file, 'utf8'), '{invalid');
+      fs.writeFileSync(file, before);
+      await display({ action:'tags', hostId, tags:[] });
+      await display({ ...initial, action:'layout' });
+      assert.deepEqual(await display({ action:'read' }), initial);
+    });
     const initialLayout = { restore: true, tabs: [], productionHosts: [] };
     const primary = { hostId, name: '日志', pinned: true, peer: 1, direction: 'columns', ratio: 35 };
     const secondary = { hostId: restricted.id, name: '', pinned: false };

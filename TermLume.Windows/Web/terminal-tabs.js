@@ -260,6 +260,7 @@ function displayPanes() {
     const pane = session.pane;
     const paired = !!split && session.split === split;
     pane.classList.toggle('hidden', !paired && session !== current);
+    if ((paired || session === current) && !session.terminal) mountTerminal(session);
     pane.classList.toggle('focused-pane', session === current);
     pane.dataset.side = paired ? (session === split.first ? 'first' : 'second') : '';
     if (paired) {

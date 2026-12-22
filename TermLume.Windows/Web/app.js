@@ -98,7 +98,7 @@ document.addEventListener('click', async event => {
           logSnapshot = await request('clearLogs'); logPage = 1; renderPage(); toast('日志已清空');
         }
         break;
-      case 'sort': sortRecent = !sortRecent; renderPage(); break;
+      case 'sort': sortRecent = !sortRecent; renderPage(); persistDisplay(); break;
       case 'selectHost':
         selectedHostId = id;
         document.querySelectorAll('.host-card').forEach(card => card.classList.toggle('selected', card.dataset.id === id));
@@ -122,7 +122,7 @@ document.addEventListener('click', async event => {
         if (host && await confirmAction(t('删除主机？'), msg`将从工作区移除「${host.name}」。同步后可在主机回收站恢复，保留 30 天。已打开的会话不会断开。`)) { refreshWorkspace(await request('deleteHost', { id })); toast('主机已删除'); }
         break;
       case 'favorite': refreshWorkspace(await request('favorite', { id })); break;
-      case 'grid': case 'list': listView = action === 'list'; renderPage(); break;
+      case 'grid': case 'list': listView = action === 'list'; renderPage(); persistDisplay(); break;
       case 'closeEditor': $('#editor-dialog').close(); break;
       case 'pickKey': { const path = await request('pickKey'); if (path) $('#host-key').value = path; break; }
       case 'connect': await connectHost(id); break;
@@ -192,9 +192,10 @@ $('#editor-form').addEventListener('submit', async event => {
 });
 
 document.addEventListener('keydown', event => {
-  if (event.target.closest('.tab') && (event.key === 'Enter' || event.key === ' ') && event.target.matches('[role="tab"]')) { event.preventDefault(); event.target.click(); return; }
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+  if (event.target.closest?.('.tab') && (event.key === 'Enter' || event.key === ' ') && event.target.matches('[role="tab"]')) { event.preventDefault(); event.target.click(); return; }
   if ($('#editor-dialog').open || $('#confirm-dialog').open || !ready) return;
-  if (event.target.matches('.host-card') && ['Enter', ' '].includes(event.key)) {
+  if (event.target.matches?.('.host-card') && ['Enter', ' '].includes(event.key)) {
     event.preventDefault();
     if (event.key === 'Enter') connectHost(event.target.dataset.id).catch(error => toast(error.message, true));
     else event.target.click();
@@ -361,8 +362,10 @@ function workspaceGroups() {
 function renderSidebar() {
   $('#host-count').textContent = workspace.hosts.length;
   document.querySelectorAll('[data-view]').forEach(button => button.classList.toggle('active', button.dataset.view === currentView && !currentGroup));
+  const counts = new Map();
+  for (const host of workspace.hosts) counts.set(host.group, (counts.get(host.group) || 0) + 1);
   const groups = workspaceGroups();
-  $('#groups').innerHTML = groups.length ? groups.map(group => `<button class="group-button ${currentGroup === group ? 'active' : ''}" data-action="group" data-group="${escapeHtml(group)}">${icon('folder')}<span>${escapeHtml(groupLabel(group))}</span><small>${workspace.hosts.filter(host => host.group === group).length}</small></button>`).join('') : uiHtml('<div class="group-empty">为主机设置分组，<br>让每个环境井井有条。</div>');
+  $('#groups').innerHTML = groups.length ? groups.map(group => `<button class="group-button ${currentGroup === group ? 'active' : ''}" data-action="group" data-group="${escapeHtml(group)}">${icon('folder')}<span>${escapeHtml(groupLabel(group))}</span><small>${counts.get(group) || 0}</small></button>`).join('') : uiHtml('<div class="group-empty">为主机设置分组，<br>让每个环境井井有条。</div>');
   $('#breadcrumb-label').textContent = activeSession ? t('终端会话') : viewLabel();
   refreshShortcutHints();
   updateFooter();
@@ -392,6 +395,7 @@ function updateFooter() {
 
 function showView(view, group = null) {
   if (!ready) return;
+  if (typeof resetHostFilters === 'function') resetHostFilters();
   currentView = view;
   currentGroup = group;
   resetTerminalTools();
@@ -399,6 +403,7 @@ function showView(view, group = null) {
   if (typeof refreshForwarding === 'function') refreshForwarding();
   query = '';
   $('#page-scroll').classList.remove('hidden');
+  $('#page-scroll').scrollTop = 0;
   $('#terminal-workspace').classList.add('hidden');
   renderSidebar(); renderTabs(); renderPage();
 }
@@ -408,6 +413,7 @@ function heading(eyebrow, title, subtitle, action = '') {
 }
 
 function renderPage() {
+  disposeHostResults();
   $('#breadcrumb-label').textContent = viewLabel();
   $('#page').classList.toggle('settings-page', currentView === 'settings');
   $('#page').classList.toggle('sftp-page', currentView === 'sftp');
@@ -418,68 +424,11 @@ function renderPage() {
   if (currentView === 'logs') return renderActivityLogs();
   if (currentView === 'snippets') return renderSnippets();
   if (currentView === 'settings') return renderSettings();
-  $('#page').innerHTML = ui`
-    <form class="quick-connect" id="quick-connect-form">
-      ${icon('search')}
-      <input id="quick-address" aria-label="快速连接地址" placeholder="查找主机，或输入 ssh user@hostname…" value="${escapeHtml(query)}" autocomplete="off" spellcheck="false">
-      <span class="keyboard">Enter ↵</span><button type="submit" class="quick-connect-button">快速连接</button>
-    </form>
-    <div class="library-toolbar">
-      <button class="secondary-button new-host-button" data-action="newHost">${icon('plus')}新建主机</button>
-      <button class="toolbar-button" data-action="openTerminal">${icon('terminal')}终端</button>
-      <button class="toolbar-button" data-action="newGroup">${icon('folder')}新建分组</button>
-      <div class="toolbar-spacer"></div>
-      <div class="view-switch"><button class="${listView ? '' : 'active'}" data-action="grid" title="卡片视图" aria-label="卡片视图">${icon('grid')}</button><button class="${listView ? 'active' : ''}" data-action="list" title="列表视图" aria-label="列表视图">${icon('list')}</button></div>
-      <button class="icon-button" data-view="favorites" title="查看收藏夹" aria-label="查看收藏夹">${icon('star')}</button>
-      <button class="icon-button ${sortRecent ? 'sort-active' : ''}" data-action="sort" title="${sortRecent ? t('当前按最近连接排序，点击按名称排序') : t('当前按名称排序，点击按最近连接排序')}" aria-label="切换主机排序">${icon('sort')}</button>
-    </div>
-    <div class="library-content"><div class="library-heading"><h1>${escapeHtml(viewLabel())}</h1><span class="count-badge" id="filtered-count">0</span><span class="library-summary">${workspace.hosts.length} 台主机<span>·</span>${workspaceGroups().length} 个分组</span></div><div id="host-results"></div></div>`;
-  $('#quick-address').addEventListener('input', event => { query = event.target.value; renderHosts(); });
-  $('#quick-connect-form').addEventListener('submit', async event => {
-    event.preventDefault();
-    try {
-      const address = $('#quick-address').value.trim();
-      const saved = workspace.hosts.find(host => host.name === address || host.address === address);
-      if (saved) await connectHost(saved.id);
-      else openHostEditor(parseQuickAddress(address));
-    } catch (error) { toast(error.message, true); }
-  });
-  renderHosts();
-  refreshShortcutHints();
-}
-
-function visibleHosts() {
-  let hosts = workspace.hosts.filter(host => (!currentGroup || host.group === currentGroup) && (currentView !== 'favorites' || host.favorite) && (currentView !== 'recent' || host.lastConnectedAt));
-  const normalized = query.trim().toLocaleLowerCase();
-  if (normalized) hosts = hosts.filter(host => [host.name, host.address, host.username, host.group, groupLabel(host.group), host.note].some(value => value.toLocaleLowerCase().includes(normalized)));
-  return [...hosts].sort((first, second) => currentView === 'recent' || sortRecent ? new Date(second.lastConnectedAt || 0) - new Date(first.lastConnectedAt || 0) || first.name.localeCompare(second.name, uiLocale()) : first.name.localeCompare(second.name, uiLocale()));
+  renderHostPage();
 }
 
 function renderHosts() {
-  const hosts = visibleHosts();
-  $('#filtered-count').textContent = hosts.length;
-  const target = $('#host-results');
-  if (!hosts.length) {
-    const firstHost = !workspace.hosts.length && !query && currentView === 'hosts' && !currentGroup;
-    const emptyGroup = currentGroup && !query;
-    const message = query ? t('没有找到匹配的主机，试试其他关键词，或按 Enter 创建连接。') : emptyGroup ? t('分组已准备好，添加主机时会自动归入此分组。') : currentView === 'favorites' ? t('还没有收藏，点击主机上的星标即可添加。') : currentView === 'recent' ? t('连接过的主机会出现在这里。') : t('添加第一台主机，开始你的终端工作空间。');
-    target.innerHTML = `<div class="library-empty"><div class="empty-terminal-mark">${icon(emptyGroup ? 'folder' : firstHost ? 'terminal' : 'search')}</div><h2>${emptyGroup ? t('分组中还没有主机') : firstHost ? t('连接，从这里开始') : t('这里还没有主机')}</h2><p>${message}</p>${firstHost || emptyGroup ? ui`<button class="secondary-button" data-action="newHost">${icon('plus')}${emptyGroup ? t('添加主机到此分组') : t('添加第一台主机')}</button><span class="empty-shortcut">或使用 Ctrl + N 快速创建</span>` : ''}</div>`;
-    updateWorkspaceEditControls('hosts');
-    refreshShortcutHints();
-    return;
-  }
-  target.innerHTML = `<div class="host-grid ${listView ? 'list' : ''}">${hosts.map(host => {
-    const online = [...sessions.values()].some(session => session.host.id === host.id && session.status === 'connected');
-    const route = workspaceSyncState.routes?.[host.id];
-    const details = `${host.username}@${host.address}:${host.port}\n${groupLabel(host.group)} · ${host.authType === 'key' ? t('私钥认证') : t('密码认证')}${host.note ? '\n' + host.note : ''}`;
-    return ui`<article class="host-card ${selectedHostId === host.id ? 'selected' : ''}" data-action="selectHost" data-id="${escapeHtml(host.id)}" tabindex="0" aria-label="选择主机 ${escapeHtml(host.name)}" title="${escapeHtml(details)}">
-      <div class="host-avatar ${['blue', 'purple', 'amber'].includes(host.color) ? host.color : 'mint'}">${icon('terminal')}${online ? '<span class="host-online-dot"></span>' : ''}</div>
-      <div class="host-identity"><div class="host-name">${productionBadge(host)}${escapeHtml(host.name)}</div><div class="host-subtitle"><span>ssh, ${escapeHtml(host.username)}</span><span class="host-address">${escapeHtml(host.address)}${host.port === 22 ? '' : ':' + host.port}</span></div></div>
-      <span class="host-group-label">${escapeHtml(groupLabel(host.group))}</span>
-      <div class="host-card-actions"><button class="icon-button host-favorite ${host.favorite ? 'favorite-on' : ''}" data-action="favorite" data-id="${escapeHtml(host.id)}" title="${host.favorite ? t('取消收藏') : t('收藏主机')}" aria-label="${host.favorite ? t('取消收藏') : t('收藏主机')}">${icon('star')}</button><button class="icon-button" data-action="editHost" data-id="${escapeHtml(host.id)}" title="编辑主机" aria-label="编辑主机">${icon('edit')}</button><button class="icon-button host-delete" data-action="deleteHost" data-id="${escapeHtml(host.id)}" title="删除主机" aria-label="删除主机">${icon('trash')}</button><button class="icon-button host-route ${route ? 'has-route' : ''}" data-action="route" data-id="${escapeHtml(host.id)}" title="${escapeHtml(t('连接方式') + ' · ' + routeName(route))}" aria-label="连接方式">${icon('link')}</button><button class="icon-button" data-action="openSftp" data-id="${escapeHtml(host.id)}" title="SFTP 文件传输" aria-label="打开 SFTP">${icon('folder')}</button><button class="connect-button" data-action="connect" data-id="${escapeHtml(host.id)}" title="连接到 ${escapeHtml(host.name)}">${icon('arrow')}<span>连接</span></button></div>
-    </article>`;
-  }).join('')}</div>`;
-  updateWorkspaceEditControls('hosts');
+  renderHostResults();
 }
 
 function terminalTheme() {
@@ -578,27 +527,35 @@ async function connectHost(hostId) {
 
 function createTerminalTab(host, restored = false) {
   const id = crypto.randomUUID();
-  const terminal = new Terminal({ ...terminalOptions(), allowProposedApi: false, rightClickSelectsWord: true });
-  const fit = new FitAddon.FitAddon();
-  terminal.loadAddon(fit);
   const pane = document.createElement('div');
   pane.className = 'terminal-pane';
   pane.id = 'terminal-' + id;
   $('#terminals').append(pane);
-  const session = { id, host: connectionSnapshot(host), terminal, fit, pane, status: restored ? 'closed' : 'connecting',
+  const session = { id, host: connectionSnapshot(host), terminal: null, fit: null, pane, status: restored ? 'closed' : 'connecting',
     attempt: 0, generation: authenticationGeneration, split:null, tabName:'', pinned:false, restored };
   sessions.set(id, session);
   pane.classList.add('hidden');
-  terminal.open(pane);
   attachPane(session);
-  if (restored) terminal.writeln(t('布局已恢复。点击“重新连接”建立新的 SSH 会话。'));
+  if (!restored) mountTerminal(session);
+  return session;
+}
+
+// 启动时只恢复标签、分屏和主机引用。第一次显示或手动重连时再创建 xterm、渲染器和回滚缓冲。
+function mountTerminal(session) {
+  if (session.terminal) return;
+  const terminal = new Terminal({ ...terminalOptions(), allowProposedApi: false, rightClickSelectsWord: true });
+  const fit = new FitAddon.FitAddon();
+  terminal.loadAddon(fit);
+  terminal.open(session.pane);
+  session.terminal = terminal;
+  session.fit = fit;
+  if (session.restored) terminal.writeln(t('布局已恢复。点击“重新连接”建立新的 SSH 会话。'));
   terminal.onData(data => {
     const sessionId = session.id;
     if (session.status === 'connected' && !session.stopping && sessions.get(sessionId) === session)
       request('input', { sessionId, data }).catch(error => { if (sessions.get(sessionId) === session) toast(error.message, true); });
   });
   terminal.onResize(() => syncPtySize(session));
-  return session;
 }
 
 // 登录和主机确认期间窗口可能已经改变。连接就绪时补发最新尺寸，避免事件和回复重复发送。
@@ -633,6 +590,7 @@ async function reconnectSession(previousId, automatic = false) {
   session.id = id;
   session.pane.id = 'terminal-' + id;
   session.host = connectionSnapshot(host);
+  mountTerminal(session);
   session.restored = false;
   session.status = 'connecting';
   session.attempt = automatic ? session.attempt + 1 : 0;
@@ -713,7 +671,7 @@ function updateConnectionState(session) {
 
 function fitActiveTerminal() {
   const session = sessions.get(activeSession);
-  if (!session || !session.terminal.element) return;
+  if (!session?.terminal?.element) return;
   if (session.split) {
     session.split.first.fit.fit();
     session.split.second.fit.fit();
@@ -755,7 +713,7 @@ async function closeSession(id, ask = true) {
   const partner = unpair(session);
   if (activeSession === id) resetTerminalTools();
   sessions.delete(id);
-  session.terminal.dispose();
+  session.terminal?.dispose();
   session.pane.remove();
   if (activeSession === id) {
     const next = partner?.id || [...sessions.keys()].at(-1);
@@ -844,13 +802,10 @@ function openHostEditor(initial = {}, group = currentGroup) {
     <div class="field full"><label for="host-auth">认证方式</label><select id="host-auth" name="authType"><option value="password" ${host.authType === 'password' ? 'selected' : ''}>密码认证 · Password</option><option value="key" ${host.authType === 'key' ? 'selected' : ''}>私钥认证 · SSH Key</option></select></div>
     <div class="field full ${host.authType === 'key' ? '' : 'hidden'}" id="key-field"><label for="host-key">本地私钥路径</label><div class="key-picker"><input id="host-key" name="privateKeyPath" value="${escapeHtml(host.privateKeyPath)}" placeholder="选择 id_ed25519 或 id_rsa" readonly><button type="button" class="secondary-button" data-action="pickKey">${icon('folder')}选择</button></div><span class="field-hint">只保存文件路径，不复制私钥。连接时可输入私钥口令。</span></div>
     <div class="field full"><span class="field-hint">使用 SSH Agent 或键盘交互？保存主机后，在“连接方式”中设置。</span></div>
+    ${hostTagField(host.id ? hostTagsFor(host.id) : [])}
     <div class="field full"><label for="host-note">备注<span>可选</span></label><textarea id="host-note" name="note" maxlength="2000" placeholder="关于这台主机的备注…">${escapeHtml(host.note)}</textarea></div>
     <div class="field full"><label>标识颜色</label><div class="color-picker">${['mint', 'blue', 'purple', 'amber'].map(color => `<label class="${color}" aria-label="${color}"><input type="radio" name="color" value="${color}" ${host.color === color ? 'checked' : ''}></label>`).join('')}</div></div>
-    </div><div class="form-security">${icon('shield')}主机配置和备注会同步到工作区。请勿在备注中填写密码。</div>${editorFooter(t('保存主机'))}`, async form => {
-    const values = Object.fromEntries(new FormData(form));
-    refreshWorkspace(await request('saveHost', { ...host, ...values, port: Number(values.port) }));
-    toast(host.id ? '主机配置已更新' : '主机已添加，点击「连接」开始工作');
-  });
+    </div><div class="form-security">${icon('shield')}主机配置和备注会同步到工作区。请勿在备注中填写密码。</div>${editorFooter(t('保存主机'))}`, form => saveHostEditor(form, host));
   $('#host-auth').addEventListener('change', event => $('#key-field').classList.toggle('hidden', event.target.value !== 'key'));
 }
 
@@ -885,10 +840,12 @@ function openSnippetEditor(snippet = {}) {
 
 
 new ResizeObserver(() => fitActiveTerminal()).observe($('#terminals'));
+bindSidebarResizer();
 bindTerminalTools();
 renderTabs();
 renderSidebar();
-new MutationObserver(updateSynchronizationNotice).observe($('#page'), { childList: true, subtree: true });
+// 权限变化由同步事件负责。页面替换单独刷新控件，不监听虚拟行、上传进度等子树变化。
+new MutationObserver(() => updateWorkspaceEditControls()).observe($('#page'), { childList: true });
 initializeAuthentication();
 request('window', { action: 'state' }).then(result => updateWindowState(result.maximized)).catch(() => {});
 document.querySelectorAll('.nav-item').forEach(button => {

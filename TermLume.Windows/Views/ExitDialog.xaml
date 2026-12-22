@@ -5,7 +5,7 @@
         xmlns:local="clr-namespace:TermLume.Windows.Views"
         Title="{local:Translate '退出 TermLume'}" Width="490" SizeToContent="Height"
         WindowStyle="None" ResizeMode="NoResize" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
-        Background="#252537" Foreground="#ECECF5" FontFamily="Segoe UI, Microsoft YaHei UI"
+        Background="{DynamicResource Native.Panel}" Foreground="{DynamicResource Native.Text}" FontFamily="Segoe UI, Microsoft YaHei UI"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="52" ResizeBorderThickness="0" GlassFrameThickness="0"
@@ -13,9 +13,9 @@
     </shell:WindowChrome.WindowChrome>
     <Window.Resources>
         <Style TargetType="Button">
-            <Setter Property="Foreground" Value="#ECECF5" />
-            <Setter Property="Background" Value="#36364D" />
-            <Setter Property="BorderBrush" Value="#50506A" />
+            <Setter Property="Foreground" Value="{DynamicResource Native.Text}" />
+            <Setter Property="Background" Value="{DynamicResource Native.Button}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Native.ButtonBorder}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Padding" Value="18,11" />
             <Setter Property="Cursor" Value="Hand" />
@@ -31,42 +31,42 @@
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Opacity" Value="0.85" /></Trigger>
                             <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Opacity" Value="0.65" /></Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="#E4DCFF" /></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource Native.Focus}" /></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
     </Window.Resources>
-    <Border BorderBrush="#49465E" BorderThickness="1" CornerRadius="12" Padding="28,20,28,26">
+    <Border BorderBrush="{DynamicResource Native.Border}" BorderThickness="1" CornerRadius="12" Padding="28,20,28,26">
         <StackPanel>
             <Grid Margin="0,0,0,20">
-                <TextBlock Text="TermLume" Foreground="#AFA6DD" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <TextBlock Text="TermLume" Foreground="{DynamicResource Native.Accent}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                 <Button Content="✕" IsCancel="True" HorizontalAlignment="Right" Padding="8,4" Background="Transparent"
                         BorderThickness="0" ToolTip="{local:Translate '继续使用'}" AutomationProperties.Name="{local:Translate '继续使用'}"
                         shell:WindowChrome.IsHitTestVisibleInChrome="True" />
             </Grid>
-            <Border Width="48" Height="48" HorizontalAlignment="Left" CornerRadius="14" Background="#25E6AD73" Margin="0,0,0,18">
-                <Path Width="23" Height="23" Stretch="Uniform" Stroke="#F0C18A" StrokeThickness="1.7"
+            <Border Width="48" Height="48" HorizontalAlignment="Left" CornerRadius="14" Background="{DynamicResource Native.WarningSoft}" Margin="0,0,0,18">
+                <Path Width="23" Height="23" Stretch="Uniform" Stroke="{DynamicResource Native.Warning}" StrokeThickness="1.7"
                       Data="M10,3 L3,3 3,21 10,21 M9,12 L22,12 M17,7 L22,12 17,17" />
             </Border>
             <TextBlock Text="{local:Translate '结束工作并退出？'}" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,10" />
             <TextBlock Text="{local:Translate '仍有连接或文件传输正在运行。请先保存远端工作。'}"
-                       Foreground="#A7A4BE" FontSize="12" LineHeight="21" TextWrapping="Wrap" />
-            <Border Background="#1E1E2E" BorderBrush="#39374E" BorderThickness="1" CornerRadius="10" Padding="16" Margin="0,20,0,16">
+                       Foreground="{DynamicResource Native.Muted}" FontSize="12" LineHeight="21" TextWrapping="Wrap" />
+            <Border Background="{DynamicResource Native.Inset}" BorderBrush="{DynamicResource Native.Border}" BorderThickness="1" CornerRadius="10" Padding="16" Margin="0,20,0,16">
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
-                    <StackPanel><TextBlock x:Name="SshCount" FontSize="23" FontWeight="SemiBold" /><TextBlock Text="{local:Translate 'SSH 连接'}" Foreground="#9995B0" FontSize="11" Margin="0,5,0,0" /></StackPanel>
-                    <StackPanel Grid.Column="1"><TextBlock x:Name="SftpCount" FontSize="23" FontWeight="SemiBold" /><TextBlock Text="{local:Translate 'SFTP 连接'}" Foreground="#9995B0" FontSize="11" Margin="0,5,0,0" /></StackPanel>
-                    <StackPanel Grid.Column="2"><TextBlock x:Name="TransferCount" FontSize="23" FontWeight="SemiBold" Foreground="#F0C18A" /><TextBlock Text="{local:Translate '文件传输'}" Foreground="#9995B0" FontSize="11" Margin="0,5,0,0" /></StackPanel>
+                    <StackPanel><TextBlock x:Name="SshCount" FontSize="23" FontWeight="SemiBold" /><TextBlock Text="{local:Translate 'SSH 连接'}" Foreground="{DynamicResource Native.Muted}" FontSize="11" Margin="0,5,0,0" /></StackPanel>
+                    <StackPanel Grid.Column="1"><TextBlock x:Name="SftpCount" FontSize="23" FontWeight="SemiBold" /><TextBlock Text="{local:Translate 'SFTP 连接'}" Foreground="{DynamicResource Native.Muted}" FontSize="11" Margin="0,5,0,0" /></StackPanel>
+                    <StackPanel Grid.Column="2"><TextBlock x:Name="TransferCount" FontSize="23" FontWeight="SemiBold" Foreground="{DynamicResource Native.Warning}" /><TextBlock Text="{local:Translate '文件传输'}" Foreground="{DynamicResource Native.Muted}" FontSize="11" Margin="0,5,0,0" /></StackPanel>
                 </Grid>
             </Border>
             <TextBlock Text="{local:Translate '退出会断开连接，远端任务可能终止。普通文件将尝试保留断点，其他传输会取消。'}"
-                       Foreground="#B9B2C9" FontSize="11" LineHeight="20" TextWrapping="Wrap" Margin="0,0,0,24" />
+                       Foreground="{DynamicResource Native.Label}" FontSize="11" LineHeight="20" TextWrapping="Wrap" Margin="0,0,0,24" />
             <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
                 <Button x:Name="KeepWorking" Content="{local:Translate '继续使用'}" IsCancel="True" Margin="0,0,10,0" />
-                <Button Grid.Column="1" Content="{local:Translate '断开并退出'}" Click="ConfirmExit" Background="#B65870" BorderBrush="#CE7C91" />
+                <Button Grid.Column="1" Content="{local:Translate '断开并退出'}" Click="ConfirmExit" Background="#AC3856" BorderBrush="#AC3856" Foreground="White" />
             </Grid>
         </StackPanel>
     </Border>

@@ -191,6 +191,7 @@ async function startSftpEditor(entry, permissions) {
   dialog.querySelectorAll('[data-editor-close]').forEach(button => button.addEventListener('click', dismiss));
   dialog.querySelector('[data-editor-save]').addEventListener('click', () => saveSftpEditor(panel));
   dialog.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (event.code !== 'KeyS' || !(isMacOS ? event.metaKey : event.ctrlKey) || event.altKey || event.shiftKey) return;
     event.preventDefault();
     event.stopPropagation();

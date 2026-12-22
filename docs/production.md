@@ -1,6 +1,6 @@
 # TermLume 正式部署指南
 
-这份指南以**同一台 CentOS 服务器已运行 Aegis-IAM、PostgreSQL 和 Nginx**为例。本次配套版本为 **工作区 API 0.11.0、数据库迁移 008、桌面端 0.17.0**。若现有 API 已为 0.11.0 且迁移已到 008，本次只更新桌面端即可。
+这份指南以**同一台 CentOS 服务器已运行 Aegis-IAM、PostgreSQL 和 Nginx**为例。本次配套版本为 **工作区 API 0.11.0、数据库迁移 008、桌面端 0.18.0**。若现有 API 已为 0.11.0 且迁移已到 008，本次只更新桌面端即可。
 
 | 你现在的情况 | 从这里开始 |
 | --- | --- |
@@ -186,7 +186,7 @@ curl.exe -fsS -m 10 https://termlume.leisora.icu/healthz
 
 ### 最后在桌面端登录
 
-首次使用 Windows 桌面端时，在你的电脑运行 `artifacts/TermLume-0.17.0-win-x64-Setup.exe` 安装。打开 TermLume，点击 **使用浏览器登录**，完成 IAM 授权。进入工作区后保存一条测试配置，退出程序并重开，确认可以恢复登录且能看到该配置。团队工作区另用管理员和只读成员验证权限。
+首次使用 Windows 桌面端时，在你的电脑运行 `artifacts/TermLume-0.18.0-win-x64-Setup.exe` 安装。打开 TermLume，点击 **使用浏览器登录**，完成 IAM 授权。进入工作区后保存一条测试配置，退出程序并重开，确认可以恢复登录且能看到该配置。团队工作区另用管理员和只读成员验证权限。
 
 ## 发布桌面客户端
 
@@ -194,10 +194,12 @@ curl.exe -fsS -m 10 https://termlume.leisora.icu/healthz
 
 从 0.17.0 起，请优先使用[签名与自动发布流程](release-automation.md)。它会先验证 Windows 安装包和校验文件，再公开发布。已启用工作流时请勿同时手工创建同标签的 Release。未配置签名证书的开发包只能手动安装，不应作为签名正式包分发。
 
-如需手工维护既有版本，请到 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 发布正式版。
+手动发布时，请在 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 创建版本，选择与安装包对应的代码提交，发布说明见完整仓库的 `docs/releases/0.18.0.md`。
 
-1. 准备与客户端版本一致的标签，例如 `v0.17.0`。填写简短的发布说明，客户端按纯文本显示。
-2. 附上 `TermLume-0.17.0-win-x64-Setup.exe` 和同名的 `.exe.sha256` 文件。发布 macOS 版本时，按实际架构附上 `TermLume-0.17.0-macOS-arm64.dmg` 或 `TermLume-0.17.0-macOS-x64.dmg`，也支持同名 ZIP。每次发布都要同步替换标签和文件名里的版本号。
+如果没有配置 Windows 签名证书，使用手工发布流程前，先在 GitHub 的 Actions 中停用 `Windows release` 工作流，避免创建版本标签时触发签名任务。保留客户端的签名校验，在发布说明中明确标注未签名并提示手动安装。
+
+1. 准备与客户端版本一致的标签，例如 `v0.18.0`。填写简短的发布说明，客户端按纯文本显示。
+2. 附上 `TermLume-0.18.0-win-x64-Setup.exe` 和同名的 `.exe.sha256` 文件。发布 macOS 版本时，按实际架构附上 `TermLume-0.18.0-macOS-arm64.dmg` 或 `TermLume-0.18.0-macOS-x64.dmg`，也支持同名 ZIP。每次发布都要同步替换标签和文件名里的版本号。
 3. 确认附件上传完成后再公开发布。打开发布页的 **Assets**，核对安装包和校验文件的名称与大小。GitHub 自动生成的两份 Source code 源码压缩包不算安装包。
 
 **发布后漏传安装包怎么办？** 打开原 Release，点击铅笔图标，补传与该标签版本一致的安装包和校验文件，等上传完成后点击 **Update release**。无需删除或重新创建标签。不要把不同版本的文件改名上传。
@@ -208,7 +210,7 @@ curl.exe -fsS -m 10 https://termlume.leisora.icu/healthz
 
 ## 已经部署过，怎样核对服务器版本
 
-桌面端 0.17.0 的团队分权、设备登录提醒和个人数据删除需要工作区 API 0.11.0 和数据库迁移 008。`/healthz` 返回的版本号不能说明服务器已装齐此前的依赖补丁和数据库迁移。
+桌面端 0.18.0 的团队分权、设备登录提醒和个人数据删除需要工作区 API 0.11.0 和数据库迁移 008。`/healthz` 返回的版本号不能说明服务器已装齐此前的依赖补丁和数据库迁移。
 
 要核对现有实例，在**服务器**执行以下只读命令。示例沿用第 4 步的 PostgreSQL 容器名和管理员账号。若启用了数据库密码验证，按提示输入，密码不要写在命令里。
 
@@ -345,7 +347,7 @@ sudo docker exec -it postgres psql -X -U postgres -d termlume \
 
 ### 第四步　验收后发布桌面版
 
-1. 用桌面版 0.17.0 登录，检查已有主机、片段、收藏和个人设置。用测试团队验证主机编辑者不能改片段、片段编辑者不能恢复已删除主机，二者都不能整版恢复或导入配置。
+1. 用桌面版 0.18.0 登录，检查已有主机、片段、收藏和个人设置。用测试团队验证主机编辑者不能改片段、片段编辑者不能恢复已删除主机，二者都不能整版恢复或导入配置。
 2. 从另一台设备登录测试账号，检查原设备能看到提醒。注销会永久删除 TermLume 个人工作区，不要拿正式账号做删除测试。删除边界及备份保留见[备份指南](database-backup.md)。
 3. 再执行第二步中的单次备份命令验证新库的恢复能力。已启用自动备份的实例可按[备份指南](database-backup.md)检查定时器。验收成功后再[发布桌面客户端](#发布桌面客户端)。
 
@@ -410,7 +412,7 @@ API 报无法读取配置时，检查 `/etc/termlume` 由 root 持有、权限 `
 ### 自定义端口或重打包桌面端
 
 - 默认回环端口 `18741` 已被占用时，首次初始化加上 `--api-port` 和空闲端口，并在 Nginx 上游和本机健康检查中使用同一个端口。已部署的实例同步修改 `/etc/termlume/compose.env` 的 `TERMLUME_API_PORT` 与 Nginx 上游，再启动 API 并重载 Nginx。
-- 使用自有域名时，更新 IAM 的 issuer、TermLume 初始化命令和 Nginx 站点，并在完整仓库的 `aegis-iam.json`、`workspace-api.json` 填写对应的正式 HTTPS 地址。Windows 用 `powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Build-Installer.ps1` 生成 `artifacts/TermLume-0.17.0-win-x64-Setup.exe`，macOS 按完整仓库的 `desktop/README.md` 分架构构建。
+- 使用自有域名时，更新 IAM 的 issuer、TermLume 初始化命令和 Nginx 站点，并在完整仓库的 `aegis-iam.json`、`workspace-api.json` 填写对应的正式 HTTPS 地址。Windows 用 `powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Build-Installer.ps1` 生成 `artifacts/TermLume-0.18.0-win-x64-Setup.exe`，macOS 按完整仓库的 `desktop/README.md` 分架构构建。
 
 ### 文件和运维命令
 

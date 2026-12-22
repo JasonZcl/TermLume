@@ -62,6 +62,7 @@ function renderSnippetPanel() {
     $('#snippet-search').value = snippetSearch;
     $('#snippet-search').addEventListener('input', event => { snippetSearch = event.target.value; renderSnippetPanel(); });
     $('#snippet-search').addEventListener('keydown', event => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); toggleSnippets(false); }
     });
   }

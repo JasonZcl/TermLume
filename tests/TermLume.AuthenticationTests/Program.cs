@@ -87,7 +87,7 @@ try
         await controller.HandleAsync(JsonSerializer.SerializeToElement(new { id, op = operation, payload = payload ?? new { } }, WorkspaceStore.JsonOptions)).WaitAsync(TimeSpan.FromSeconds(25));
         return host.Messages.Last(message => message.GetProperty("type").GetString() == "reply" && message.GetProperty("id").GetString() == id);
     }
-    foreach (var operation in new[] { "workspace", "saveHost", "saveGroup", "connect", "sftpDefaultLocal", "sftpDropUpload", "logs", "exportLogs", "preferences", "connectionSettings", "connectionRoute", "terminalLayout", "monitor", "agentKeys", "localSecurity", "sshCredentials", "sftpPause", "sftpCheckpoints", "sftpForgetCheckpoint", "sftpResume", "sftpDiscard", "sftpPlaces", "profileSync", "forwardTemplates", "workspaceConflicts", "sftpEditor", "forwarding", "updates", "diagnostics", "copy", "paste", "pickKey" })
+    foreach (var operation in new[] { "workspace", "saveHost", "saveGroup", "connect", "sftpDefaultLocal", "sftpDropUpload", "logs", "exportLogs", "preferences", "connectionSettings", "connectionRoute", "terminalLayout", "workspaceDisplay", "monitor", "agentKeys", "localSecurity", "sshCredentials", "sftpPause", "sftpCheckpoints", "sftpForgetCheckpoint", "sftpResume", "sftpDiscard", "sftpPlaces", "profileSync", "forwardTemplates", "workspaceConflicts", "sftpEditor", "forwarding", "updates", "diagnostics", "copy", "paste", "pickKey" })
     {
         var denied = await Call(operation);
         Check(!denied.GetProperty("ok").GetBoolean() && denied.GetProperty("errorCode").GetString() == "authentication_required", "Backend denies unauthenticated " + operation);

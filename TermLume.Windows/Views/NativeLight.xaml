@@ -1,0 +1,23 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <SolidColorBrush x:Key="Native.Window" Color="#F5F6FB" />
+    <SolidColorBrush x:Key="Native.Panel" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="Native.Inset" Color="#F3F4F9" />
+    <SolidColorBrush x:Key="Native.Input" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="Native.Text" Color="#22243D" />
+    <SolidColorBrush x:Key="Native.Label" Color="#434960" />
+    <SolidColorBrush x:Key="Native.Muted" Color="#5B6079" />
+    <SolidColorBrush x:Key="Native.Border" Color="#D8DCE9" />
+    <SolidColorBrush x:Key="Native.InputBorder" Color="#A7AFC6" />
+    <SolidColorBrush x:Key="Native.Button" Color="#ECEEF7" />
+    <SolidColorBrush x:Key="Native.ButtonBorder" Color="#C7CEE2" />
+    <SolidColorBrush x:Key="Native.Accent" Color="#5545BE" />
+    <SolidColorBrush x:Key="Native.AccentSoft" Color="#EDEBFC" />
+    <SolidColorBrush x:Key="Native.Action" Color="#604ED1" />
+    <SolidColorBrush x:Key="Native.ActionText" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="Native.Focus" Color="#34249B" />
+    <SolidColorBrush x:Key="Native.Warning" Color="#945508" />
+    <SolidColorBrush x:Key="Native.WarningSoft" Color="#FFF4E2" />
+    <SolidColorBrush x:Key="Native.Danger" Color="#B42B4D" />
+    <SolidColorBrush x:Key="Native.Success" Color="#137050" />
+</ResourceDictionary>

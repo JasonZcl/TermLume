@@ -24,6 +24,40 @@ async function captureCurrentPage(window, filename) {
   fs.writeFileSync(path.join(root, filename), (await window.webContents.capturePage()).toPNG());
 }
 
+async function exerciseWorkspaceDisplay(window, evaluate, waitFor) {
+  await evaluate("showView('hosts')");
+  await waitFor("!!$('.host-guide') && !!displayState");
+  assert.equal(await evaluate("$('#sidebar-resizer').getAttribute('aria-valuenow')"), '182');
+  await evaluate("$('[data-guide=quick]').click()");
+  assert.equal(await evaluate("document.activeElement.id"), 'quick-address');
+  await captureCurrentPage(window, 'first-host.png');
+  const key = code => evaluate(`$('#sidebar-resizer').dispatchEvent(new KeyboardEvent('keydown',{key:${JSON.stringify(code)},bubbles:true,cancelable:true})); displayWrites`);
+  await key('ArrowRight');
+  assert.equal(await evaluate("$('.sidebar').offsetWidth"), 194);
+  await key('End');
+  const savedWidth = await evaluate("displayState.width");
+  assert.ok(savedWidth > 194 && savedWidth <= 360);
+  const zoom = window.webContents.getZoomFactor();
+  try {
+    for (const factor of [1.25, 1.5, 2]) {
+      window.webContents.setZoomFactor(factor);
+      await waitFor("$('.sidebar').offsetWidth <= maxSidebarWidth()");
+      assert.equal(await evaluate("$('#page-scroll').scrollWidth <= $('#page-scroll').clientWidth + 2"), true, 'guide fits at zoom ' + factor);
+      assert.equal(await evaluate("$('.guide-footer .primary-button').getBoundingClientRect().right <= innerWidth"), true);
+    }
+  } finally { window.webContents.setZoomFactor(zoom); }
+  await waitFor("$('.sidebar').offsetWidth === displayState.width");
+  await key('Enter');
+  await evaluate("$('[data-guide=dismiss]').click(); displayWrites");
+  assert.equal(await evaluate("$('.host-guide') === null"), true);
+  await evaluate("$('[data-action=list]').click(); displayWrites");
+  const read = () => evaluate("request('workspaceDisplay',{action:'read'})");
+  assert.deepEqual(await read(), { width:182, list:true, recent:false, dismissed:true, tags:{} });
+  await evaluate("$('[data-action=grid]').click(); displayWrites");
+  assert.equal((await read()).list, false);
+  await evaluate("showView('settings')");
+}
+
 async function exerciseRoutes(window, evaluate, waitFor) {
   const button = "$('.host-card [data-action=route]')";
   const savedRoute = "request('workspaceSync').then(sync => sync.routes[workspace.hosts[0].id] ?? null)";
@@ -490,6 +524,7 @@ app.on('browser-window-created', (_event, window) => {
         }
         assert.fail('Timed out waiting for: ' + expression);
       };
+      await exerciseWorkspaceDisplay(window, evaluate, waitFor);
       await evaluate("settingsSection = 'connections'; renderSettings()");
       await evaluate("openProfileSync()");
       await waitFor('profileSyncPanel?.dialog.open');

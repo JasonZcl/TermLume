@@ -319,8 +319,10 @@ test('layout restore skips deleted hosts, remaps split peers and never starts SS
   assert.equal(left.split.second, right);
   assert.equal(right.split.first, left);
   assert.equal(single.split, null);
+  assert.ok([...page.sessions.values()].every(s => !s.terminal && !s.fit), 'restored tabs are unloaded until shown');
   assert.equal(page.context.isProductionHost(left.host), true);
   page.context.showSession(left.id);
+  assert.ok(left.terminal && right.terminal && !single.terminal, 'only visible split panes allocate xterm objects');
   left.terminal.type('not a command');
   await page.advance(90);
   assert.ok([...page.sessions.values()].every(s => s.status === 'closed' && s.restored));

@@ -118,7 +118,7 @@ $workspaceApi = Get-Content -LiteralPath $workspaceApiPath -Raw | ConvertFrom-Js
 
 # Refuse to distribute user settings, logs or browser profiles.
 $unexpectedData = Get-ChildItem -LiteralPath $publishDirectory -Recurse -Force | Where-Object {
-    $_.Name -in @('workspace.json', 'activity-log.json', 'WebView2', '.local', 'database.local.json', 'api-settings.local.json', 'migration-settings.local.json', 'pending-changes.json', 'selected-workspace.json', 'device-id.json', 'device-preferences.json', 'activity-synced.json', 'connection-settings.json', 'connection-routes.json', 'terminal-layout.json', 'sftp-places.json', 'sftp-checkpoints.bin', 'forwarding-templates.json', 'desktop-updates.json', 'local-protection.json', 'clipboard-settings.json', 'ssh-credentials.json')
+    $_.Name -in @('workspace.json', 'activity-log.json', 'WebView2', '.local', 'database.local.json', 'api-settings.local.json', 'migration-settings.local.json', 'pending-changes.json', 'selected-workspace.json', 'device-id.json', 'device-preferences.json', 'activity-synced.json', 'connection-settings.json', 'connection-routes.json', 'terminal-layout.json', 'workspace-display.json', 'sftp-places.json', 'sftp-checkpoints.bin', 'forwarding-templates.json', 'desktop-updates.json', 'local-protection.json', 'clipboard-settings.json', 'ssh-credentials.json')
 }
 if ($unexpectedData) { throw 'User data must never be included in the installer payload.' }
 if (-not (Test-Path -LiteralPath (Join-Path $publishDirectory 'coreclr.dll'))) {

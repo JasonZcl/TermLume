@@ -63,19 +63,19 @@ $pfxPath = (Resolve-Path -LiteralPath 'D:\Signing\publisher.pfx').Path
 
 ## 三、发布一个版本
 
-1. 把待发布代码合并到 `main`。确认各桌面项目、`desktop/package.json` 的三段数字版本一致，填写对应的 `docs/releases/0.17.0.md`。预发布版共用这份说明。
+1. 把待发布代码合并到 `main`。确认各桌面项目、`desktop/package.json` 的三段数字版本一致，填写对应的 `docs/releases/0.18.0.md`。预发布版共用这份说明。
 2. 在仓库根目录打开 PowerShell，核对远端 `main` 的最新提交和已发布标签。
 
 ~~~powershell
 git fetch origin main --tags
 git log -1 --oneline origin/main
-git ls-remote --tags origin 'refs/tags/v0.17.0*'
+git ls-remote --tags origin 'refs/tags/v0.18.0*'
 ~~~
 
-3. 确认目标提交无误、标签尚未使用，再执行下面的命令。**推送标签即触发发布。** 想先测试时，将第一行改为 `$tag = 'v0.17.0-rc.1'`。不要同时在网页创建同名 Release。
+3. 确认目标提交无误、标签尚未使用，再执行下面的命令。**推送标签即触发发布。** 想先测试时，将第一行改为 `$tag = 'v0.18.0-rc.1'`。不要同时在网页创建同名 Release。
 
 ~~~powershell
-$tag = 'v0.17.0'
+$tag = 'v0.18.0'
 git tag -a $tag origin/main -m "TermLume $tag"
 if ($LASTEXITCODE -ne 0) { throw 'Tag creation failed.' }
 git push origin "refs/tags/$tag"
@@ -83,9 +83,9 @@ git push origin "refs/tags/$tag"
 
 | 标签 | GitHub 发布类型 | Windows 安装包 |
 | --- | --- | --- |
-| `v0.17.0-beta.1` | Pre-release | `TermLume-0.17.0-beta.1-win-x64-Setup.exe` |
-| `v0.17.0-rc.1` | Pre-release | `TermLume-0.17.0-rc.1-win-x64-Setup.exe` |
-| `v0.17.0` | 正式版 | `TermLume-0.17.0-win-x64-Setup.exe` |
+| `v0.18.0-beta.1` | Pre-release | `TermLume-0.18.0-beta.1-win-x64-Setup.exe` |
+| `v0.18.0-rc.1` | Pre-release | `TermLume-0.18.0-rc.1-win-x64-Setup.exe` |
+| `v0.18.0` | 正式版 | `TermLume-0.18.0-win-x64-Setup.exe` |
 
 4. 打开 **Actions → Windows release**。先检查标签、主分支归属、版本说明并运行桌面回归测试。审核通过后，隔离的 Windows 运行器构建并签署程序、安装器和卸载器，验证签名、版本号、证书指纹、SHA-256 及实际升级器的信任检查，执行隔离安装测试。
 5. 最后一个作业重新校验签名和摘要，在 GitHub 创建草稿，上传安装包和 `.exe.sha256`。只有两份附件均上传完成，文件名、大小和 GitHub 返回的摘要都与本地一致，且标签仍指向同一提交，才公开发布。若开启了环境审核，请在运行详情中完成审核。
@@ -96,7 +96,7 @@ git push origin "refs/tags/$tag"
 - 用较旧版本在「设置 → 关于」手动检查。正式渠道忽略预发布版。测试渠道可识别更高的测试版和正式版。
 - 若签名阶段失败，检查环境名、指纹、证书有效期和签名时间戳服务。密钥存在时也不要在日志里输出其内容。
 - 若发布阶段失败，先检查 Releases。发现该次运行留下的未公开草稿时，核实标签、作者和附件，再删除该次失败的草稿并重跑。不要删除或覆盖已公开版本。如果正式版存在且需要修复代码，请提升版本号后重新发布。
-- 如果标签已存在且尚未发布，确认标签包含此工作流且属于 `main`。可在 Actions 使用 **Run workflow** 选择该标签重跑，或使用 `gh workflow run windows-release.yml --ref v0.17.0`。选择普通分支会跳过发布。
+- 如果标签已存在且尚未发布，确认标签包含此工作流且属于 `main`。可在 Actions 使用 **Run workflow** 选择该标签重跑，或使用 `gh workflow run windows-release.yml --ref v0.18.0`。选择普通分支会跳过发布。
 - 该工作流只发布 Windows 客户端。macOS 仍使用[独立构建流程](../desktop/README.md)，API 和数据库按[生产部署指南](production.md)单独管理。
 
 上传内容校验使用 [GitHub Release 附件 API](https://docs.github.com/en/rest/releases/assets)。本地安装器签名细节见 [Inno Setup SignTool](https://jrsoftware.org/inno-setup/documentation/topic_setup_signtool.htm) 和 [Windows SDK SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)。
@@ -107,9 +107,9 @@ git push origin "refs/tags/$tag"
 
 ~~~powershell
 $pin = Read-Host 'Publisher certificate SHA256'
-./tools/Build-Installer.ps1 -SignerSha256 $pin -ReleaseTag v0.17.0
+./tools/Build-Installer.ps1 -SignerSha256 $pin -ReleaseTag v0.18.0
 . ./tools/WindowsRelease.ps1
-$release = Get-TermLumeRelease 'v0.17.0' '0.17.0'
+$release = Get-TermLumeRelease 'v0.18.0' '0.18.0'
 Assert-TermLumeReleaseFiles (Resolve-Path ./artifacts).Path $release $pin
 ~~~
 

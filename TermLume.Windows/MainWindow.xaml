@@ -9,7 +9,7 @@
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
         Title="{local:Translate 'TermLume · SSH 工作空间'}" Height="900" Width="1440"
         MinHeight="680" MinWidth="1060" WindowStartupLocation="CenterScreen"
-        Background="#1E1E2F" Foreground="#ECEEF2"
+        Background="{DynamicResource Native.Window}" Foreground="{DynamicResource Native.Text}"
         Icon="Assets/TermLume.ico" WindowStyle="None" ResizeMode="CanResize">
     <!-- 原生窗口负责边框缩放，标题栏按钮和拖动区域由网页界面处理。 -->
     <shell:WindowChrome.WindowChrome>
@@ -21,8 +21,8 @@
         <wv2:WebView2 x:Name="Browser" DefaultBackgroundColor="#1E1E2F" AllowExternalDrop="True" />
         <TextBlock x:Name="StartupMessage" Text="{local:Translate '正在准备你的工作空间…'}" HorizontalAlignment="Center"
                    TextWrapping="Wrap" Margin="40" TextAlignment="Center"
-                   VerticalAlignment="Center" FontSize="16" Foreground="#A6ADB8" IsHitTestVisible="False" />
+                   VerticalAlignment="Center" FontSize="16" Foreground="{DynamicResource Native.Muted}" IsHitTestVisible="False" />
         <Button x:Name="StartupClose" Content="{local:Translate '关闭'}" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                Margin="20" Padding="18,7" Background="#414157" Foreground="#ECEEF2" BorderBrush="#575771" />
+                Margin="20" Padding="18,7" Background="{DynamicResource Native.Button}" Foreground="{DynamicResource Native.Text}" BorderBrush="{DynamicResource Native.ButtonBorder}" />
     </Grid>
 </Window>

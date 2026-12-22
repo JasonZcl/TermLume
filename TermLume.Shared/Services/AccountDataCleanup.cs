@@ -11,7 +11,7 @@ internal static class AccountDataCleanup
         "workspace.json", "pending-changes.json", "selected-workspace.json", "personal-workspace.json",
         "activity-log.json", "activity-sync-enabled.json", "activity-synced.json",
         ConnectionSettings.FileName, "connection-routes.json", "forwarding-templates.json",
-        "sftp-places.json", "sftp-checkpoints.bin", "terminal-layout.json", "ssh-credentials.json",
+        "sftp-places.json", "sftp-checkpoints.bin", "terminal-layout.json", "workspace-display.json", "ssh-credentials.json",
         "local-protection.json", "clipboard-settings.json"
     ];
 

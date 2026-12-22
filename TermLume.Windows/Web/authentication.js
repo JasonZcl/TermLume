@@ -79,6 +79,8 @@ function lockWorkspace() {
   closeProfileSync();
   resetWorkspaceReview();
   resetSnippetFilters();
+  if (typeof resetHostFilters === 'function') resetHostFilters();
+  if (typeof resetWorkspaceDisplay === 'function') resetWorkspaceDisplay();
   authenticationGeneration++;
   resetCollaboration();
   $('#workspace-sync-notice')?.classList.add('hidden');
@@ -99,7 +101,7 @@ function lockWorkspace() {
   $('#confirm-dialog').close();
   $('#confirm-title').textContent = $('#confirm-description').textContent = '';
   $('#terminal-snippets').replaceChildren();
-  for (const session of sessions.values()) session.terminal.dispose();
+  for (const session of sessions.values()) session.terminal?.dispose();
   sessions.clear();
   activeSession = selectedHostId = currentGroup = null;
   currentView = 'hosts';
@@ -126,10 +128,13 @@ async function unlockWorkspace() {
   workspaceLoadGeneration = generation;
   const load = (async () => {
     const value = await request('workspace');
-    const sync = await request('workspaceSync');
-    let layout = null, layoutError;
-    try { layout = await request('terminalLayout', {action:'read'}); }
-    catch (error) { layoutError = error; }
+    if (!authenticationState.isAuthenticated || generation !== authenticationGeneration) return;
+    // 工作区就绪后并行读独立的本机配置，损坏的辅助文件不会阻断登录。
+    const [sync, layoutResult, displayResult] = await Promise.all([
+      request('workspaceSync'),
+      request('terminalLayout', {action:'read'}).then(layout => ({layout}), error => ({error})),
+      request('workspaceDisplay', {action:'read'}).then(display => ({display}), error => ({error}))
+    ]);
     if (!authenticationState.isAuthenticated || generation !== authenticationGeneration) return;
     workspaceSyncState = sync;
     connectionSettings = sync.connectionSettings ?? defaultConnectionSettings;
@@ -137,10 +142,15 @@ async function unlockWorkspace() {
     renderValidationNotice();
     document.body.classList.remove('authentication-required');
     $('.sidebar').inert = false; $('.main').inert = false;
-    refreshWorkspace(value);
-    restoreTerminalLayout(layout);
+    workspace = value;
+    resetWorkspaceDisplay(displayResult.display);
+    applyPreferences({deferRender:true});
+    restoreTerminalLayout(layoutResult.layout);
+    renderSnippetPanel();
+    updateSynchronizationNotice();
     showView('hosts');
-    if (layoutError) toast(layoutError.message, true);
+    const startupError = layoutResult.error || displayResult.error;
+    if (startupError) toast(startupError.message, true);
     initializeUpdates();
     if (typeof watchAccountSecurity === 'function') watchAccountSecurity();
     if (sync.personalWorkspaceChanged) toast('个人工作区已更换。原工作区的本机缓存已隔离，不会自动上传。', true);

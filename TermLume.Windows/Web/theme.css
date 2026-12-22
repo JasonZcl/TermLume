@@ -1,0 +1,311 @@
+/* 界面主题独立于终端调色板。保留 xterm、终端配色样例、主机标记和生产环境标记的原色。 */
+:root {
+  --surface-raised: #343348;
+  --surface-inset: #202032;
+  --success: #96dcc1;
+  --warning: #f3c888;
+  --danger: #ffabb6;
+  --on-accent: #15142b;
+}
+body {
+  --mint: var(--accent);
+  --layer-shadow: 0 12px 40px #0c0b152b;
+}
+html[data-theme="dark"] body {
+  --accent-solid: #aaa4f3;
+}
+html[data-theme="dark"] body[data-accent="mint"] { --accent-solid: #83cbb2; }
+html[data-theme="dark"] body[data-accent="ocean"] { --accent-solid: #89bee8; }
+html[data-theme="dark"] :is(.primary-button, .theme-choice.selected .theme-check) { color: var(--on-accent); }
+html[data-theme="dark"] .preference-toggle input:checked + span::after { background: var(--on-accent); }
+html[data-theme="dark"] :is(.settings-eyebrow, .settings-nav-label, .settings-navigation-footer strong,
+  .settings-header p, .settings-content-heading p, .preference-card-heading p, .preference-label small,
+  .settings-footnote, .theme-description small, .preview-controls > span, .preferences-save-status,
+  .shortcut-row small, .keyboard-intro small, .privacy-grid p, .local-note p, .statusbar, .version,
+  .nav-label, .group-button small, .group-empty, .library-summary, .empty-shortcut) { color: #acaac2; }
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f5f6fb;
+  --panel: #fff;
+  --panel-hover: #eceef7;
+  --sidebar: #eef0f7;
+  --surface-raised: #fff;
+  --surface-inset: #f3f4f9;
+  --border: #d8dce9;
+  --text: #22243d;
+  --muted: #5b6079;
+  --success: #137050;
+  --warning: #945508;
+  --danger: #b42b4d;
+  --on-accent: #fff;
+  --accent: #5545be;
+  --outline: #bfc5d7;
+  --secondary: #434960;
+  --warning-bg: #fff4e2;
+  --danger-bg: #fff0f2;
+}
+html[data-theme="light"] body {
+  --accent: #5545be;
+  --accent-solid: #604ed1;
+  --accent-soft: color-mix(in srgb, var(--accent) 9%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent) 32%, transparent);
+  --layer-shadow: 0 12px 40px #24284221;
+}
+html[data-theme="light"] body[data-accent="mint"] { --accent: #007055; --accent-solid: #087358; }
+html[data-theme="light"] body[data-accent="ocean"] { --accent: #075fa7; --accent-solid: #1769af; }
+
+/* 设备主题开关。使用原生单选按钮，方向键与读屏软件可直接操作。 */
+.interface-theme { container-type: inline-size; }
+.interface-theme-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.interface-theme-option {
+  display: grid; gap: 10px; align-items: center; cursor: pointer;
+  padding: 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-inset);
+}
+.interface-theme-option:hover { border-color: var(--accent-border); }
+.interface-theme-option:has(:checked) {
+  color: var(--accent); background: var(--accent-soft); border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.interface-theme-label { display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 12px; font-weight: 550; }
+.interface-theme-label input { margin: 0; accent-color: var(--accent); cursor: pointer; width: 14px; height: 14px; }
+.interface-theme-option:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
+.interface-sample {
+  --canvas: #24263a; --rail: #32334a; --line: #696d86;
+  overflow: hidden; height: 54px; border: 1px solid #8187a647; border-radius: 6px;
+  position: relative; display: flex; flex-direction: column; justify-content: center; gap: 6px;
+  padding: 10px 9% 0 34%;
+  background: linear-gradient(to right, var(--rail) 24%, var(--canvas) 24%);
+}
+.interface-sample.light { --canvas: #fff; --rail: #e6e9f5; --line: #c7ccdf; }
+.interface-sample.system {
+  --line: linear-gradient(90deg, #696d86 28%, #c7ccdf 28%);
+  background: linear-gradient(to right, var(--rail) 24%, var(--canvas) 24% 50%, #fff 50%);
+}
+.interface-sample::before { content: ""; position: absolute; inset: 0 0 auto; height: 10px; background: #8586bd31; }
+.interface-sample::after { content: ""; position: absolute; width: 12%; left: 6%; top: 19px; height: 4px; background: var(--accent-solid); border-radius: 6px; }
+.interface-sample i { width: 100%; border-radius: 4px; height: 3px; background: var(--line); }
+.interface-sample i:first-child { width: 62%; background: var(--accent-solid); }
+.interface-sample i:last-child { margin-left: 30%; width: 52%; background: var(--line); }
+.interface-sample.system i:last-child { background: #c7ccdf; }
+#theme-save-warning { font-size: 12px; color: var(--warning); margin: 14px 0 0; }
+@container (max-width: 330px) {
+  .interface-theme-options { grid-template-columns: 1fr; gap: 6px; }
+  .interface-theme-option { display: flex; padding: 8px 10px; }
+  .interface-sample { display: none; }
+}
+
+/* 浅色应用框架和共享控件。 */
+html[data-theme="light"] .window-titlebar { background: #e8eaf4; border-bottom-color: var(--border); }
+html[data-theme="light"] .sidebar { background: linear-gradient(180deg, #eff1fa, #eaedf5); }
+html[data-theme="light"] .tab { background: #dfe2ef; color: var(--secondary); }
+html[data-theme="light"] .tab:hover { background: #d8ddee; }
+html[data-theme="light"] .tab.active { background: var(--panel); color: var(--text); border-color: var(--border); box-shadow: 0 1px 4px #2428420d; }
+html[data-theme="light"] .tab:has(.production-badge) { box-shadow: inset 0 -2px #d48728; }
+html[data-theme="light"] :is(.window-brand, .icon-button, .window-controls button, .nav-item .icon, .group-button .icon,
+  .nav-count, .nav-label, .group-button small, .group-empty, .local-note > .icon, .local-note p, .version,
+  .library-summary, .statusbar, .keyboard, .empty-shortcut, .library-empty p) { color: var(--muted); }
+html[data-theme="light"] :is(.nav-item, .group-button, .local-note strong, .toolbar-button, .subtle-button) { color: var(--secondary); }
+html[data-theme="light"] :is(.nav-item, .group-button, .toolbar-button, .subtle-button, .icon-button, .window-controls button):hover {
+  color: var(--text); background: #2433620d;
+}
+html[data-theme="light"] .window-controls button[data-action="closeWindow"]:hover { color: white; background: var(--danger); }
+html[data-theme="light"] :is(.nav-item.active, .group-button.active) { background: var(--accent-soft); color: var(--accent); }
+html[data-theme="light"] :is(.nav-item.active, .group-button.active) .icon { color: currentColor; }
+html[data-theme="light"] :is(.tab, .pane-heading)[data-status="connected"] .status-dot,
+html[data-theme="light"] .statusbar > :not(.validation-pending) .status-dot,
+html[data-theme="light"] .forward-row .status-dot { background: var(--success); }
+html[data-theme="light"] :is(.tab, .pane-heading)[data-status="connecting"] .status-dot,
+html[data-theme="light"] .tab[data-status="retrying"] .status-dot { background: var(--warning); }
+html[data-theme="light"] .tab[data-status="closed"] .status-dot { background: var(--muted); }
+html[data-theme="light"] .primary-button:hover { background: color-mix(in srgb, var(--accent-solid) 89%, black); }
+html[data-theme="light"] .secondary-button { color: var(--secondary); background: var(--surface-raised); border-color: var(--outline); }
+html[data-theme="light"] .secondary-button:hover { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+html[data-theme="light"] .danger-button { color: var(--danger); background: var(--danger-bg); border-color: #f3c6d3; }
+html[data-theme="light"] .danger-button:hover { background: #ffdde5; }
+html[data-theme="light"] ::-webkit-scrollbar-thumb { background: #b8c0d4; }
+html[data-theme="light"] ::selection { background: #c9d0ff; color: #191d4b; }
+
+html[data-theme="light"] :is(.authentication-card, dialog, .terminal-actions) {
+  background: var(--surface-raised); border-color: var(--border); box-shadow: var(--layer-shadow);
+}
+html[data-theme="light"] .authentication-gate { background: radial-gradient(ellipse at 50% 18%, var(--accent-soft), transparent 70%), var(--bg); }
+html[data-theme="light"] .authentication-provider { background: var(--surface-inset); }
+html[data-theme="light"] dialog::backdrop { background: #252c4966; }
+html[data-theme="light"] :is(.dialog-heading p, .field label span, .field-hint, .form-security, .confirm-description) { color: var(--muted); }
+html[data-theme="light"] .field { color: var(--secondary); }
+html[data-theme="light"] .field :is(input, textarea, select),
+html[data-theme="light"] :is(.connection-duration input, .preference-control select, .preview-controls select, .settings-row select,
+  .activity-filters input, .activity-filters select, .snippet-panel-search input) {
+  color: var(--text); background: var(--surface-raised); border-color: var(--outline);
+}
+html[data-theme="light"] :is(input, textarea)::placeholder { color: var(--muted); }
+html[data-theme="light"] .color-picker label:has(input:checked) { outline-color: var(--accent); }
+html[data-theme="light"] .color-picker input:focus-visible { outline-color: var(--accent) !important; }
+html[data-theme="light"] :is(.dialog-footer, .statusbar) { border-color: var(--border); }
+html[data-theme="light"] :is(.authentication-error, .form-error, .save-error) { color: var(--danger); }
+html[data-theme="light"] .statusbar .validation-pending { color: var(--warning); }
+html[data-theme="light"] #toast { background: var(--surface-raised); border-color: var(--outline); color: var(--text); box-shadow: var(--layer-shadow); }
+html[data-theme="light"] #toast.error { background: var(--danger-bg); border-color: #efabc0; color: var(--danger); }
+
+/* 主机页、片段、已知主机和历史日志。 */
+html[data-theme="light"] :is(.count-badge, .activity-badge, .trust-symbol) {
+  color: var(--accent); background: var(--accent-soft);
+}
+html[data-theme="light"] .host-card { box-shadow: 0 2px 5px #24336208; }
+html[data-theme="light"] .host-card:hover { box-shadow: 0 4px 18px #2433620e; }
+html[data-theme="light"] .host-card:has(.production-badge) { box-shadow: inset 3px 0 #d48728; }
+html[data-theme="light"] .library-empty h2 { color: var(--text); }
+html[data-theme="light"] :is(.snippet-heading > .icon, .activity-notice > .icon, .activity-empty > .icon) { color: var(--accent); }
+html[data-theme="light"] .favorite-on { color: var(--warning) !important; }
+html[data-theme="light"] .empty-terminal-mark { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+html[data-theme="light"] :is(.route-warning, .route-grid .production-toggle) { color: var(--warning); }
+html[data-theme="light"] :is(.snippet-card pre, .activity-notice, .log-detail, .path-code) {
+  background: var(--surface-inset); color: var(--secondary); border-color: var(--border);
+}
+html[data-theme="light"] :is(.trust-card, .log-table) { background: var(--panel); border-color: var(--border); }
+html[data-theme="light"] :is(.trust-footer, .activity-empty, .log-table-wrap, .log-table td, .no-results) { border-color: var(--border); }
+html[data-theme="light"] :is(.trust-card.trust-changed, .trust-mismatch, .activity-badge.error) { background: var(--danger-bg); border-color: #efabc0; }
+html[data-theme="light"] :is(.trust-mismatch strong, .trust-mismatch code, .trust-mismatch > span, .activity-badge.error) { color: var(--danger); }
+html[data-theme="light"] :is(.activity-warning, .activity-badge.warning) { background: var(--warning-bg); color: var(--warning); border-color: #eec586; }
+html[data-theme="light"] .log-table th { color: var(--muted); background: var(--surface-inset); }
+html[data-theme="light"] .log-table tr:hover td { background: var(--panel-hover); }
+html[data-theme="light"] :is(.log-host strong, .log-message, .fingerprint-line code) { color: var(--text); }
+html[data-theme="light"] :is(.log-time, .log-table small, .log-pagination, .trust-identity p, .trust-identity p span, .activity-empty p,
+  .activity-filters label, .activity-counter, .fingerprint-line > span, .trust-footer > span, .activity-list-heading) { color: var(--muted); }
+
+html[data-theme="light"] .activity-filters input::placeholder { color: var(--muted); }
+
+/* 偏好、设备、更新与同步。 */
+html[data-theme="light"] :is(.settings-header, .settings-navigation-footer, .preference-row, .about-facts, .preference-link-row, .shortcut-row) {
+  border-color: var(--border);
+}
+html[data-theme="light"] :is(.settings-eyebrow, .settings-nav-label, .settings-header p, .settings-nav-hint, .settings-navigation-footer strong,
+  .settings-content-heading p, .preference-card-heading p, .preferences-save-status, .preference-label small, .privacy-grid p, .preview-controls,
+  .preview-controls > span, .theme-description small, .settings-footnote, .keyboard-intro small, .shortcut-group h3 span, .shortcut-search > .icon,
+  .shortcut-row small, .key-join, .shortcut-unbound, .shortcut-reset, .shortcut-editor > p) { color: var(--muted); }
+html[data-theme="light"] :is(.settings-nav-item, .settings-navigation-footer span, .preference-link-row, .keyboard-intro p,
+  .shortcut-group > h3, .shortcut-editor > label) { color: var(--secondary); }
+html[data-theme="light"] :is(.settings-content-heading > .icon, .shortcut-reset:hover) { color: var(--accent); }
+html[data-theme="light"] .settings-nav-item:hover { background: var(--panel-hover); }
+html[data-theme="light"] .settings-nav-item.selected { color: var(--accent); background: var(--accent-soft); }
+html[data-theme="light"] :is(.preference-card, .shortcut-search) { background: var(--panel); border-color: var(--border); }
+html[data-theme="light"] :is(.keyboard-intro, .theme-choice, .privacy-grid > div, .settings-data-path, .update-release, .shortcut-capture) {
+  background: var(--surface-inset); border-color: var(--border); color: var(--secondary);
+}
+html[data-theme="light"] .theme-choice.selected { background: var(--accent-soft); border-color: var(--accent); }
+html[data-theme="light"] .theme-check { border-color: var(--outline); }
+html[data-theme="light"] .theme-choice.selected .theme-check { border-color: transparent; }
+html[data-theme="light"] :is(.preference-label, .theme-description strong, .shortcut-search input, .shortcut-row strong) { color: var(--text); }
+html[data-theme="light"] .shortcut-search input::placeholder { color: var(--muted); }
+html[data-theme="light"] .shortcut-binding:hover { background: var(--panel-hover); border-color: var(--outline); }
+html[data-theme="light"] kbd { background: var(--surface-inset); color: var(--secondary); border-color: var(--outline); box-shadow: 0 1px 1px #24336214; }
+html[data-theme="light"] .local-badge { color: var(--success); border-color: #a3d6bd; background: #e3f6ed; }
+html[data-theme="light"] .preferences-save-status .status-dot { background: var(--success); }
+html[data-theme="light"] .preferences-save-status .save-error { color: var(--danger); }
+html[data-theme="light"] .preference-toggle input:not(:checked) + span { background: #8288a0; border-color: transparent; }
+html[data-theme="light"] .preference-toggle > span::after { background: white; }
+html[data-theme="light"] .accent-swatch[aria-pressed="true"] { outline-color: var(--accent); }
+html[data-theme="light"] .connection-duration input:invalid { border-color: var(--danger); }
+html[data-theme="light"] #desktop-update-notice { background: var(--surface-raised); box-shadow: var(--layer-shadow); }
+html[data-theme="light"] #profile-sync .sync-categories { background: var(--surface-inset); }
+html[data-theme="light"] #profile-sync :is(.sync-categories button, .sync-hint, h3 small, li small, .sync-empty) { color: var(--muted); }
+html[data-theme="light"] #profile-sync .sync-categories button:hover { background: var(--panel-hover); }
+html[data-theme="light"] #profile-sync .sync-categories [aria-pressed=true] { color: var(--accent); background: var(--surface-raised); border-color: var(--accent-border); }
+html[data-theme="light"] #profile-sync .sync-status.failed { color: var(--danger); }
+html[data-theme="light"] #profile-sync .sync-compare section { background: var(--surface-inset); border-color: var(--border); }
+html[data-theme="light"] #profile-sync :is(h3, li + li) { border-color: var(--border); }
+
+/* 终端本身始终由各会话的调色板绘制。这里只处理顶栏、分屏标题和工具面板。 */
+html[data-theme="light"] .terminal-toolbar { color: var(--secondary); background: var(--sidebar); border-color: var(--border); }
+html[data-theme="light"] .terminal-toolbar:has(#terminal-production:not(.hidden)) {
+  background: linear-gradient(90deg, var(--warning-bg), var(--panel) 68%);
+}
+html[data-theme="light"] .terminal-toolbar .icon-button { color: var(--secondary); }
+html[data-theme="light"] .terminal-toolbar .icon-button:hover { color: var(--accent); background: var(--accent-soft); }
+html[data-theme="light"] .terminal-toolbar [data-action="disconnect"] { color: var(--danger); }
+html[data-theme="light"] #terminal-state { color: var(--success); }
+html[data-theme="light"] #terminal-state.retrying { color: var(--warning); }
+html[data-theme="light"] .terminal-pane:not([data-side=""]) .pane-heading { color: var(--muted); background: var(--sidebar); }
+html[data-theme="light"] .terminal-pane.focused-pane .pane-heading { color: var(--text); background: var(--panel); }
+html[data-theme="light"] #split-handle:not(.resizing,:hover,:focus-visible) { background: var(--outline); }
+html[data-theme="light"] #tab-menu,
+html[data-theme="light"] #terminal-search { background: var(--panel); border-color: var(--outline); box-shadow: var(--layer-shadow); }
+html[data-theme="light"] #tab-menu button { color: var(--secondary); }
+html[data-theme="light"] #tab-menu button:last-child { color: var(--danger); }
+html[data-theme="light"] #tab-menu button:is(:hover,:focus-visible) { background: var(--panel-hover); }
+html[data-theme="light"] #terminal-search-count,
+html[data-theme="light"] .terminal-find-controls button { color: var(--muted); }
+html[data-theme="light"] .terminal-find-controls label:not(:focus-within) { border-color: var(--border); }
+html[data-theme="light"] .terminal-find-controls label { background: var(--surface-inset); }
+html[data-theme="light"] .terminal-find-controls button:is(:hover:not(:disabled),[aria-pressed="true"]) { color: var(--accent); background: var(--accent-soft); }
+html[data-theme="light"] .terminal-find-notice:not(:empty) { color: var(--warning); }
+html[data-theme="light"] #terminal-snippets { background: var(--sidebar); }
+html[data-theme="light"] .terminal-snippet { background: var(--panel); border-color: var(--border); }
+html[data-theme="light"] .terminal-snippet pre { color: var(--secondary); }
+html[data-theme="light"] .terminal-snippet-actions { border-color: var(--border); background: var(--surface-inset); }
+html[data-theme="light"] .snippet-run-button { color: var(--accent); border-color: var(--accent-border); }
+html[data-theme="light"] #command-palette { background: var(--panel); }
+html[data-theme="light"] #palette-results { border-color: var(--border); }
+html[data-theme="light"] #palette-query::placeholder { color: var(--muted); }
+html[data-theme="light"] :is(.palette-filters button, .palette-result, .palette-result small, .palette-empty, .palette-help,
+  .broadcast-heading, .broadcast-tip, .broadcast-note, .broadcast-target, .broadcast-target small) { color: var(--muted); border-color: var(--border); }
+html[data-theme="light"] :is(.palette-filters button:hover, label.broadcast-target:hover) { background: var(--panel-hover); }
+html[data-theme="light"] :is(.palette-filters button[aria-pressed="true"], .palette-result[aria-selected="true"], label.broadcast-target:has(input:checked)) {
+  color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border);
+}
+html[data-theme="light"] .palette-result:not([aria-selected="true"]) { border-color: transparent; }
+html[data-theme="light"] .palette-result:hover { border-color: var(--accent-border); }
+html[data-theme="light"] .palette-help kbd,
+html[data-theme="light"] #broadcast-command, html[data-theme="light"] .broadcast-command, html[data-theme="light"] .broadcast-list {
+  background: var(--surface-inset); color: var(--text); border-color: var(--border);
+}
+html[data-theme="light"] .broadcast-consent { color: var(--warning); background: var(--warning-bg); }
+html[data-theme="light"] .broadcast-target [data-delivery] { color: var(--warning); }
+html[data-theme="light"] .broadcast-target [data-state="queued"] { color: var(--success); }
+html[data-theme="light"] #broadcast-error { color: var(--danger); }
+html[data-theme="light"] #forwarding-dialog ul,
+html[data-theme="light"] :is(.forward-templates, .monitor-intro, .monitor-meter, .monitor-network) { background: var(--surface-inset); border-color: var(--border); }
+html[data-theme="light"] #monitor-disclosure,
+html[data-theme="light"] :is(.forward-hint, .forward-row code:nth-of-type(2), .monitor-caption, .monitor-meter small) { color: var(--muted); }
+html[data-theme="light"] :is(.monitor-intro, .monitor-controls label, .monitor-meter span, .monitor-network span) { color: var(--secondary); }
+html[data-theme="light"] :is(.monitor-network div + div, .monitor-controls) { border-color: var(--border); }
+html[data-theme="light"] .monitor-meter progress::-webkit-progress-bar { background: var(--border); }
+
+/* SFTP 文件双栏、任务、目录收藏和编辑器。 */
+html[data-theme="light"] :is(.sftp-connection, .sftp-pane, .sftp-transfers) { background: var(--panel); border-color: var(--border); }
+html[data-theme="light"] :is(.sftp-connection-icon, .sftp-job-icon) { background: var(--accent-soft); }
+html[data-theme="light"] .sftp-security { color: var(--muted); background: var(--panel-hover); }
+html[data-theme="light"] #sftp-retry { color: var(--warning); background: var(--warning-bg); }
+html[data-theme="light"] :is(.sftp-connection-state.online, .sftp-job-icon.completed, .sftp-verified, .sftp-rate) { color: var(--success); }
+html[data-theme="light"] .sftp-connection-state.online .status-dot { background: var(--success); }
+html[data-theme="light"] .sftp-pane.sftp-drop-active { background: var(--accent-soft); border-color: var(--accent); }
+html[data-theme="light"] .sftp-drop-active::after { color: var(--accent); background: var(--surface-raised); }
+html[data-theme="light"] :is(.sftp-path, .sftp-place-current, .sftp-count, .sftp-file-columns, .sftp-safety-note select) {
+  background: var(--surface-inset); border-color: var(--border);
+}
+html[data-theme="light"] :is(.sftp-path > input, .sftp-place-open, .sftp-checkpoint-note) { color: var(--secondary); }
+html[data-theme="light"] :is(.sftp-pane-label small, .sftp-count, .sftp-filter .subtle-button, .sftp-filter > .icon, .sftp-file-columns,
+  .sftp-file-columns button, .sftp-file-row time, .sftp-file-name .icon, .sftp-file-size, .sftp-file-name small, .sftp-file-row.link .sftp-file-name,
+  .sftp-pane-footer > span, .sftp-queue-empty, .sftp-job-status, .sftp-place-tabs button, .sftp-place-tabs span,
+  .sftp-empty p, .sftp-empty > span) { color: var(--muted); }
+html[data-theme="light"] .sftp-file-name use[href="#i-folder"] { color: var(--warning); }
+html[data-theme="light"] :is(.sftp-file-columns button:is(:hover,[aria-pressed="true"]), .sftp-place-tabs button[aria-pressed=true], .sftp-filter .subtle-button.selected) {
+  color: var(--accent);
+}
+html[data-theme="light"] :is(.sftp-file-row:hover, .sftp-place-row:hover, .sftp-place-row:focus-within) { background: var(--panel-hover); }
+html[data-theme="light"] :is(.sftp-file-row.selected, .sftp-file-row.sftp-drop-folder) { background: var(--accent-soft); }
+html[data-theme="light"] :is(.sftp-pane-footer, .sftp-transfers > header, .sftp-job, .sftp-place-tabs),
+html[data-theme="light"] #sftp-places-dialog footer, html[data-theme="light"] #sftp-conflict li { border-color: var(--border); }
+html[data-theme="light"] :is(.sftp-transfer-button, .sftp-empty > div) { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
+html[data-theme="light"] .sftp-transfer-button:hover { background: var(--accent-solid); color: var(--on-accent); }
+html[data-theme="light"] .sftp-error { color: var(--danger); background: var(--danger-bg); }
+html[data-theme="light"] :is(.sftp-job-icon.failed, .sftp-job-details .sftp-job-error, .sftp-transfers [data-action="sftpCancelAll"]) { color: var(--danger); }
+html[data-theme="light"] :is(.sftp-job-icon.paused, .sftp-path [data-sftp-places].pinned),
+html[data-theme="light"] #sftp-places-dialog button.pinned { color: var(--warning); }
+html[data-theme="light"] .sftp-job progress::-webkit-progress-bar { background: var(--border); }
+html[data-theme="light"] #sftp-editor :is(.dialog-heading bdi, .editor-permission th, .editor-encoding, .editor-numeric) { color: var(--secondary); }
+html[data-theme="light"] #sftp-editor .editor-state { color: var(--warning); }
+html[data-theme="light"] #sftp-editor .editor-permission table { background: var(--surface-inset); }
+html[data-theme="light"] :is(#sftp-text, #sftp-mode) { background: var(--surface-raised); color: var(--text); border-color: var(--outline); }
+html[data-theme="light"] :is(#sftp-text, #sftp-mode):focus { border-color: var(--accent); }

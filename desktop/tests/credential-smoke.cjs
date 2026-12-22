@@ -102,15 +102,17 @@ async function exercise(main) {
   assert.equal(await main.executeJavaScript('typeof window.credential'), 'undefined');
   const manual = { authMode: 'manual', canRemember: true };
   let view = await prompt(manual, 'manual');
+  assert.equal(await view.evaluate('getComputedStyle(document.documentElement).colorScheme'), 'dark');
   assert.equal(await view.evaluate("document.getElementById('remember').checked"), false);
   assert.match(await view.evaluate('document.body.innerText'), /在本机记住凭据/);
   await view.evaluate("document.getElementById('remember').click(); document.getElementById('secret').value = 'synthetic'");
   assert.deepEqual(await view.finish(), { secret: 'synthetic', remember: true, useSaved: false });
 
   const changed = once(ipcMain, 'termlume:language');
-  await main.executeJavaScript("document.documentElement.lang = 'en'");
+  await main.executeJavaScript("localStorage.setItem('termlume.interfaceTheme', 'light'); document.documentElement.lang = 'en'");
   await changed;
   view = await prompt({ ...manual, hasSaved: true }, 'saved');
+  assert.equal(await view.evaluate('getComputedStyle(document.documentElement).colorScheme'), 'light');
   assert.match(await view.evaluate('document.body.innerText'), /Use the credential saved/);
   assert.equal(await view.evaluate("document.getElementById('secret').disabled"), true);
   assert.deepEqual(await view.finish(), { secret: '', remember: false, useSaved: true });

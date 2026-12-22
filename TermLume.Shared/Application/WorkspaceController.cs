@@ -103,6 +103,7 @@ public sealed partial class WorkspaceController
                 "workspaceConflicts" => await ReviewConflictsAsync(payload, generation),
                 "sftpPlaces" => ConfigureSftpPlaces(payload),
                 "terminalLayout" => ConfigureTerminalLayout(payload),
+                "workspaceDisplay" => ConfigureDisplay(payload),
                 "monitor" => await MonitorAsync(payload, generation),
                 "forwarding" => await HandleForwardingAsync(payload, generation),
                 "updates" => await HandleUpdatesAsync(payload, generation),

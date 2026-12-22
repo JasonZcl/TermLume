@@ -18,9 +18,32 @@ function sftpSize(bytes) {
   while (bytes >= 1024 && unit < units.length - 1) { bytes /= 1024; unit++; }
   return `${bytes.toFixed(unit && bytes < 10 ? 1 : 0)} ${units[unit]}`;
 }
+// 后端用新对象替换整个目录快照。索引随旧快照回收，不跨主机或账号保存路径。
+const sftpListings = new WeakMap();
+function sftpListingIndex(listing) {
+  let index = sftpListings.get(listing);
+  if (!index) {
+    index = { byPath: new Map(listing.entries.map(entry => [entry.path, entry])) };
+    sftpListings.set(listing, index);
+  }
+  return index;
+}
+
 function sftpSelected(side) {
   const pane = sftpState[side];
-  return (pane.listing?.entries || []).filter(entry => pane.selected.has(entry.path));
+  if (!pane.listing || !pane.selected.size) return [];
+  if (pane.selected.size === 1) {
+    const entry = sftpListingIndex(pane.listing).byPath.get(pane.selected.values().next().value);
+    return entry ? [entry] : [];
+  }
+  // 批量传输仍沿用目录快照顺序，不能只处理屏幕上挂载的行。
+  return pane.listing.entries.filter(entry => pane.selected.has(entry.path));
+}
+
+function sftpResetPosition(pane) {
+  pane.offset = 0;
+  pane.cursor = null;
+  pane.anchor = null;
 }
 function sftpInProgress(job) { return ['queued', 'running', 'verifying'].includes(job?.status); }
 function sftpActiveJobs() { return [...sftpState.jobs.values()].filter(sftpInProgress); }
@@ -42,7 +65,8 @@ function resetSftpConnection() {
   closeSftpEditor();
   resetSftpPlaces();
   for (const side of ['local', 'remote']) {
-    Object.assign(sftpState[side], {anchor:null, sort:'name', descending:false, hidden:false});
+    sftpResetPosition(sftpState[side]);
+    Object.assign(sftpState[side], { failedPath:null, sort:'name', descending:false, hidden:false });
   }
   cancelSftpReconnect();
   sftpState.target = null;
@@ -97,6 +121,7 @@ async function sftpConnect(automatic = false) {
   sftpState.target = connectionSnapshot(host);
   sftpState.attempt = automatic ? sftpState.attempt + 1 : 0;
   sftpState.connecting = true;
+  sftpState.remote.error = '';
   sftpRenderIfVisible();
   try {
     const result = await request('sftpConnect', { hostId: host.id, expectedTarget: sftpState.target, route: sftpState.target.localRoute });
@@ -105,7 +130,8 @@ async function sftpConnect(automatic = false) {
     pane.revision++; pane.busy = false;
     sftpState.sessionId = result.sessionId;
     sftpState.connectedAt = performance.now();
-    pane.listing = result.listing; pane.error = ''; pane.selected.clear(); pane.anchor = null;
+    sftpResetPosition(pane);
+    pane.listing = result.listing; pane.error = ''; pane.selected.clear();
     const resume = sftpState.resumePath;
     sftpState.resumePath = null;
     if (resume && resume !== pane.listing.path) await sftpLoad('remote', resume);
@@ -156,12 +182,12 @@ function renderSftpPane(side) {
   if (!element) return;
   const pane = sftpState[side], local = side === 'local';
   const selected = sftpSelected(side), fileCount = selected.filter(sftpTransferable).length;
-  const connected = !!sftpState.sessionId, busy = pane.busy;
-  element.innerHTML = ui`<header class="sftp-pane-header"><div class="sftp-pane-label">${icon(local ? 'computer' : 'server')}<strong>${local ? t('本地文件') : t('远端文件')}</strong>${!local && connected && typeof productionBadge === "function" ? productionBadge(sftpState.target) : ''}<small>${local ? 'THIS DEVICE' : 'REMOTE'}</small></div><div>${local ? uiHtml('<button class="icon-button" data-action="sftpComputer" aria-label="此电脑：全部磁盘" title="此电脑：全部磁盘"><svg class="icon"><use href="#i-computer"/></svg></button><button class="subtle-button" data-action="sftpPickLocal">选择文件夹</button>') : ui`<button class="icon-button" data-action="sftpMkdir" aria-label="远端新建文件夹" title="新建文件夹" ${!connected || busy ? 'disabled' : ''}>${icon('plus')}</button>`}<button class="icon-button" data-action="sftpRefresh" data-side="${side}" aria-label="刷新${local ? t('本地') : t('远端')}" ${!pane.listing || busy ? 'disabled' : ''}>${icon('refresh')}</button></div></header>
-    <form class="sftp-path" data-sftp-path="${side}"><button class="icon-button" type="button" data-action="sftpUp" data-side="${side}" aria-label="${local ? t('本地') : t('远端')}上级目录" ${!pane.listing?.parent || busy ? 'disabled' : ''}>${icon('up')}</button><input aria-label="${local ? t('本地') : t('远端')}路径" value="${escapeHtml(pane.listing?.computer ? t('此电脑') : pane.listing?.path || '')}" placeholder="${local ? t('输入磁盘路径或选择文件夹') : connected ? t('输入远端路径，按 Enter') : t('连接后显示远端目录')}" ${!pane.listing || busy ? 'disabled' : ''}>${sftpPlacesToolbar(side)}<button class="icon-button" aria-label="转到${local ? t('本地') : t('远端')}路径" ${!pane.listing || busy ? 'disabled' : ''}>${icon('arrow')}</button></form>
-    <div class="sftp-filter">${icon('search')}<input data-sftp-search="${side}" aria-label="筛选${local ? t('本地') : t('远端')}文件" placeholder="筛选名称…" value="${escapeHtml(pane.query)}"><button class="subtle-button ${pane.hidden ? 'selected' : ''}" data-action="sftpHidden" data-side="${side}" aria-pressed="${pane.hidden}" title="显示点开头的隐藏文件">隐藏文件${pane.hidden ? ' ✓' : ''}</button></div>
-    ${pane.error ? `<div class="sftp-error" role="alert">${escapeHtml(t(pane.error))}</div>` : ''}
-    <div class="sftp-file-columns">${sftpColumns(side)}</div><div class="sftp-files" data-side="${side}" aria-busy="${busy}"></div>
+  const connected = !!sftpState.sessionId, busy = pane.busy || (!local && sftpState.connecting && !pane.listing);
+  element.innerHTML = ui`<header class="sftp-pane-header"><div class="sftp-pane-label">${icon(local ? 'computer' : 'server')}<strong>${local ? t('本地文件') : t('远端文件')}</strong>${!local && connected && typeof productionBadge === "function" ? productionBadge(sftpState.target) : ''}<small>${local ? 'THIS DEVICE' : 'REMOTE'}</small></div><div>${local ? uiHtml('<button class="icon-button" data-action="sftpComputer" aria-label="此电脑：全部磁盘" title="此电脑：全部磁盘"><svg class="icon"><use href="#i-computer"/></svg></button><button class="subtle-button" data-action="sftpPickLocal">选择文件夹</button>') : ui`<button class="icon-button" data-action="sftpMkdir" aria-label="远端新建文件夹" title="新建文件夹" ${!connected || busy ? 'disabled' : ''}>${icon('plus')}</button>`}<button class="icon-button" data-action="sftpRefresh" data-side="${side}" aria-label="${local ? t('刷新本地文件') : t('刷新远端文件')}" ${!pane.listing || busy ? 'disabled' : ''}>${icon('refresh')}</button></div></header>
+    <form class="sftp-path" data-sftp-path="${side}"><button class="icon-button" type="button" data-action="sftpUp" data-side="${side}" aria-label="${local ? t('本地上级目录') : t('远端上级目录')}" ${!pane.listing?.parent || busy ? 'disabled' : ''}>${icon('up')}</button><input aria-label="${local ? t('本地路径') : t('远端路径')}" value="${escapeHtml(pane.listing?.computer ? t('此电脑') : pane.listing?.path || '')}" placeholder="${local ? t('输入磁盘路径或选择文件夹') : connected ? t('输入远端路径，按 Enter') : t('连接后显示远端目录')}" ${!pane.listing || busy ? 'disabled' : ''}>${sftpPlacesToolbar(side)}<button class="icon-button" aria-label="${local ? t('转到本地路径') : t('转到远端路径')}" ${!pane.listing || busy ? 'disabled' : ''}>${icon('arrow')}</button></form>
+    <div class="sftp-filter">${icon('search')}<input data-sftp-search="${side}" aria-label="${local ? t('筛选本地文件') : t('筛选远端文件')}" placeholder="筛选名称…" value="${escapeHtml(pane.query)}"><button class="subtle-button ${pane.hidden ? 'selected' : ''}" data-action="sftpHidden" data-side="${side}" aria-pressed="${pane.hidden}" title="显示点开头的隐藏文件">隐藏文件${pane.hidden ? ' ✓' : ''}</button></div>
+    ${pane.error ? ui`<div class="sftp-error" role="alert"><span>${escapeHtml(t(pane.error))}</span>${pane.listing ? ui`<button class="subtle-button" data-action="sftpRetryPath" data-side="${side}">重试</button>` : ''}</div>` : ''}
+    <div class="sftp-file-columns">${sftpColumns(side)}</div><div class="sftp-files" data-side="${side}" aria-label="${local ? t('本地文件') : t('远端文件')}" aria-busy="${busy}"></div>
     <footer class="sftp-pane-footer"><span>${busy ? t('读取中…') : msg`${pane.listing?.entries.length || 0} 项 · 已选 ${selected.length} 项`}</span><div>${!local ? ui`<button class="icon-button" data-action="sftpEditFile" title="查看或编辑文本" aria-label="查看或编辑文本" disabled>${icon('file')}</button><button class="icon-button" data-action="sftpPermissions" title="文件权限" aria-label="文件权限" disabled>${icon('lock')}</button><button class="icon-button" data-action="sftpRename" title="重命名" aria-label="远端重命名" ${selected.length !== 1 || busy ? 'disabled' : ''}>${icon('edit')}</button><button class="icon-button" data-action="sftpDelete" title="删除文件或空目录" aria-label="删除远端项目" ${selected.length !== 1 || busy ? 'disabled' : ''}>${icon('trash')}</button>` : ''}<button class="sftp-transfer-button" data-action="sftpTransfer" data-side="${side}" ${!connected || !sftpHasLocalDirectory() || !fileCount || busy ? 'disabled' : ''}>${icon(local ? 'upload' : 'download')}${local ? t('上传') : t('下载')}${fileCount ? ` (${fileCount})` : ''}</button></div></footer>`;
   renderSftpRows(side);
   if (pane.listing && !busy) updateSftpSelection(side, true);
@@ -183,17 +209,36 @@ function sftpColumns(side) {
   }).join('');
 }
 
-function sftpVisibleEntries(pane) {
-  const query = pane.query.toLocaleLowerCase();
-  const entries = (pane.listing?.entries || []).map(entry => entry.drive ? { ...entry, name: isMacOS ? entry.path === '/' ? t('系统磁盘 (/)') : entry.name : t('磁盘 ({0})', entry.path.replace(/[\\/]/g, '')) } : entry)
-    .filter(entry => (pane.hidden || !entry.name.startsWith('.')) && entry.name.toLocaleLowerCase().includes(query));
-  const compare = new Intl.Collator(uiLocale(), { numeric:true, sensitivity:'base' });
-  return entries.sort((a,b) => {
-    if (!!a.directory !== !!b.directory) return a.directory ? -1 : 1;
-    const delta = pane.sort === 'size' ? (a.size || 0) - (b.size || 0) : pane.sort === 'modified' ? Date.parse(a.modified) - Date.parse(b.modified) : 0;
-    return (pane.descending ? -1 : 1) * (delta || compare.compare(a.name, b.name));
-  });
+// 排序和本地化日期格式只在目录、排序条件或语言改变时计算。筛选和滚动复用排序结果。
+function sftpView(pane) {
+  const locale = uiLocale(), query = pane.query.toLocaleLowerCase();
+  const cache = sftpListingIndex(pane.listing);
+  if (cache.locale !== locale || cache.sort !== pane.sort || cache.descending !== pane.descending) {
+    const collator = new Intl.Collator(locale, { numeric:true, sensitivity:'base' });
+    const order = pane.descending ? -1 : 1;
+    const ordered = pane.listing.entries.map(entry => entry.drive ? {
+      ...entry, name: isMacOS ? entry.path === '/' ? t('系统磁盘 (/)') : entry.name : t('磁盘 ({0})', entry.path.replace(/[\\/]/g, ''))
+    } : entry);
+    const times = pane.sort === 'modified' ? new Map(ordered.map(entry => [entry, Date.parse(entry.modified)])) : null;
+    ordered.sort((a,b) => {
+      if (!!a.directory !== !!b.directory) return a.directory ? -1 : 1;
+      const delta = pane.sort === 'size' ? (a.size || 0) - (b.size || 0) : times ? times.get(a) - times.get(b) : 0;
+      return order * (delta || collator.compare(a.name, b.name));
+    });
+    Object.assign(cache, { locale, sort: pane.sort, descending: pane.descending, ordered, view:null,
+      dates:new Intl.DateTimeFormat(locale) });
+  }
+  if (cache.view?.query !== query || cache.view.hidden !== pane.hidden) {
+    const entries = cache.ordered.filter(entry => (pane.hidden || !entry.name.startsWith('.')) &&
+      (!query || entry.name.toLocaleLowerCase().includes(query)));
+    const positions = new Map();
+    entries.forEach((entry, i) => positions.set(entry.path, i));
+    cache.view = { query, hidden:pane.hidden, entries, positions, dates:cache.dates };
+  }
+  return cache.view;
 }
+
+function sftpVisibleEntries(pane) { return pane.listing ? sftpView(pane).entries : []; }
 
 function updateSftpSelection(side, redraw = false) {
   const pane = sftpState[side], element = $(`#sftp-${side}`);
@@ -201,10 +246,11 @@ function updateSftpSelection(side, redraw = false) {
   if (!redraw) rows.forEach(item => {
     const selected = pane.selected.has(item.dataset.sftpEntry);
     item.classList.toggle('selected', selected);
+    item.setAttribute('aria-selected', selected);
     item.querySelector('input').checked = selected;
   });
   const footer = element.querySelector('.sftp-pane-footer');
-  footer.querySelector('span').textContent = msg`${rows.length} 项 · 已选 ${pane.selected.size} 项`;
+  footer.querySelector('span').textContent = msg`${sftpVisibleEntries(pane).length} 项 · 已选 ${pane.selected.size} 项`;
   const count = sftpSelected(side).filter(sftpTransferable).length;
   const transfer = footer.querySelector('[data-action="sftpTransfer"]');
   transfer.disabled = !sftpState.sessionId || !sftpHasLocalDirectory() || !count || pane.busy;
@@ -213,12 +259,13 @@ function updateSftpSelection(side, redraw = false) {
 }
 
 function sftpSelectEntry(pane, path, range, toggle) {
+  pane.cursor = path;
   if (range && pane.anchor) {
-    const paths = sftpVisibleEntries(pane).map(item => item.path);
-    const start = paths.indexOf(pane.anchor), end = paths.indexOf(path);
-    if (start >= 0 && end >= 0) {
+    const { entries, positions } = sftpView(pane);
+    const start = positions.get(pane.anchor), end = positions.get(path);
+    if (start !== undefined && end !== undefined) {
       if (!toggle) pane.selected.clear();
-      for (let i = Math.min(start,end); i <= Math.max(start,end); i++) pane.selected.add(paths[i]);
+      for (let i = Math.min(start,end); i <= Math.max(start,end); i++) pane.selected.add(entries[i].path);
       return;
     }
   }
@@ -242,19 +289,115 @@ function updateSftpMutationControls() {
   });
 }
 
+function sftpFileRow(side, view, index) {
+  const entry = view.entries[index], selected = sftpState[side].selected.has(entry.path);
+  const hint = entry.link ? t('（符号链接，不跟随）') : entry.directory ? t('（双击进入）') :
+    side === 'remote' ? t('（双击查看或编辑文本）') : '';
+  const modified = entry.drive ? NaN : Date.parse(entry.modified);
+  return `<div class="sftp-file-row ${selected ? 'selected' : ''} ${entry.link ? 'link' : ''}" style="--sftp-index:${index}"
+    id="sftp-${side}-row-${index}" data-sftp-entry="${escapeHtml(entry.path)}" data-index="${index}" data-side="${side}"
+    role="option" aria-label="${escapeHtml(entry.name + (entry.link ? hint : entry.directory ? t(' 文件夹') : ''))}"
+    aria-posinset="${index + 1}" aria-setsize="${view.entries.length}" aria-selected="${selected}"
+    draggable="${sftpTransferable(entry)}" title="${escapeHtml(entry.name + hint)}">
+    <span class="sftp-file-name"><input type="checkbox" tabindex="-1" aria-label="${escapeHtml(t('选择 {0}', entry.name))}" ${selected ? 'checked' : ''}>
+    ${icon(entry.drive ? 'computer' : entry.link ? 'link' : entry.directory ? 'folder' : 'file')}<span dir="auto">${escapeHtml(entry.name)}</span>
+    ${entry.link ? uiHtml('<small>链接</small>') : ''}</span><span class="sftp-file-size">${entry.directory || entry.link ? '—' : sftpSize(entry.size)}</span>
+    <time>${Number.isFinite(modified) ? escapeHtml(view.dates.format(modified)) : '—'}</time></div>`;
+}
+
+// 窗口上下各缓冲四行。占位层保持整份列表高度，滚动条与实际目录项一一对应。
+function sftpRowRange(count, top, height, rowHeight) {
+  const first = Math.max(0, Math.min(count - 1, Math.floor(top / rowHeight)));
+  const end = Math.min(count, Math.ceil((top + height) / rowHeight));
+  return { first, end, start:Math.max(0, first - 4), stop:Math.min(count, end + 4) };
+}
+
+function sftpPaintWindow(target, restore = false) {
+  const side = target.dataset.side, pane = sftpState[side], layer = target.firstElementChild;
+  if (!layer?.classList.contains('sftp-row-window') || !pane.listing || !target.clientHeight) return;
+  const view = sftpView(pane), entries = view.entries;
+  if (restore) {
+    // 以行偏移保存位置，窗口跨过紧凑模式高度或 DPI 改变后仍回到原项目。
+    target.dataset.rowHeight = parseFloat(getComputedStyle(target).getPropertyValue('--sftp-row-height'));
+    target.scrollTop = (pane.offset || 0) * Number(target.dataset.rowHeight);
+  }
+  const rowHeight = Number(target.dataset.rowHeight);
+  const { first, end, start, stop } = sftpRowRange(entries.length, target.scrollTop, target.clientHeight, rowHeight);
+  pane.offset = target.scrollTop / rowHeight;
+  // 保留重叠区的原节点，普通滚动只增删边缘行，不打断双击或拖放。
+  while (layer.firstElementChild && +layer.firstElementChild.dataset.index < start) layer.firstElementChild.remove();
+  while (layer.lastElementChild && +layer.lastElementChild.dataset.index >= stop) layer.lastElementChild.remove();
+  const before = layer.firstElementChild ? +layer.firstElementChild.dataset.index : stop;
+  const after = layer.lastElementChild ? +layer.lastElementChild.dataset.index + 1 : stop;
+  const rows = (from, to) => {
+    let html = '';
+    for (let i = from; i < to; i++) html += sftpFileRow(side, view, i);
+    return html;
+  };
+  if (start < before) layer.insertAdjacentHTML('afterbegin', rows(start, before));
+  if (after < stop) layer.insertAdjacentHTML('beforeend', rows(after, stop));
+  let current = view.positions.get(pane.cursor);
+  if (current === undefined || current < first || current >= end) {
+    current = first;
+    pane.cursor = entries[first].path;
+  }
+  const id = `sftp-${side}-row-${current}`;
+  if (target.getAttribute('aria-activedescendant') !== id || !layer.querySelector('.sftp-cursor')) {
+    layer.querySelector('.sftp-cursor')?.classList.remove('sftp-cursor');
+    layer.children[current - start].classList.add('sftp-cursor');
+    target.setAttribute('aria-activedescendant', id);
+  }
+}
+
+function sftpEmptyView(side) {
+  const pane = sftpState[side], local = side === 'local';
+  const remoteConnecting = !local && sftpState.connecting;
+  if (pane.busy || remoteConnecting) {
+    const label = remoteConnecting ? t('正在连接…') : !pane.listing ? t('正在加载本地磁盘…') : t('正在读取目录…');
+    return `<div class="sftp-empty sftp-loading" role="status"><div>${icon('refresh')}</div><h3>${label}</h3></div>`;
+  }
+  if (pane.listing) {
+    const hidden = pane.listing.entries.length && !pane.hidden && pane.listing.entries.every(item => item.name.startsWith('.'));
+    const action = pane.query ? ui`<button class="subtle-button" data-action="sftpClearQuery" data-side="${side}">清除筛选</button>` :
+      hidden ? ui`<button class="subtle-button" data-action="sftpHidden" data-side="${side}">显示隐藏文件</button>` : '';
+    return `<div class="sftp-empty" role="status"><div>${icon(pane.query ? 'search' : 'folder')}</div>
+      <h3>${pane.query ? t('没有匹配的文件') : hidden ? t('仅包含隐藏项目') : t('此目录中没有可显示的项目')}</h3>${action}</div>`;
+  }
+  if (local) return ui`<div class="sftp-empty"><div>${icon('folder')}</div><h3>本地磁盘暂不可用</h3>
+    <p>可以重新加载，或选择其他本地文件夹。</p><button class="secondary-button" data-action="sftpDefaultLocal">重新加载</button></div>`;
+  const hasHost = workspace.hosts.some(host => host.id === sftpState.hostId);
+  if (!workspace.hosts.length) return ui`<div class="sftp-empty"><div>${icon('server')}</div>
+    <h3>还没有可连接的主机</h3><button class="secondary-button" data-action="newHost">新建主机</button></div>`;
+  if (pane.error && hasHost) return ui`<div class="sftp-empty"><div>${icon('server')}</div>
+    <h3>SFTP 未连接</h3><button class="secondary-button" data-action="sftpConnection">重新连接</button></div>`;
+  return ui`<div class="sftp-empty"><div>${icon('server')}</div><h3>连接你的远端主机</h3>
+    <p>使用已有主机和安全认证，浏览服务器文件。</p><span>凭据仅在你选择时保存在本机</span></div>`;
+}
+
 function renderSftpRows(side) {
   const pane = sftpState[side], target = $(`#sftp-${side} .sftp-files`);
   if (!target) return;
-  if (!pane.listing) {
-    target.innerHTML = `<div class="sftp-empty"><div>${icon(side === 'local' ? 'folder' : 'server')}</div><h3>${side === 'local' ? pane.busy ? t('正在加载本地磁盘…') : t('本地磁盘暂不可用') : t('连接你的远端主机')}</h3><p>${side === 'local' ? pane.busy ? t('默认显示此电脑的全部磁盘。') : t('可以重新加载，或选择其他本地文件夹。') : t('使用已有主机和安全认证，浏览服务器文件。')}</p>${side === 'local' ? pane.busy ? '' : uiHtml('<button class="secondary-button" data-action="sftpDefaultLocal">重新加载</button>') : uiHtml('<span>凭据仅在你选择时保存在本机</span>')}</div>`;
+  target.onscroll = null;
+  target.removeAttribute('aria-activedescendant');
+  target.removeAttribute('role');
+  target.removeAttribute('aria-multiselectable');
+  target.removeAttribute('tabindex');
+  const view = pane.listing && !pane.busy ? sftpView(pane) : null;
+  if (view) {
+    // 筛选后只保留可见选择。滚动移出视口的选择仍然有效。
+    for (const path of pane.selected) if (!view.positions.has(path)) pane.selected.delete(path);
+    if (!view.positions.has(pane.anchor)) pane.anchor = null;
+  }
+  if (!view?.entries.length) {
+    target.innerHTML = sftpEmptyView(side);
     return;
   }
-  const entries = sftpVisibleEntries(pane);
-  // 筛选后只保留当前可见的选择，避免把隐藏文件误加入传输或编辑操作。
-  const visible = new Set(entries.map(entry => entry.path));
-  for (const path of pane.selected) if (!visible.has(path)) pane.selected.delete(path);
-  if (!visible.has(pane.anchor)) pane.anchor = null;
-  target.innerHTML = entries.length ? entries.map(entry => ui`<div class="sftp-file-row ${pane.selected.has(entry.path) ? 'selected' : ''} ${entry.link ? 'link' : ''}" data-sftp-entry="${escapeHtml(entry.path)}" data-side="${side}" draggable="${sftpTransferable(entry) && !pane.busy}" tabindex="0" aria-label="${escapeHtml(entry.name)}${entry.directory ? t(' 文件夹') : ''}" title="${escapeHtml(entry.name)}${entry.link ? t('（符号链接，不跟随）') : entry.directory ? t('（双击进入）') : side === 'remote' ? t('（双击查看或编辑文本）') : ''}"><span class="sftp-file-name"><input type="checkbox" tabindex="-1" aria-label="选择 ${escapeHtml(entry.name)}" ${pane.selected.has(entry.path) ? 'checked' : ''}>${icon(entry.drive ? 'computer' : entry.link ? 'link' : entry.directory ? 'folder' : 'file')}<span>${escapeHtml(entry.name)}</span>${entry.link ? uiHtml('<small>链接</small>') : ''}</span><span class="sftp-file-size">${entry.directory || entry.link ? '—' : sftpSize(entry.size)}</span><time>${entry.drive ? '—' : escapeHtml(new Date(entry.modified).toLocaleDateString(uiLocale()))}</time></div>`).join('') : `<div class="sftp-list-empty">${pane.query ? t('没有匹配的文件') : t('此目录中没有可显示的项目')}</div>`;
+  target.setAttribute('role', 'listbox');
+  target.setAttribute('aria-multiselectable', 'true');
+  target.tabIndex = 0;
+  target.innerHTML = `<div class="sftp-row-window" style="--sftp-count:${view.entries.length}"></div>`;
+  target.onscroll = () => { if (target.isConnected) sftpPaintWindow(target); };
+  sftpPaintWindow(target, true);
 }
 
 // 断点由原生端保存。只恢复队列视图，不自动重连或重发任何文件。
@@ -422,19 +565,27 @@ async function sftpLoad(side, path) {
   if (pane.busy || (side === 'remote' && !sessionId)) return;
   if (side === 'local') pane.initialized = true;
   const revision = ++pane.revision;
+  const refocus = document.activeElement?.closest?.('.sftp-files')?.dataset.side === side;
   pane.busy = true; pane.error = ''; renderSftpPane(side);
   try {
     const operation = side === 'local' ? path === undefined || path === 'computer:' ? 'sftpDefaultLocal' : 'sftpLocalList' : 'sftpList';
     const listing = await request(operation, { sessionId, path });
     if (revision !== pane.revision || (side === 'remote' && sessionId !== sftpState.sessionId)) return;
-    pane.listing = listing; pane.selected.clear(); pane.anchor = null;
-  } catch (error) { if (revision === pane.revision) pane.error = error.message; }
+    if (pane.listing?.path !== listing.path) sftpResetPosition(pane);
+    pane.listing = listing; pane.selected.clear(); pane.anchor = null; pane.failedPath = null;
+  } catch (error) {
+    if (revision === pane.revision) { pane.error = error.message; pane.failedPath = path; }
+  }
   finally {
     if (revision === pane.revision) {
       pane.busy = false;
       if (sftpVisible()) {
         renderSftpPane(side);
-        if (side === 'local') renderSftpPane('remote');
+        if (side === 'local' && sftpState.remote.listing) updateSftpSelection('remote', true);
+        if (refocus && document.activeElement === document.body) {
+          const list = $(`#sftp-${side} .sftp-files[role="listbox"]`);
+          (list || $(`#sftp-${side} .sftp-path input`))?.focus({ preventScroll:true });
+        }
       }
     }
   }
@@ -466,7 +617,8 @@ async function sftpDisconnect() {
   closeSftpEditor(); resetSftpPlaces('remote');
   sftpState.resumePath = null;
   sftpState.remote.revision++; sftpState.remote.busy = false;
-  sftpState.remote.listing = null; sftpState.remote.selected.clear(); sftpState.remote.error = '';
+  sftpResetPosition(sftpState.remote);
+  sftpState.remote.listing = null; sftpState.remote.selected.clear(); sftpState.remote.error = ''; sftpState.remote.failedPath = null;
   sftpRenderIfVisible();
 }
 
@@ -700,6 +852,9 @@ document.addEventListener('click', async event => {
     const pane = sftpState[row.dataset.side];
     if (pane.busy) return;
     sftpSelectEntry(pane, row.dataset.sftpEntry, event.shiftKey, event.ctrlKey || event.metaKey || event.target.matches('input'));
+    const list = row.closest('.sftp-files');
+    list.focus({preventScroll:true});
+    sftpPaintWindow(list);
     updateSftpSelection(row.dataset.side);
     return;
   }
@@ -727,11 +882,29 @@ document.addEventListener('click', async event => {
       await retrySftpFile(id, action === 'sftpResumeJob' ? 'resume' : 'discard');
     } else if (action === 'sftpPickLocal') {
       const listing = await request('sftpPickLocal');
-      if (listing) { sftpState.local.initialized = true; sftpState.local.revision++; sftpState.local.busy = false; sftpState.local.listing = listing; sftpState.local.selected.clear(); sftpState.local.anchor = null; sftpState.local.error = ''; sftpRenderIfVisible(); }
+      if (listing) {
+        const pane = sftpState.local;
+        sftpResetPosition(pane);
+        pane.initialized = true; pane.revision++; pane.busy = false; pane.listing = listing;
+        pane.selected.clear(); pane.error = ''; pane.failedPath = null;
+        sftpRenderIfVisible();
+      }
     } else if (action === 'sftpDefaultLocal' || action === 'sftpComputer') await sftpLoad('local');
     else if (action === 'sftpRefresh') await sftpLoad(side, sftpState[side].listing.path);
     else if (action === 'sftpUp') await sftpLoad(side, sftpState[side].listing.parent);
-    else if (action === 'sftpHidden') { sftpState[side].hidden = !sftpState[side].hidden; renderSftpPane(side); }
+    else if (action === 'sftpRetryPath') await sftpLoad(side, sftpState[side].failedPath);
+    else if (action === 'sftpHidden') {
+      const pane = sftpState[side];
+      pane.hidden = !pane.hidden;
+      sftpResetPosition(pane);
+      renderSftpPane(side);
+      $(`#sftp-${side} [data-action="sftpHidden"]`)?.focus({preventScroll:true});
+    } else if (action === 'sftpClearQuery') {
+      const search = $(`[data-sftp-search="${side}"]`);
+      search.value = '';
+      sftpFilter(side, '');
+      search.focus({preventScroll:true});
+    }
     else if (action === 'sftpTransfer') await sftpStartTransfer(side);
     else if (action === 'sftpCancelAll') await sftpCancelAll();
     else if (action === 'sftpEditFile' || action === 'sftpPermissions') {
@@ -743,7 +916,7 @@ document.addEventListener('click', async event => {
       const pane = sftpState[side], field = button.dataset.field;
       pane.descending = field === (pane.sort || 'name') ? !pane.descending : field !== 'name';
       pane.sort = field;
-      pane.anchor = null;
+      sftpResetPosition(pane);
       renderSftpPane(side);
       $(`#sftp-${side} [data-field="${field}"]`)?.focus({preventScroll:true});
     }
@@ -767,7 +940,7 @@ document.addEventListener('click', async event => {
 function openSftpEntry(row) {
   const side = row.dataset.side;
   const pane = sftpState[side];
-  const entry = pane.listing?.entries.find(item => item.path === row.dataset.sftpEntry);
+  const entry = pane.listing && sftpListingIndex(pane.listing).byPath.get(row.dataset.sftpEntry);
   if (!ready || !entry || entry.link || pane.busy) return;
   if (entry.directory) sftpLoad(side, entry.path);
   else if (side === 'remote' && !sftpRemoteLocked()) {
@@ -779,29 +952,63 @@ document.addEventListener('dblclick', event => {
   const row = event.target.closest('[data-sftp-entry]');
   if (row && !event.target.matches('input')) openSftpEntry(row);
 });
+function sftpMoveCursor(target, event) {
+  const side = target.dataset.side, pane = sftpState[side];
+  const view = sftpView(pane), entries = view.entries;
+  const rowHeight = Number(target.dataset.rowHeight);
+  const page = Math.max(1, Math.floor(target.clientHeight / rowHeight));
+  const current = view.positions.get(pane.cursor) ?? 0;
+  const positions = { Home:0, End:entries.length - 1, PageDown:current + page, PageUp:current - page,
+    ArrowUp:current - 1, ArrowDown:current + 1 };
+  if (!Object.hasOwn(positions, event.key)) return false;
+  const next = Math.max(0, Math.min(entries.length - 1, positions[event.key]));
+  const toggle = event.ctrlKey || event.metaKey;
+  if (event.shiftKey && !pane.anchor) pane.anchor = entries[current].path;
+  if (!toggle || event.shiftKey) sftpSelectEntry(pane, entries[next].path, event.shiftKey, toggle);
+  else pane.cursor = entries[next].path;
+  if (next * rowHeight < target.scrollTop) target.scrollTop = next * rowHeight;
+  else if ((next + 1) * rowHeight > target.scrollTop + target.clientHeight)
+    target.scrollTop = (next + 1) * rowHeight - target.clientHeight;
+  return true;
+}
+
 document.addEventListener('keydown', event => {
-  const row = event.target.closest('[data-sftp-entry]');
-  if (!row || !ready || event.isComposing || event.defaultPrevented) return;
-  const side = row.dataset.side, pane = sftpState[side];
+  if (!ready || event.isComposing || event.keyCode === 229 || event.defaultPrevented || event.altKey) return;
+  const target = event.target.closest?.('.sftp-files[role="listbox"]');
+  if (!target) return;
+  const side = target.dataset.side, pane = sftpState[side];
+  if (!pane.listing || pane.busy || !pane.cursor) return;
   if (event.key === 'Enter') {
     event.preventDefault();
-    openSftpEntry(row);
-  } else if ((event.ctrlKey || event.metaKey) && event.code === 'KeyA' && !pane.busy) {
-    event.preventDefault();
-    pane.selected = new Set(sftpVisibleEntries(pane).map(entry => entry.path));
-    updateSftpSelection(side);
+    const row = target.querySelector('.sftp-cursor');
+    if (row && !event.repeat) openSftpEntry(row);
+    return;
   }
+  if ((event.ctrlKey || event.metaKey) && event.code === 'KeyA') {
+    pane.selected = new Set(sftpView(pane).positions.keys());
+  } else if (event.key === ' ') {
+    if (!event.repeat) sftpSelectEntry(pane, pane.cursor, event.shiftKey, true);
+  } else if (!sftpMoveCursor(target, event)) return;
+  event.preventDefault();
+  sftpPaintWindow(target);
+  updateSftpSelection(side);
 });
 document.addEventListener('submit', event => {
   const form = event.target.closest('[data-sftp-path]');
   if (!form) return;
   event.preventDefault(); sftpLoad(form.dataset.sftpPath, form.querySelector('input').value);
 });
+function sftpFilter(side, query) {
+  const pane = sftpState[side];
+  pane.query = query;
+  sftpResetPosition(pane);
+  renderSftpRows(side);
+  if (pane.listing && !pane.busy) updateSftpSelection(side, true);
+}
+
 document.addEventListener('input', event => {
   if (!event.target.matches('[data-sftp-search]')) return;
-  const side = event.target.dataset.sftpSearch;
-  sftpState[side].query = event.target.value; renderSftpRows(side);
-  if (sftpState[side].listing && !sftpState[side].busy) updateSftpSelection(side, true);
+  sftpFilter(event.target.dataset.sftpSearch, event.target.value);
 });
 document.addEventListener('change', event => {
   if (event.target.id === 'sftp-conflict-mode') {
@@ -855,7 +1062,8 @@ function onSftpEnded(message) {
   const intentional = message.sessionId === sftpState.disconnecting;
   sftpState.resumePath = intentional ? null : pane.listing?.path;
   if (performance.now() - sftpState.connectedAt >= 30000) sftpState.attempt = 0;
-  pane.revision++; pane.busy = false; pane.listing = null; pane.selected.clear();
+  sftpResetPosition(pane);
+  pane.revision++; pane.busy = false; pane.listing = null; pane.selected.clear(); pane.failedPath = null;
   pane.error = intentional ? '' : message.error || 'SFTP 连接已断开，请重新连接。';
   if (!intentional && message.retryable === true) scheduleSftpReconnect();
   updateFooter(); sftpRenderIfVisible();
@@ -881,7 +1089,7 @@ function sftpDropTarget(event) {
   const external = !sftpDrag && [...event.dataTransfer.types].includes('Files');
   if (pane.busy || !pane.listing || (external ? side !== 'remote' : !sftpDrag || side === sftpDrag.side || sftpDrag.sessionId !== sftpState.sessionId)) return null;
   const row = event.target.closest('[data-sftp-entry]');
-  const entry = pane.listing.entries.find(item => item.path === row?.dataset.sftpEntry);
+  const entry = row && sftpListingIndex(pane.listing).byPath.get(row.dataset.sftpEntry);
   const folder = entry?.directory && !entry.link ? entry : null;
   if (pane.listing.computer && !folder) return null;
   return { side, path: folder?.path || pane.listing.path, row: folder ? row : null, external };
@@ -891,10 +1099,15 @@ document.addEventListener('dragstart', event => {
   const row = event.target.closest('[data-sftp-entry]');
   if (!row || !sftpVisible()) return;
   const side = row.dataset.side, pane = sftpState[side];
-  const entry = pane.listing?.entries.find(item => item.path === row.dataset.sftpEntry);
+  const entry = pane.listing && sftpListingIndex(pane.listing).byPath.get(row.dataset.sftpEntry);
   if (!event.dataTransfer || !entry || !sftpTransferable(entry) || pane.busy || !sftpState.sessionId) { event.preventDefault(); return; }
   const entries = pane.selected.has(entry.path) ? sftpSelected(side).filter(sftpTransferable) : [entry];
   sftpDrag = { side, entries, sessionId: sftpState.sessionId, token: crypto.randomUUID() };
+  // 滚动后源行可能已经脱离文档，dragend 此时无法冒泡到 document。
+  const token = sftpDrag.token;
+  row.addEventListener('dragend', () => {
+    if (sftpDrag?.token === token) { sftpDrag = null; sftpClearDropTarget(); }
+  }, { once:true });
   event.dataTransfer.effectAllowed = 'copy';
   event.dataTransfer.setData(sftpDragType, sftpDrag.token);
   event.dataTransfer.setData('text/plain', entries.map(item => item.name).join('\n'));
@@ -980,9 +1193,15 @@ document.addEventListener('pointerdown', event => {
   divider.addEventListener('pointermove', move); divider.addEventListener('lostpointercapture', finish);
 });
 document.addEventListener('keydown', event => {
-  const divider = event.target.closest('.sftp-pane-divider');
-  if (!divider || !['ArrowLeft', 'ArrowRight', 'Home'].includes(event.key)) return;
+  const divider = event.target.closest?.('.sftp-pane-divider');
+  if (!divider || event.isComposing || event.keyCode === 229 || event.defaultPrevented ||
+      !['ArrowLeft', 'ArrowRight', 'Home'].includes(event.key)) return;
   event.preventDefault(); sftpSetPaneRatio(divider, event.key === 'Home' ? .5 : sftpState.paneRatio + (event.key === 'ArrowLeft' ? -.02 : .02));
 });
 document.addEventListener('dblclick', event => { const divider = event.target.closest('.sftp-pane-divider'); if (divider) sftpSetPaneRatio(divider, .5); });
-window.addEventListener('resize', () => { const divider = $('.sftp-pane-divider'); if (divider) sftpSetPaneRatio(divider, sftpState.paneRatio); });
+window.addEventListener('resize', () => {
+  const divider = $('.sftp-pane-divider');
+  if (!divider || !sftpVisible()) return;
+  sftpSetPaneRatio(divider, sftpState.paneRatio);
+  document.querySelectorAll('.sftp-files[role="listbox"]').forEach(target => sftpPaintWindow(target, true));
+});

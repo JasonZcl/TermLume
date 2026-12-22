@@ -15,7 +15,7 @@ dotnet run --project TermLume.Windows
 发布框架依赖版。目标设备需要 .NET 11 Desktop Runtime（11.0.1 或更新补丁）和 WebView2 Runtime。
 
 ```powershell
-dotnet publish TermLume.Windows/TermLume.Windows.csproj -c Release -r win-x64 --self-contained false -o "$env:TEMP/TermLume-framework-dependent-v0.17.0"
+dotnet publish TermLume.Windows/TermLume.Windows.csproj -c Release -r win-x64 --self-contained false -o "$env:TEMP/TermLume-framework-dependent-v0.18.0"
 ```
 
 ## 构建 Windows 安装包
@@ -56,6 +56,7 @@ $env:TERMLUME_TEST_PYTHON = "$venv/Scripts/python.exe"
 dotnet run --project tests/TermLume.SecurityTests -c Release -p:SelfContained=true
 dotnet run --project tests/TermLume.AuthenticationTests -c Release -r win-x64
 dotnet run --project tests/TermLume.WindowLockTests -c Release
+dotnet run --project tests/TermLume.WindowWorkAreaTests -c Release
 ```
 
 窗口锁测试使用隔离的 WPF 窗口和模拟的 Windows Hello 回调。发布前仍需在 Windows 设备上核对实际休眠、系统锁定、Hello 解锁和剪贴板行为。

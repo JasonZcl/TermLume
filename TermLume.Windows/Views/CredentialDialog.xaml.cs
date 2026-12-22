@@ -1,7 +1,6 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Input;
-using System.Windows.Media;
 using TermLume.Shared.Services;
 using Localization = TermLume.Shared.Services.Localization;
 
@@ -45,7 +44,7 @@ public sealed partial class CredentialDialog : Window
         else if (retry)
         {
             InputHint.Text = Localization.Text(privateKey ? "私钥口令不正确，请重新输入。" : "服务器拒绝了密码，请重新输入。");
-            InputHint.Foreground = Brushes.LightSalmon;
+            InputHint.SetResourceReference(ForegroundProperty, "Native.Danger");
         }
         else InputHint.Text = Localization.Text(privateKey ? "请输入私钥口令；未加密的私钥可留空。" : "请输入 SSH 登录密码。");
         AutomationProperties.SetHelpText(SecretInput, challenge ? detail : InputHint.Text);

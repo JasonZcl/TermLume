@@ -24,12 +24,12 @@ npm run dist:mac:arm64
 
 ```bash
 # Beta 第 1 版
-npm run dist:mac:arm64 -- v0.17.0-beta.1
-npm run dist:mac:x64 -- v0.17.0-beta.1
+npm run dist:mac:arm64 -- v0.18.0-beta.1
+npm run dist:mac:x64 -- v0.18.0-beta.1
 
 # RC 第 1 版
-npm run dist:mac:arm64 -- v0.17.0-rc.1
-npm run dist:mac:x64 -- v0.17.0-rc.1
+npm run dist:mac:arm64 -- v0.18.0-rc.1
+npm run dist:mac:x64 -- v0.18.0-rc.1
 ```
 
 标签格式与 Windows 一致。使用 `vX.Y.Z`、`vX.Y.Z-beta.N` 或 `vX.Y.Z-rc.N`。其中 `X.Y.Z` 必须与 Electron、TermLume.Shared 和 TermLume.DesktopBackend 的版本一致，`N` 为 1 到 9 位正整数，不能带前导零。
@@ -37,13 +37,13 @@ npm run dist:mac:x64 -- v0.17.0-rc.1
 构建会同时设置 Electron 元数据和 .NET 后端的 `TermLumeReleaseTag`，核对应用包版本与文件名后再复制。不要将稳定版安装包改名当作测试版发布，否则已安装的应用无法正确判断同号 RC 或稳定版更新。以 Apple Silicon 的 RC 第 1 版为例，可以在仓库的 `artifacts` 目录校验文件。
 
 ```bash
-shasum -a 256 -c TermLume-0.17.0-rc.1-macOS-arm64.dmg.sha256
-shasum -a 256 -c TermLume-0.17.0-rc.1-macOS-arm64.zip.sha256
+shasum -a 256 -c TermLume-0.18.0-rc.1-macOS-arm64.dmg.sha256
+shasum -a 256 -c TermLume-0.18.0-rc.1-macOS-arm64.zip.sha256
 ```
 
 ### 通过 GitHub Actions 构建
 
-1. 打开 **Actions → macOS desktop → Run workflow**，选中代码所在分支。构建稳定版时留空 `release_tag`，测试版填入完整标签，例如 `v0.17.0-rc.1`。若通过标签触发手动运行并留空该字段，工作流会沿用所选 Git 标签。
+1. 打开 **Actions → macOS desktop → Run workflow**，选中代码所在分支。构建稳定版时留空 `release_tag`，测试版填入完整标签，例如 `v0.18.0-rc.1`。若通过标签触发手动运行并留空该字段，工作流会沿用所选 Git 标签。
 2. 等待两个架构的任务通过。下载各自的 Actions 附件并解压，检查 DMG、ZIP 和校验文件。附件保留 14 天，工作流不会自动发布到 GitHub Releases。
 3. 按下方说明完成签名、公证与真机验收，再将解压得到的文件附到**同一标签**的 Release。Beta 和 RC 要勾选 **Set as a pre-release**，稳定版保持未勾选。不要把整个 Actions 附件压缩包当作客户端安装包。
 

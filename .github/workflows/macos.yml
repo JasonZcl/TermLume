@@ -55,7 +55,7 @@ jobs:
           npm ci --prefix desktop
       - name: Frontend and desktop security regressions
         run: |
-          node --test tests/snippets.test.cjs
+          node --test tests/snippets.test.cjs tests/host-library.test.cjs tests/sftp-virtual.test.cjs tests/theme-preferences.test.cjs
           npm --prefix desktop test
       - name: SSH and SFTP regressions
         run: dotnet run --project tests/TermLume.PortableTests -c Release -r osx-${{ matrix.architecture }}

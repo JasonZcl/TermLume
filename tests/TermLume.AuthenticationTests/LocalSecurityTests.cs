@@ -29,15 +29,15 @@ internal static class LocalSecurityTests
         try
         {
             foreach (var id in new[] { "one", "two" }) vault.Save(id, entry, "temporary");
-            foreach (var key in new[] { "connection-routes", "forwarding-templates", "sftp-places", "terminal-layout", "activity-log" })
+            foreach (var key in new[] { "connection-routes", "forwarding-templates", "sftp-places", "terminal-layout", "workspace-display", "activity-log" })
                 File.WriteAllText(FileAt(key), name);
             new ConnectionSettings { KeepAliveSeconds = 35 }.Save(dir);
             using (var locked = File.Open(other, FileMode.Open, FileAccess.Read, FileShare.None))
                 check(store.Load().Groups.Contains(name), "optional layout lock does not block ordinary workspace startup");
             var paths = Directory.GetFiles(dir);
-            check(paths.Length == 9 && LocalDataProtection.Configure(dir, "enable") &&
+            check(paths.Length == 10 && LocalDataProtection.Configure(dir, "enable") &&
                 paths.All(path => File.ReadAllBytes(path).AsSpan().StartsWith("TL16!"u8) && !File.ReadAllText(path).Contains(name)),
-                "protect all nine local data files");
+                "protect all ten local data files, including display and tags");
             check(ConnectionSettings.Load(dir).KeepAliveSeconds == 35 && store.Load().Groups.Contains(name) && WorkspaceOutbox.Load(dir, new(0, new())).Confirmed.Revision == 7 &&
                 vault.Read("one", vault.Entries()["one"]) == "temporary", "encrypted cache, outbox and credential index reopen");
             var first = File.ReadAllBytes(file);

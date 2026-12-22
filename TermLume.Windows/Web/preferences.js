@@ -50,7 +50,7 @@ function terminalOptions() {
 }
 
 // 更新已有终端对象的选项而非重建终端，切换外观或语言不会清空输出或断开连接。
-function applyPreferences() {
+function applyPreferences({ deferRender = false } = {}) {
   preferenceRuntimeReady = true;
   workspace.preferences = preferenceValues();
   const preferences = workspace.preferences;
@@ -60,10 +60,16 @@ function applyPreferences() {
   document.body.dataset.density = preferences.density;
   document.body.classList.toggle('sidebar-collapsed', preferences.sidebarCollapsed);
   $('.sidebar-toggle')?.setAttribute('aria-expanded', String(!preferences.sidebarCollapsed));
-  sessions.forEach(session => Object.entries(terminalOptions()).forEach(([key, value]) => { session.terminal.options[key] = value; }));
+  let options;
+  sessions.forEach(session => {
+    // 恢复布局时尚未激活的标签会在首次创建终端时读取最新设置。
+    if (!session.terminal) return;
+    options ??= Object.entries(terminalOptions());
+    for (const [key, value] of options) session.terminal.options[key] = value;
+  });
   if (activeSession) requestAnimationFrame(fitActiveTerminal);
   refreshShortcutHints();
-  if (languageChanged) {
+  if (languageChanged && !deferRender) {
     renderSidebar(); renderTabs(); refreshToast();
     renderValidationNotice(); updateSynchronizationNotice();
     if ($('#desktop-update-notice') && updateState?.available) showUpdateNotice(updateState.available.version);
@@ -129,12 +135,14 @@ function shortcutKeys(binding) {
   return binding ? shortcutLabel(binding).split(' + ').map(part => `<kbd>${escapeHtml(part)}</kbd>`).join('<span class="key-join">+</span>') : uiHtml('<span class="shortcut-unbound">未设置</span>');
 }
 
+const functionKeyPattern = /^F([1-9]|1[0-2])$/;
+
 function normalizeShortcut(value) {
   if (value === '') return '';
   const parts = value.split('+');
   let code = parts.pop();
   code = ({ NumpadAdd: 'Equal', NumpadSubtract: 'Minus' })[code] || code;
-  const functionKey = /^F([1-9]|1[0-2])$/.test(code);
+  const functionKey = functionKeyPattern.test(code);
   if (new Set(parts).size !== parts.length || parts.some(part => !['Ctrl', 'Alt', 'Shift', ...(isMacOS ? ['Meta'] : [])].includes(part)) || !functionKey && !parts.some(part => ['Ctrl', 'Alt', ...(isMacOS ? ['Meta'] : [])].includes(part)) || !/^(Key[A-Z]|Digit[0-9]|F([1-9]|1[0-2])|Comma|Period|Slash|Backslash|Semicolon|Quote|BracketLeft|BracketRight|Minus|Equal|Backquote|Tab|Space|Enter|Backspace|Delete|Insert|Home|End|PageUp|PageDown|ArrowLeft|ArrowRight|ArrowUp|ArrowDown)$/.test(code)) throw new Error('请使用 Ctrl / Alt 组合或 F1–F12 功能键；不支持 Windows 键或仅 Shift 加普通按键。');
   let binding = [...['Ctrl', 'Meta', 'Alt', 'Shift'].filter(part => parts.includes(part)), code].join('+');
   if (['Ctrl+Shift+Equal', 'Meta+Shift+Equal'].includes(binding)) binding = binding.replace('Shift+', '');
@@ -148,9 +156,18 @@ function bindingFromEvent(event) {
   return normalizeShortcut([event.ctrlKey && 'Ctrl', event.metaKey && 'Meta', event.altKey && 'Alt', event.shiftKey && 'Shift', event.code].filter(Boolean).join('+'));
 }
 
+const builtInPrefix = isMacOS ? 'Meta+Shift+' : 'Ctrl+Shift+';
+const paletteBinding = builtInPrefix + 'KeyP';
+const findBinding = builtInPrefix + 'KeyF';
+
 function validateShortcut(action, value) {
   const binding = normalizeShortcut(value);
-  const conflict = shortcutDefinitions.find(item => item.id !== action && binding && preferenceValues().shortcuts[item.id] === binding);
+  const shortcuts = preferenceValues().shortcuts;
+  if (binding && shortcuts[action] !== binding) {
+    if (binding === paletteBinding) throw new Error('该组合已用于命令面板，请选择其他快捷键。');
+    if (binding === findBinding) throw new Error('该组合已用于搜索终端内容，请选择其他快捷键。');
+  }
+  const conflict = shortcutDefinitions.find(item => item.id !== action && binding && shortcuts[item.id] === binding);
   if (conflict) throw new Error(msg`与「${conflict.label}」冲突，请先修改或清除该操作的快捷键。`);
   return binding;
 }
@@ -189,7 +206,7 @@ async function runShortcut(action) {
       break;
     }
     case 'reconnect': await reconnectSession(activeSession); break;
-    case 'copy': if (session?.terminal.hasSelection()) await request('copy', { text: session.terminal.getSelection() }); break;
+    case 'copy': if (session?.terminal?.hasSelection()) await request('copy', { text: session.terminal.getSelection() }); break;
     case 'paste': {
       if (session?.status !== 'connected') break;
       const id = activeSession;
@@ -197,7 +214,7 @@ async function runShortcut(action) {
       if (activeSession === id && sessions.get(id) === session && session.status === 'connected') await guardedTerminalPaste(session, text);
       break;
     }
-    case 'clearTerminal': closeTerminalSearch(); session?.terminal.clear(); break;
+    case 'clearTerminal': closeTerminalSearch(); session?.terminal?.clear(); break;
     case 'snippets': toggleSnippets(); break;
     case 'toggleSidebar': {
       const collapsed = document.body.classList.toggle('sidebar-collapsed');
@@ -212,8 +229,8 @@ async function runShortcut(action) {
 }
 
 document.addEventListener('keydown', event => {
-  if (event.isComposing || event.keyCode === 229) return;
-  if (shortcutRecording && $('#editor-dialog').open && event.target.closest('#shortcut-capture')) {
+  if (!event.code || event.isComposing || event.keyCode === 229 || event.key === 'Process' || event.key === 'Dead') return;
+  if (shortcutRecording && $('#editor-dialog').open && event.target.closest?.('#shortcut-capture')) {
     if (/^(Control|Alt|Shift|Meta)(Left|Right)$/.test(event.code) || event.code === 'Escape' || (event.code === 'Tab' && !event.ctrlKey && !event.altKey)) return;
     event.preventDefault(); event.stopImmediatePropagation();
     if (event.repeat || shortcutRecording.saving) return;
@@ -222,22 +239,27 @@ document.addEventListener('keydown', event => {
     renderShortcutCapture();
     return;
   }
-  if (!preferenceRuntimeReady || !ready || document.querySelector('dialog[open]') || event.defaultPrevented) return;
+  // 普通输入直接交给文本框或 xterm，避免每次按键都查询弹窗和解析组合键。
+  if (!event.ctrlKey && !event.altKey && !event.metaKey && !functionKeyPattern.test(event.code)) return;
+  if (!preferenceRuntimeReady || !ready || event.defaultPrevented || document.querySelector('dialog[open]')) return;
   let binding;
   try { binding = bindingFromEvent(event); } catch { return; }
-  const definition = shortcutDefinitions.find(item => preferenceValues().shortcuts[item.id] === binding);
+  const editing = event.target.closest?.('input, select, [contenteditable]:not([contenteditable="false"]), textarea:not(.xterm-helper-textarea)');
+  if (editing && (/^(ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End|Backspace|Delete)$/.test(event.code) ||
+      ((event.metaKey || event.ctrlKey) && /^(KeyA|KeyC|KeyV|KeyX|KeyY|KeyZ)$/.test(event.code)))) return;
+  const bindings = preferenceValues().shortcuts;
+  const definition = shortcutDefinitions.find(item => bindings[item.id] === binding);
   // 旧的自定义快捷键优先，避免给旧版工作区 API 写入它无法识别的偏好字段。
   if (!definition && !tabMenu) {
-    const prefix = isMacOS ? 'Meta+Shift+' : 'Ctrl+Shift+';
-    const open = binding === prefix + 'KeyP' ? openCommandPalette :
-      binding === prefix + 'KeyF' && activeSession ? openTerminalSearch : null;
+    const open = binding === paletteBinding ? openCommandPalette :
+      binding === findBinding && activeSession ? openTerminalSearch : null;
     if (open) {
       event.preventDefault(); event.stopImmediatePropagation();
       if (!event.repeat) open();
       return;
     }
   }
-  if (!definition || definition.terminalOnly && (!activeSession || event.target.closest('input, select, [contenteditable="true"], textarea:not(.xterm-helper-textarea)'))) return;
+  if (!definition || definition.terminalOnly && (!activeSession || editing)) return;
   event.preventDefault(); event.stopImmediatePropagation();
   if (!event.repeat) runShortcut(definition.id).catch(error => toast(error.message, true));
 }, true);

@@ -53,6 +53,8 @@ jobs:
           $env:TERMLUME_TEST_PYTHON = (Get-Command python).Source
           dotnet run --project tests/TermLume.AuthenticationTests -c Release -r win-x64
           if ($LASTEXITCODE) { throw 'Desktop and updater regressions failed.' }
+          dotnet run --project tests/TermLume.WindowWorkAreaTests -c Release
+          if ($LASTEXITCODE) { throw 'Window work area regression tests failed.' }
           node --test tests/*.test.cjs desktop/tests/*.test.cjs
 
   sign:

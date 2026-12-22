@@ -93,7 +93,7 @@ function paletteEntries() {
       if (!sameConnectionTarget(target, current) || isProductionHost(current) !== production)
         throw new Error('主机连接配置已更改，请核对后重新连接。');
       return connectHost(target.id);
-    }, 'ssh ' + host.group, production);
+    }, ['ssh', host.group, ...(typeof hostTagsFor === 'function' ? hostTagsFor(host.id) : [])].join(' '), production);
   }
   for (const snippet of workspace.snippets) {
     const snapshot = {...snippet};

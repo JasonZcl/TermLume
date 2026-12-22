@@ -15,7 +15,7 @@ internal static class LocalDataProtection
     private static ReadOnlySpan<byte> Magic => "TL16!"u8;
     private static readonly object Gate = new();
     private static readonly string[] Files = ["workspace.json", "pending-changes.json", ConnectionSettings.FileName, "connection-routes.json",
-        "forwarding-templates.json", "sftp-places.json", "terminal-layout.json", "ssh-credentials.json", "activity-log.json"];
+        "forwarding-templates.json", "sftp-places.json", "terminal-layout.json", "workspace-display.json", "ssh-credentials.json", "activity-log.json"];
     private sealed record State([property: System.Text.Json.Serialization.JsonRequired] int Slot, int? Previous = null);
 
     private static string Scope(string directory)

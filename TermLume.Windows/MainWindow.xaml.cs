@@ -19,6 +19,7 @@ public partial class MainWindow : Window
     private bool exitPromptOpen;
     private bool closeApproved;
     private string windowLanguage = Localization.Language;
+    private ResourceDictionary? lightTheme;
 
     public MainWindow()
     {
@@ -121,7 +122,7 @@ public partial class MainWindow : Window
             }
             if (operation == "window")
             {
-                var result = ControlWindow(payload.GetProperty("action").GetString());
+                var result = ControlWindow(payload);
                 Post(new { type = "reply", id = requestId, ok = true, result });
                 return;
             }
@@ -140,10 +141,16 @@ public partial class MainWindow : Window
     private static string[] GetDroppedPaths(IReadOnlyList<object> additionalObjects) => additionalObjects.Select(item =>
         item is CoreWebView2File file ? file.Path : throw new InvalidDataException("只能拖入资源管理器中的普通文件。")).ToArray();
 
-    private object ControlWindow(string? action)
+    private object ControlWindow(JsonElement payload)
     {
-        switch (action)
+        switch (payload.GetProperty("action").GetString())
         {
+            case "theme":
+                if (payload.EnumerateObject().Count() != 2 || !payload.TryGetProperty("light", out var light) ||
+                    light.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    throw new InvalidDataException("操作参数无效。");
+                ApplyNativeTheme(light.GetBoolean());
+                break;
             case "minimize": SystemCommands.MinimizeWindow(this); break;
             case "maximize":
                 if (WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(this);
@@ -154,6 +161,26 @@ public partial class MainWindow : Window
             default: throw new InvalidOperationException("未知窗口操作。");
         }
         return new { maximized = WindowState == WindowState.Maximized };
+    }
+
+    // 网页负责解析本机主题和系统变化。这里只切换内置资源，不读取或保存第二份偏好。
+    private void ApplyNativeTheme(bool light)
+    {
+        var dictionaries = Application.Current.Resources.MergedDictionaries;
+        if (light && lightTheme is null)
+        {
+            lightTheme = new ResourceDictionary { Source = new Uri("Views/NativeLight.xaml", UriKind.Relative) };
+            dictionaries.Add(lightTheme);
+        }
+        else if (!light && lightTheme is not null)
+        {
+            dictionaries.Remove(lightTheme);
+            lightTheme = null;
+        }
+        else return;
+
+        if (TryFindResource("Native.Window") is System.Windows.Media.SolidColorBrush brush)
+            Browser.DefaultBackgroundColor = System.Drawing.Color.FromArgb(brush.Color.R, brush.Color.G, brush.Color.B);
     }
 
     private void Post(object message)
