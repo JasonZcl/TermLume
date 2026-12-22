@@ -125,10 +125,16 @@ macOS 的 PortableTests 使用 `-r osx-arm64` 或 `-r osx-x64`。共享控制器
 - `WorkspaceController.ProfileSync.cs` 只通过 `PersonalSettings` 交换允许的个人配置。服务端按工作区与用户隔离保存独立的修订号。远端收藏另按已验证的 SFTP 会话限定范围。SSH 私钥、Agent 选择和本机信任不会写入这些记录。
 - 主机删除、回收站和恢复记录由工作区数据库事务管理。恢复只复制共享字段，使用新的主机标识。回收站与 50 份共享历史、7 天日志分别清理。
 
-## 0.10.0 ABP 工作区服务
+## 桌面端安全与隐私
+
+Windows 由 `MainWindow.Lock.cs` 监听空闲、会话和电源事件，原生 `WindowLockView` 处理密码、恢复码和 Hello。渲染层只发起设置和锁定。`LocalDataProtection` 统一处理工作区文件读写、完整性校验及中断后继续转换。`SshCredentialStore` 维护本机 SSH 凭据，`AccountDataCleanup` 仅处理受管文件。剪贴板到期时 Windows 核对系统序列号，Electron 校验格式及文本摘要。
+
+`WorkspaceController.Account.cs` 将注销请求绑定当前认证代次。`WorkspaceRepository.Account.cs` 实现设备提醒、确认与注销，迁移 008 在数据库事务内检查所有权和授权。用户重新授权时，客户端若发现个人工作区 ID 变化，将使用独立目录以隔离旧队列。
+
+## 0.11.0 ABP 工作区服务
 
 服务端采用单项目模块结构：`Application/WorkspaceAppService.cs` 实现 ABP 应用服务，`HttpApi/` 提供控制器与兼容桌面端的安全错误响应，`Security/` 将已验证的 IAM 身份映射为标准认证主体及请求作用域上下文。身份、设备和工作区选择始终从已认证请求读取，应用服务仍执行授权检查。
 
 已有 Npgsql 仓储继续负责事务内 RLS 上下文、操作去重和修订号。应用服务及控制器禁用自动 ABP 工作单元，避免与这些显式事务重叠；SQL 迁移及其历史校验值保持稳定。框架参数审计关闭，业务审计由原有仓储写入。仅发现业务及健康控制器，ABP 基础设施 API 不加入路由；严格 JSON、请求大小限制、Origin 拒绝和实时授权校验均有集成测试覆盖。
 
-`tools/Publish-WorkspaceDocker.ps1` 先备份已有 `termlume` 库，再准备配置、构建 `termlume-workspace-api:0.10.0`、验证迁移并启动容器。容器以非 root 身份和只读文件系统运行，数据库配置只读挂载，健康探针访问实际数据库。Docker 与本机开发服务使用相同的 `18741` 端口，部署脚本会关闭自己启动的本机 API。
+`tools/Publish-WorkspaceDocker.ps1` 先备份已有 `termlume` 库，再准备配置、构建 `termlume-workspace-api:0.11.0`、验证迁移并启动容器。容器以非 root 身份和只读文件系统运行，数据库配置只读挂载，健康探针访问实际数据库。Docker 与本机开发服务使用相同的 `18741` 端口，部署脚本会关闭自己启动的本机 API。

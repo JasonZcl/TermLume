@@ -81,7 +81,7 @@ public sealed partial class WorkspaceController
 
     private async void CheckAuthentication()
     {
-        if (shuttingDown || signingOut || checkingAuthentication || !authentication.State.IsAuthenticated) return;
+        if (shuttingDown || signingOut || deletingAccount || checkingAuthentication || !authentication.State.IsAuthenticated) return;
         checkingAuthentication = true;
         var generation = CurrentGeneration;
         try
@@ -121,7 +121,9 @@ public sealed partial class WorkspaceController
 
     private bool CancelLogin() { authentication.CancelLogin(); return true; }
 
-    private async Task<object> LogoutAsync()
+    private sealed record LogoutResult(AccountState Authentication, bool RevocationSucceeded);
+
+    private async Task<LogoutResult> LogoutAsync()
     {
         if (signingOut) throw new InvalidOperationException("正在退出登录，请稍后重试。");
         signingOut = true;
@@ -136,7 +138,7 @@ public sealed partial class WorkspaceController
             await CloseAccountSessionsAsync();
             var revocationSucceeded = await logout;
             NotifyAuthentication();
-            return new { authentication = authentication.State, revocationSucceeded };
+            return new(authentication.State, revocationSucceeded);
         }
         finally { signingOut = false; }
     }

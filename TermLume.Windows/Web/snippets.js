@@ -71,6 +71,7 @@ function renderSnippetPanel() {
   const search = snippetSearch.trim().toLocaleLowerCase();
   const snippets = workspace.snippets.filter(snippet => `${snippet.group || ''}\n${snippet.name}\n${snippet.command}`.toLocaleLowerCase().includes(search));
   panel.querySelector('.snippet-panel-list').innerHTML = snippets.length ? snippets.map(snippet => ui`<article class="terminal-snippet"><div class="terminal-snippet-heading"><strong>${escapeHtml(snippet.name)}${snippetBadge(snippet)}</strong><button class="icon-button" data-action="editSnippet" data-id="${escapeHtml(snippet.id)}" title="编辑片段" aria-label="编辑片段">${icon('edit')}</button></div><pre>${escapeHtml(snippet.command)}</pre><div class="terminal-snippet-actions"><button class="icon-button" data-action="copySnippet" data-id="${escapeHtml(snippet.id)}" title="复制" aria-label="复制">${icon('copy')}</button><button class="subtle-button" data-action="useSnippet" data-id="${escapeHtml(snippet.id)}">填入终端</button><button class="snippet-run-button" data-action="useSnippet" data-mode="run" data-id="${escapeHtml(snippet.id)}">执行…${icon('arrow')}</button></div></article>`).join('') : ui`<div class="snippet-panel-empty">${icon('code')}<p>${escapeHtml(t(search ? '没有匹配的片段' : '还没有命令片段'))}</p><span>保存常用命令，在这里快速使用。</span></div>`;
+  updateWorkspaceEditControls('snippets');
 }
 
 function snippetCommand(command, mode) {

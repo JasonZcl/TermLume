@@ -1,8 +1,15 @@
 # 安全说明
 
-桌面端 0.15.0 和 ABP 工作区 API 0.10.0 的变更见[变更记录](CHANGELOG.md)。此前的审查范围及验证结果见 [2026-11-20 记录](docs/security-review-2026-11-20.md)和 [2026-11-19 记录](docs/security-review-2026-11-19.md)。
+桌面端 0.16.0 和 ABP 工作区 API 0.11.0 的变更见[变更记录](CHANGELOG.md)。此前的审查范围及验证结果见 [2026-11-20 记录](docs/security-review-2026-11-20.md)和 [2026-11-19 记录](docs/security-review-2026-11-19.md)。
 
 当前源码将自包含 .NET 和容器中的 ASP.NET Core 运行时固定为 11.0.1。审计范围包括 NuGet 业务包、共享运行时和容器操作系统。更新运行时基线后，重新构建镜像及安装包。补丁依据见 [.NET 2026 年 12 月安全更新](https://devblogs.microsoft.com/dotnet/dotnet-and-dotnet-framework-december-2026-servicing-updates/)。
+
+## 本机保护与依赖检查
+
+- Windows 原生应用锁挡住工作区并暂停网页交互。独立口令校验值和恢复码摘要留在系统凭据库，不能抵御已控制同一系统账号的进程。Hello 可用性由系统决定。
+- 工作区加密可选。每个本机目录使用独立 AES-256-GCM 密钥，文件名和目录参与完整性校验。密钥由操作系统凭据库保管。更换密钥会使旧的加密副本失效。请同时采用系统账号隔离和磁盘加密。
+- 新设备提醒需要在线访问工作区 API。注销会保留已登记授权的摘要，避免旧授权重新创建个人账号。删除边界见[隐私说明](docs/privacy.md)。
+- 对解决方案运行 `dotnet list TermLume.sln package --vulnerable --include-transitive`。进入 `desktop` 后执行 `npm ci` 和 `npm audit`，同时审查打包依赖。0.16.0 更新 semver 与 plist，使用本地 CommonJS 适配层维持 macOS 构建工具的导入接口。更换构建工具版本时复核 [plist 公告](https://github.com/advisories/GHSA-rwwr-mcmf-whxp)和 [semver 公告](https://github.com/advisories/GHSA-rfgr-cjwv-66j6) 及依赖树。
 
 ## 身份与数据边界
 
@@ -11,7 +18,7 @@
 - 每次启动仍须在线核验身份。运行期间 IAM 短暂不可用时，仅保留已有连接和进行中的传输，暂停新连接、工作区修改与 API 取令牌。重试最迟在首次失败 60 秒后、上次成功验证 120 秒后或令牌到期时结束，取最早时间。确认撤销、身份不匹配或主动退出时立即锁定。详见[登录与重试](docs/aegis-iam.md)。
 - 工作区 API 验证签名、issuer、受众、令牌用途和实时授权；账号身份来自校验结果，业务权限同时由仓储和 PostgreSQL RLS 约束。
 - API 启动时验证 IAM 回源。HTTPS issuer 的回源也必须使用 HTTPS，HTTP 回源仅用于回环 HTTP issuer 的本机联调。
-- 数据库所有权转让函数要求事务包含当前所有者身份。已部署实例把迁移执行到 `006_workspace_tools.sql`，包括所有权检查、回收站和个人设置的行级权限。
+- 数据库所有权转让函数要求事务包含当前所有者身份。已部署实例把迁移执行到 `008_account_security.sql`。007 按资产类型拆分编辑权限，008 保护团队所有权、注销和服务端授权记录。
 - 迁移和运行角色分开，运行角色不能绕过 RLS。数据库连接配置仅在服务端受限目录内保存，并以只读文件挂载到 API 容器。
 - SSH 密码和私钥口令默认不保存。仅在用户勾选并成功连接后，客户端才写入 Windows 凭据管理器或 macOS 钥匙串。凭据与本机账号工作区、主机、路由和服务器信任记录绑定。使用前仍需确认。退出 IAM 不清除 SSH 凭据，移交电脑前请在各工作区的「设置 → 连接设置」移除。
 - 私钥、本机私钥路径、Agent 密钥选择和交互应答不会上传至工作区服务。SSH Agent 只使用选定的公钥指纹，不向远端转发 Agent。服务器发来的交互问题不可信，回答会发给该服务器，请先核对目标，勿在交互问答中输入本机私钥口令。共享指纹参考经用户在当前设备确认后才能采用。

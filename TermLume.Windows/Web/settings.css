@@ -103,6 +103,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent) !importa
 .preference-label { color: #d6cfe5; font-size: 11px; line-height: 1.7; }
 .preference-label small { display: block; color: #8e859f; font-size: 9px; line-height: 1.9; margin-top: 6px; }
 .preference-control { flex-shrink: 0; }
+#local-security .preference-control, #account-security .preference-control { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; max-width: 50%; }
 .connection-duration { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 11px; }
 .connection-duration input { width: 84px; padding: 8px 9px; background: #222031; color: var(--text); border: 1px solid #4b415a; border-radius: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .connection-duration input:focus { outline: 1px solid var(--accent); }

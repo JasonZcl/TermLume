@@ -26,8 +26,10 @@ public sealed class WorkspaceStore
     public Workspace Load()
     {
         Directory.CreateDirectory(directory);
+        LocalDataProtection.Configure(directory);
         if (!File.Exists(filePath)) return new Workspace { Preferences = PreferenceSettings.Normalize(new Preferences()) };
-        var workspace = JsonSerializer.Deserialize<Workspace>(File.ReadAllText(filePath), JsonOptions)
+        using var input = LocalDataProtection.OpenRead(filePath);
+        var workspace = JsonSerializer.Deserialize<Workspace>(input, JsonOptions)
             ?? throw new InvalidDataException("工作空间文件为空。请先备份并检查 workspace.json。");
         if (workspace.Groups is null || workspace.Hosts is null || workspace.Snippets is null || workspace.KnownHosts is null || workspace.KnownHostDetails is null || workspace.Preferences is null)
             throw new InvalidDataException("工作空间文件结构不完整。请先备份并检查 workspace.json。");
@@ -51,10 +53,7 @@ public sealed class WorkspaceStore
     {
         MergeGroups(workspace);
         Directory.CreateDirectory(directory);
-        // 先在同一目录写入临时文件，再替换正式文件，减少配置被写到一半的风险。
-        var temporaryPath = filePath + ".tmp";
-        File.WriteAllText(temporaryPath, JsonSerializer.Serialize(workspace, JsonOptions));
-        File.Move(temporaryPath, filePath, true);
+        LocalDataProtection.Write(filePath, JsonSerializer.SerializeToUtf8Bytes(workspace, JsonOptions));
     }
 
     private static void MergeGroups(Workspace workspace)

@@ -28,7 +28,7 @@ README = '''# TermLume 工作区 API 正式部署包
 
 - 生产入口：`docker/compose.production.yml`。
 - 首次初始化：`tools/prepare_production.py`，需要显式填写 `--issuer`。
-- 数据库：复用服务器已有 PostgreSQL 容器，新建一个 `termlume` 业务库。
+- 首次部署在已有 PostgreSQL 容器创建 `termlume` 业务库。升级已有服务时复用原库，不再初始化。
 - 服务器私密配置生成到 `/etc/termlume`，不包含在源码包中。
 
 本包包含 API 构建所需的共享核心及固定来源依赖。桌面程序的源码、配置、
@@ -63,7 +63,9 @@ def add_file(archive, name, content):
     info = tarfile.TarInfo(name)
     info.size = len(content)
     info.mode = 0o644
-    # No local account names, paths or timestamps in release metadata.
+    # BuildKit can reuse an earlier input when path, size and mtime are identical.
+    # Stable synthetic dates distinguish same-length edits without exposing local timestamps.
+    info.mtime = 946684800 + (int.from_bytes(hashlib.sha256(content).digest()[:4], 'big') >> 3)
     archive.addfile(info, io.BytesIO(content))
 
 

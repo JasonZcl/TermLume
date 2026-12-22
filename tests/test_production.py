@@ -98,6 +98,8 @@ class BundleTests(unittest.TestCase):
                                  'tools/prepare_production.py', 'docs/production.md',
                                  'TermLume.Api/Migrations/004_log_retention.sql',
                                  'TermLume.Api/Migrations/006_workspace_tools.sql',
+                                 'TermLume.Api/Migrations/007_split_editor_roles.sql',
+                                 'TermLume.Api/Migrations/008_account_security.sql',
                                  'tools/database_backup.py', 'docs/database-backup.md',
                                  'docker/production/backup-role.sql', 'docker/production/termlume-backup.service',
                                  'docker/production/termlume-backup.timer',
@@ -107,6 +109,27 @@ class BundleTests(unittest.TestCase):
                 settings = json.load(archive.extractfile('TermLume.Api/appsettings.json'))
                 self.assertNotIn('Aegis', settings)
                 self.assertNotIn('Urls', settings)
+
+    def test_same_size_edits_change_build_context_metadata_but_identical_builds_are_reproducible(self):
+        with tempfile.TemporaryDirectory(prefix='TermLume-bundle-edits-') as directory:
+            root = Path(directory)
+            for name in bundle.source_files(ROOT):
+                target = root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / name, target)
+            def snapshot():
+                package, digest, _ = bundle.build_bundle(root, root / 'artifacts')
+                with tarfile.open(package, 'r:gz') as archive:
+                    item = archive.getmember('TermLume.Api/TermLume.Api.csproj')
+                    return item.size, item.mtime, digest
+            first = snapshot()
+            self.assertEqual(first, snapshot())
+            project = root / 'TermLume.Api/TermLume.Api.csproj'
+            project.write_bytes(project.read_bytes().replace(b'<Version>0.11.0', b'<Version>0.10.0'))
+            second = snapshot()
+            self.assertEqual(first[0], second[0])
+            self.assertNotEqual(first[1], second[1])
+            self.assertNotEqual(first[2], second[2])
 
     def test_bundle_excludes_operator_files_inside_project_directories(self):
         with tempfile.TemporaryDirectory(prefix='TermLume-production-inputs-') as directory:
@@ -187,13 +210,13 @@ class DockerTests(unittest.TestCase):
                 self.assertEqual(sql("SELECT rolsuper,rolcreatedb,rolcreaterole,rolbypassrls FROM pg_roles WHERE rolname='termlume_app'"), 'f|f|f|f')
                 run(*compose, 'config', '--quiet')
                 run(*compose, '--profile', 'migration', 'run', '--rm', 'migrate')
-                self.assertEqual(sql('SELECT count(*) FROM public.termlume_migrations'), '6')
-                self.assertEqual(sql("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='termlume' AND c.relkind='r' AND c.relrowsecurity"), '18')
+                self.assertEqual(sql('SELECT count(*) FROM public.termlume_migrations'), '8')
+                self.assertEqual(sql("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='termlume' AND c.relkind='r' AND c.relrowsecurity"), '19')
                 run(*compose, 'up', '-d', '--no-build', '--wait', '--wait-timeout', '60', 'workspace-api')
                 run(*compose, 'exec', '-T', 'workspace-api', 'sh', '-c',
                     'test ! -e /app/aegis-iam.json && test ! -e /app/workspace-api.json')
                 with urllib.request.urlopen(f'http://127.0.0.1:{port}/healthz', timeout=5) as response:
-                    self.assertEqual(json.load(response), {'status': 'ok', 'version': '0.10.0', 'framework': 'ABP'})
+                    self.assertEqual(json.load(response), {'status': 'ok', 'version': '0.11.0', 'framework': 'ABP'})
                 with self.assertRaises(urllib.error.HTTPError) as denied:
                     urllib.request.urlopen(f'http://127.0.0.1:{port}/v1/workspace', timeout=5)
                 self.assertEqual(denied.exception.code, 401)

@@ -51,7 +51,7 @@ public sealed partial class WorkspaceController
     {
         try
         {
-            using var input = File.OpenRead(Path.Combine(store.DirectoryPath, "forwarding-templates.json"));
+            using var input = LocalDataProtection.OpenRead(Path.Combine(store.DirectoryPath, "forwarding-templates.json"));
             if (input.Length > MaxForwardTemplateBytes) throw new InvalidDataException(InvalidForwardTemplate);
             var templates = JsonSerializer.Deserialize<ForwardTemplate[]>(input, ForwardTemplateJson)
                 ?? throw new InvalidDataException(InvalidForwardTemplate);
@@ -70,13 +70,7 @@ public sealed partial class WorkspaceController
         var data = JsonSerializer.SerializeToUtf8Bytes(templates, ForwardTemplateJson);
         if (data.Length > MaxForwardTemplateBytes) throw new InvalidDataException(InvalidForwardTemplate);
         var file = Path.Combine(store.DirectoryPath, "forwarding-templates.json");
-        var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            File.WriteAllBytes(temp, data);
-            File.Move(temp, file, true);
-        }
-        finally { File.Delete(temp); }
+        LocalDataProtection.Write(file, data);
     }
 
     private object ConfigureForwardTemplates(JsonElement payload)

@@ -8,10 +8,14 @@ namespace TermLume.Api;
 
 public sealed partial class WorkspaceRepository
 {
+    private static string MemberRole(string role) => role is "admin" or "editor" or "hostEditor" or "snippetEditor" or "viewer"
+        ? role : throw new InvalidDataException("成员权限无效。");
+
     public async Task<object> AdministrationAsync(ApiIdentity identity, string platform, string? selected, string action, JsonElement payload, CancellationToken token)
     {
         if (string.IsNullOrEmpty(action) || action.Length > 64 || payload.ValueKind != JsonValueKind.Object) throw new InvalidDataException("操作参数无效。");
-        var global = action is "workspace.list" or "workspace.create" or "workspace.join" or "capabilities" || action.StartsWith("device.", StringComparison.Ordinal);
+        var global = action is "workspace.list" or "workspace.create" or "workspace.join" or "capabilities"
+            or "account.prepareDelete" or "account.delete" || action.StartsWith("device.", StringComparison.Ordinal);
         await using var session = await OpenSession(identity, platform, global ? null : selected, token);
         await LockWorkspace(session, token);
         var workspaceId = Guid.Parse(session.Context.Id);
@@ -24,13 +28,13 @@ public sealed partial class WorkspaceRepository
             case "capabilities": result = new
             {
                 version = TermLumeApiModule.ApiVersion, collaboration = true, offlineOperations = true,
-                hostTrash = true, snippetGroups = true, personalSettings = true
+                hostTrash = true, snippetGroups = true, personalSettings = true, splitEditorRoles = true
             }; break;
             case "hostTrash.list":
-                RequireWrite(session);
+                RequireWrite(session, action);
                 result = await ListDeletedHosts(session, Number("offset"), Number("limit", 500), token); break;
             case "hostTrash.restore":
-                RequireWrite(session);
+                RequireWrite(session, action);
                 result = await RestoreHost(session, Id(), Number("expectedRevision", -1), platform, token); break;
             case "personal.read":
             case "personal.save":
@@ -66,7 +70,7 @@ public sealed partial class WorkspaceRepository
             {
                 RequireManage(session);
                 if (session.Context.Kind != "shared") throw new InvalidDataException("个人工作区不能邀请成员。");
-                var role = Field("role"); if (role is not ("admin" or "editor" or "viewer")) throw new InvalidDataException("成员权限无效。");
+                var role = MemberRole(Field("role"));
                 var hours = Number("hours", 24); if (hours is < 1 or > 168) throw new InvalidDataException("邀请有效期须为 1 至 168 小时。");
                 if ((long)(await session.Get("SELECT count(*) FROM termlume.workspace_invites WHERE workspace_id=$1 AND NOT revoked AND used_by IS NULL AND expires_at>now()", token, workspaceId))! >= 50)
                     throw new InvalidDataException("请先撤销未使用的邀请。");
@@ -112,7 +116,7 @@ public sealed partial class WorkspaceRepository
                 if (current is null) throw new KeyNotFoundException(); if (current == "owner") throw new InvalidDataException("请先转让工作区所有权。");
                 if (action == "workspace.memberRole")
                 {
-                    var role = Field("role"); if (role is not ("admin" or "editor" or "viewer")) throw new InvalidDataException("成员权限无效。");
+                    var role = MemberRole(Field("role"));
                     await session.Run("UPDATE termlume.workspace_members SET role=$1 WHERE workspace_id=$2 AND user_id=$3", token, role, workspaceId, target);
                 }
                 else await session.Run("DELETE FROM termlume.workspace_members WHERE workspace_id=$1 AND user_id=$2", token, workspaceId, target);
@@ -137,10 +141,10 @@ public sealed partial class WorkspaceRepository
             case "workspace.historyItem":
             case "workspace.restore":
             {
+                if (action == "workspace.restore") RequireWrite(session, action);
                 var revision = Number("revision");
                 var json = await session.Get("SELECT snapshot::text FROM termlume.workspace_history WHERE workspace_id=$1 AND revision=$2", token, workspaceId, revision) as string ?? throw new KeyNotFoundException();
                 if (action == "workspace.historyItem") { result = JsonSerializer.Deserialize<JsonElement>(json); break; }
-                RequireWrite(session);
                 if (Number("expectedRevision", -1) != session.Context.Revision) throw new WorkspaceConflictException();
                 var original = await ReadWorkspace(session.Connection, session.Transaction, session.UserId, workspaceId, platform, token);
                 var restored = JsonSerializer.Deserialize<Workspace>(json, WorkspaceStore.JsonOptions)!;
@@ -149,12 +153,19 @@ public sealed partial class WorkspaceRepository
                 { var local = original.Hosts.Find(item => item.Id == host.Id); host.Favorite = local?.Favorite ?? false; host.LastConnectedAt = local?.LastConnectedAt; }
                 WorkspaceChanges.Validate(restored, platform == "macos");
                 await History(session, session.Context.Revision, "baseline", original, token);
-                await SaveWorkspace(session.Connection, session.Transaction, session.UserId, workspaceId, platform, restored, token);
+                await SaveWorkspace(session.Connection, session.Transaction, session.UserId, workspaceId, platform, restored, token, WorkspaceWriteScope.All);
                 var next = (long)(await session.Get("SELECT termlume.bump_revision($1)", token, workspaceId))!;
                 await History(session, next, "restore", restored, token);
                 await session.Audit("workspace.restored", revision.ToString(), "工作区已恢复到选定的历史版本。", token);
                 result = new WorkspaceSnapshot(next, restored, session.Context with { Revision = next }); break;
             }
+            case "account.prepareDelete":
+            case "account.delete":
+                result = await EraseAccountAsync(session, action, payload, token); break;
+            case "device.alerts":
+                result = await DeviceAlertsAsync(session, token); break;
+            case "device.review":
+                result = await ReviewDeviceAsync(session, Id(), Id("eventId"), token); break;
             case "device.list":
             {
                 var list = new List<object>();

@@ -88,10 +88,18 @@ internal static class WorkspaceControllerTests
         check(Ok(await Call("deleteHost", new { id = savedHost.Id })) && store.Load().Hosts.Single().Id == original.Hosts[0].Id,
             "Host deletion preserves existing workspace records");
 
-        Directory.CreateDirectory(Path.Combine(dataDirectory, "workspace.json.tmp"));
-        check(!Ok(await Call("preferences", new Preferences { Language = "zh-CN" })) && Localization.Language == "en" &&
-            Result(await Call("workspace")).GetProperty("preferences").GetProperty("language").GetString() == "en",
-            "Failed preference persistence rolls back in-memory preferences and native language");
+        check(!Ok(await Call("localSecurity", new { action = "enable" })) &&
+            !Ok(await Call("sshCredentials", new { action = "forgetAll" })), "Sensitive changes require explicit confirmation");
+        check(!Ok(await Call("localSecurity", new { action = "clipboard", seconds = 5 })) &&
+            Result(await Call("localSecurity", new { action = "clipboard", seconds = 30 })).GetProperty("seconds").GetInt32() == 30,
+            "Clipboard expiry allows only supported delays");
+        // Block replacement of the real destination, independent of temporary file names.
+        using (var held = File.Open(Path.Combine(dataDirectory, "workspace.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            check(!Ok(await Call("preferences", new Preferences { Language = "zh-CN" })) && Localization.Language == "en" &&
+                Result(await Call("workspace")).GetProperty("preferences").GetProperty("language").GetString() == "en",
+                "Failed preference persistence rolls back in-memory preferences and native language");
+        }
         check(await controller.ShutdownAsync() && await controller.ShutdownAsync(), "Shared shutdown is safe to request more than once");
         check(!Ok(await Call("saveGroup", new { name = "After shutdown" })), "Shared shutdown prevents later workspace mutations");
         var restoredHost = new RecordingHost();

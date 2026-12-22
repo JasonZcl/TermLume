@@ -46,7 +46,7 @@ public sealed partial class WorkspaceController
         TerminalLayout state = new(true, [], []);
         try
         {
-            using var input = File.OpenRead(file);
+            using var input = LocalDataProtection.OpenRead(file);
             if (input.Length > MaxLayoutBytes) throw new InvalidDataException(LayoutError);
             state = JsonSerializer.Deserialize<TerminalLayout>(input, LayoutJson) ?? throw new InvalidDataException(LayoutError);
             ValidateLayout(state);
@@ -85,13 +85,7 @@ public sealed partial class WorkspaceController
         ValidateLayout(state);
         var data = JsonSerializer.SerializeToUtf8Bytes(state, LayoutJson);
         if (data.Length > MaxLayoutBytes) throw new InvalidDataException(LayoutError);
-        var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            File.WriteAllBytes(temp, data);
-            File.Move(temp, file, true);
-        }
-        finally { File.Delete(temp); }
+        LocalDataProtection.Write(file, data);
         return state;
     }
 }

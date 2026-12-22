@@ -1,11 +1,11 @@
 # TermLume 正式部署指南
 
-这份指南以**同一台 CentOS 服务器已运行 Aegis-IAM、PostgreSQL 和 Nginx**为例。你要在服务器上新增 TermLume 工作区服务，再在自己的电脑上打开 TermLume 桌面端。
+这份指南以**同一台 CentOS 服务器已运行 Aegis-IAM、PostgreSQL 和 Nginx**为例。本次配套版本为 **工作区 API 0.11.0、数据库迁移 008、桌面端 0.16.0**。已有服务时先升级 API，验收后再发桌面包。
 
 | 你现在的情况 | 从这里开始 |
 | --- | --- |
 | 第一次部署 TermLume | [首次部署](#首次部署) |
-| 已有 TermLume 数据库，要发布新版 | [升级](#升级) |
+| 已有 API 0.10.0 / 006 或 0.9.0 / 005 | [升级](#升级) |
 | 服务器上已经返回 `status=ok`，桌面端打不开 | [验收](#验收) |
 
 标为**服务器**的命令在 SSH 终端的 Bash 中执行。标为**你的电脑**的命令在本机执行。
@@ -40,18 +40,19 @@
 python tools/build_production_bundle.py
 ```
 
-用 SFTP 把 `artifacts/TermLume-0.10.0-api-production.tar.gz` 和同名的 `.tar.gz.sha256` 上传到 SSH 用户的主目录。**服务器**执行下方命令。示例解压目录已存在时，把第一行改成一个新目录。
+用 SFTP 把 `artifacts/TermLume-0.11.0-api-production.tar.gz` 和同名的 `.tar.gz.sha256` 上传到服务器的发布目录。下面沿用 `/jason/codes/TermLume`，如果文件在 SSH 用户主目录，只需把第一行改为 `release_base="$HOME"`。请用有权限读取和解压文件的账号执行。
 
 ```bash
-release_dir="$HOME/termlume-release-0.10.0"
-cd "$HOME" &&
-sha256sum -c TermLume-0.10.0-api-production.tar.gz.sha256 &&
+release_base="/jason/codes/TermLume"
+release_dir="$release_base/termlume-release-0.11.0"
+cd "$release_base" &&
+sha256sum -c TermLume-0.11.0-api-production.tar.gz.sha256 &&
 mkdir "$release_dir" &&
-tar -xzf TermLume-0.10.0-api-production.tar.gz -C "$release_dir" &&
+tar -xzf TermLume-0.11.0-api-production.tar.gz -C "$release_dir" &&
 cd "$release_dir"
 ```
 
-校验成功会显示 `OK`。后续服务器命令从解压目录运行，重新 SSH 登录时先进入该目录。用 Git 部署时，从要发布的版本的仓库根目录继续。
+校验成功会显示 `OK`。若 `mkdir` 提示已存在，先核对目录内容，需要重新解压时请换新目录，不要覆盖正在使用的版本。重新 SSH 登录时先进入解压目录。用 Git 部署时，从要发布的版本的仓库根目录继续。
 
 ### 4. 在现有 PostgreSQL 中创建 TermLume 数据库
 
@@ -108,7 +109,7 @@ termlume_compose ps
 curl -fsS http://127.0.0.1:18741/healthz
 ```
 
-成功时服务器本机会返回 `{"status":"ok","version":"0.10.0","framework":"ABP"}`。
+成功时服务器本机会返回 `{"status":"ok","version":"0.11.0","framework":"ABP"}`。
 
 首次部署完成后请按 [数据库自动备份与恢复演练](database-backup.md) 创建专用备份账号并启用定时器。仅启动 API 不会启用备份。
 
@@ -185,23 +186,23 @@ curl.exe -fsS -m 10 https://termlume.leisora.icu/healthz
 
 ### 最后在桌面端登录
 
-首次使用 Windows 桌面端时，在你的电脑运行 `artifacts/TermLume-0.15.0-win-x64-Setup.exe` 安装。打开 TermLume，点击 **使用浏览器登录**，完成 IAM 授权。进入工作区后保存一条测试配置，退出程序并重开，确认可以恢复登录且能看到该配置。团队工作区另用管理员和只读成员验证权限。
+首次使用 Windows 桌面端时，在你的电脑运行 `artifacts/TermLume-0.16.0-win-x64-Setup.exe` 安装。打开 TermLume，点击 **使用浏览器登录**，完成 IAM 授权。进入工作区后保存一条测试配置，退出程序并重开，确认可以恢复登录且能看到该配置。团队工作区另用管理员和只读成员验证权限。
 
 ## 发布桌面客户端
 
-**先核对工作区 API 为 0.10.0，迁移记录包含 006。** 仍在使用 API 0.9.0 时，先按下方「升级」操作。完成服务器验收后，分发安装包和同名的 `.sha256` 文件。0.9.x 用户需手动安装一次。
+**先核对工作区 API 为 0.11.0，迁移记录包含 007 和 008。** 仍在使用 API 0.9.0 或 0.10.0 时，请先[升级服务端](#升级)。完成服务器验收后，分发安装包和同名的 `.sha256` 文件。0.9.x 用户需手动安装一次。
 
 若要让 0.10.0 及后续客户端发现新版本，请到 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 发布正式版。
 
-1. 准备与客户端版本一致的标签，例如 `v0.15.0`。填写简短的发布说明，客户端按纯文本显示。
-2. 附上 `TermLume-0.15.0-win-x64-Setup.exe` 和同名的 `.exe.sha256` 文件。发布 macOS 版本时，按实际架构附上 `TermLume-0.15.0-macOS-arm64.dmg` 或 `TermLume-0.15.0-macOS-x64.dmg`，也支持同名 ZIP。每次发布都要同步替换标签和文件名里的版本号。
+1. 准备与客户端版本一致的标签，例如 `v0.16.0`。填写简短的发布说明，客户端按纯文本显示。
+2. 附上 `TermLume-0.16.0-win-x64-Setup.exe` 和同名的 `.exe.sha256` 文件。发布 macOS 版本时，按实际架构附上 `TermLume-0.16.0-macOS-arm64.dmg` 或 `TermLume-0.16.0-macOS-x64.dmg`，也支持同名 ZIP。每次发布都要同步替换标签和文件名里的版本号。
 3. 确认附件已上传完成并公开发布。草稿、预发布版以及缺少当前平台安装包的版本不会触发提示。只有高于当前客户端版本的正式版才会提示下载。
 
 客户端直接查询 GitHub，不需要在 Nginx、工作区 API 或 PostgreSQL 中新增更新服务。可在「设置 → 关于 → 检查更新」验证。
 
 ## 已经部署过，怎样核对服务器版本
 
-桌面端 0.15.0 的片段分组、个人设置同步和回收站需要工作区 API 0.10.0 和数据库迁移 006。`/healthz` 返回的版本号不能说明服务器已装齐此前的依赖补丁和数据库迁移。
+桌面端 0.16.0 的团队分权、设备登录提醒和个人数据删除需要工作区 API 0.11.0 和数据库迁移 008。`/healthz` 返回的版本号不能说明服务器已装齐此前的依赖补丁和数据库迁移。
 
 要核对现有实例，在**服务器**执行以下只读命令。示例沿用第 4 步的 PostgreSQL 容器名和管理员账号。若启用了数据库密码验证，按提示输入，密码不要写在命令里。
 
@@ -216,26 +217,50 @@ sudo docker exec -it postgres psql -X -U postgres -d termlume \
   -c 'SELECT version, applied_at FROM public.termlume_migrations ORDER BY version;'
 ```
 
-当前仓库使用 .NET 和 ASP.NET Core `11.0.1`、`Microsoft.Bcl.Cryptography/11.0.1`，迁移记录应包含 `001` 到 `006_workspace_tools.sql`。若容器 ID 为空或有多行，先用 `sudo docker ps` 确认在运行的 API 容器，再将命令中的 `"$api_id"` 替换为该容器名。若依赖比上述版本旧或缺少迁移，请用当前源码重新生成生产包，按下节升级。不要手动改迁移记录。
+当前仓库使用 .NET 和 ASP.NET Core `11.0.1`、`Microsoft.Bcl.Cryptography/11.0.1`，迁移记录应包含 `001` 到 `008_account_security.sql`。若容器 ID 为空或有多行，先用 `sudo docker ps` 确认在运行的 API 容器，再将命令中的 `"$api_id"` 替换为该容器名。若依赖比上述版本旧或缺少迁移，请用当前源码重新生成生产包，按下节升级。不要手动改迁移记录。
 
 ## 升级
 
-从工作区 API 0.9.0 升级到 0.10.0 时，沿用服务器上的 PostgreSQL、`/etc/termlume`、IAM 和 Nginx。**跳过首次部署的第 4 步**，不要再初始化数据库、创建应用账号或改密码。安排一个短暂停写窗口，提醒成员先同步或导出离线草稿。
+本节适用于已有独立 `termlume` 数据库的生产环境。即使 PostgreSQL 容器同时运行 IAM、`appdb` 等库，也只需要短暂停止 `workspace-api`。保持 PostgreSQL、IAM 和 Nginx 运行，沿用 `/etc/termlume` 的连接和密码。**跳过首次部署第 4 步，不要重新建库，也不要重启整个 Docker 服务。**
 
-### 第一步　准备新包和回退资料
+| 目前状态 | 本次迁移命令会执行什么 |
+| --- | --- |
+| API 0.10.0，最后一条为 `006_workspace_tools.sql` | 仅应用 007、008 |
+| API 0.9.0，最后一条为 `005_transfer_owner_guard.sql` | 依次应用 006、007、008。006 增加回收站、个人设置及片段分组，旧片段默认为空分组。此前删除的主机不会补进回收站 |
+| API 0.11.0，已有 001 至 008 | 无缺失迁移时不重复执行。按[验收](#验收)核对即可 |
 
-按上面第 3 步上传、校验并解压到一个新目录。保留旧发布目录、旧 API 镜像，并安全备份 `/etc/termlume` 和数据库角色。下面命令都在**服务器的新解压目录**执行。
+### 第一步　确认目标库并构建新镜像
+
+按上节查看迁移清单。只执行首次部署的 **第 3 步** 上传、校验并解压新包。保留旧发布目录与原镜像。下面所有命令在**服务器同一 Bash 会话**执行。示例使用 `postgres` 容器，发布目录按实际位置调整。
 
 ```bash
-cd "$HOME/termlume-release-0.10.0" &&
-sudo test -s /etc/termlume/compose.env &&
-sudo test -s /etc/termlume/api-settings.local.json &&
-sudo test -s /etc/termlume/migration-settings.local.json &&
-test -s TermLume.Api/Migrations/006_workspace_tools.sql &&
-echo 'OK'
+cd /jason/codes/TermLume/termlume-release-0.11.0 &&
+test -s TermLume.Api/Migrations/007_split_editor_roles.sql &&
+test -s TermLume.Api/Migrations/008_account_security.sql &&
+sudo grep -E '^TERMLUME_(SETTINGS_DIR|DATABASE_NETWORK|API_PORT)=' /etc/termlume/compose.env &&
+sudo docker exec -it postgres psql -X -U postgres -d termlume \
+  -c "SELECT current_database(), schemaname, tableowner, count(*)
+      FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema')
+      GROUP BY schemaname, tableowner;"
 ```
 
-看到 `OK` 再继续。先构建镜像，此时旧 API 仍可使用。SSH 重连后请重新进入新目录并定义下面的函数。
+确认数据库为 `termlume`，业务表在 `termlume` 模式下，`public` 中的迁移清单也归 `termlume_owner`。如果同一个库里混有其他项目的表，先核实部署和备份范围。以下只读检查适用于第 4 步脚本生成的标准配置，仅输出目标地址、库名和角色，勿直接打印配置文件。
+
+```bash
+sudo python3 - <<'PY'
+from pathlib import Path
+import json
+for name, role in [('api', 'termlume_app'), ('migration', 'termlume_owner')]:
+    file = Path('/etc/termlume') / (name + '-settings.local.json')
+    conn = json.loads(file.read_text())['ConnectionStrings']['Workspace']
+    fields = dict(part.split('=', 1) for part in conn.split(';') if '=' in part)
+    if fields.get('Database') != 'termlume' or fields.get('Username') != role:
+        raise SystemExit('STOP: check ' + name + ' database and role')
+    print(name, fields['Host'], fields['Port'], 'termlume', role)
+PY
+```
+
+两行的地址和端口应指向同一实例，例如 `aegis-postgres 5432`。如果 `TERMLUME_SETTINGS_DIR` 不同于 `/etc/termlume`，请按实际目录调整上面的只读检查和下面的配置备份命令。确认后备份配置并构建镜像。此时旧 API 继续运行。
 
 ```bash
 termlume_compose() {
@@ -243,42 +268,63 @@ termlume_compose() {
     --env-file /etc/termlume/compose.env \
     -f docker/compose.production.yml "$@"
 }
+config_copy=$(sudo mktemp -d /root/termlume-before-0110.XXXXXXXX) &&
+sudo cp -a /etc/termlume "$config_copy/" &&
+echo "Configuration backup: $config_copy" &&
 termlume_compose config --quiet &&
 termlume_compose build --pull workspace-api
 ```
 
-### 第二步　停止旧 API，备份并验证现有数据
+### 第二步　检查备份，再停止旧 API
 
-第一次使用随包备份工具时，先按照 [备份指南](database-backup.md) 第 1、2 步安装工具和创建专用备份账号。已有定时器时避开正在执行的任务。已有经过验证的整库备份流程也可沿用。下列命令仅停止 TermLume 工作区 API，IAM、Nginx 和 PostgreSQL 继续运行。
+提醒用户先同步或导出草稿，安排短暂停写。以下命令使用专用备份账号 `termlume_backup` 和 `/etc/termlume/backup.password`。首次使用请先完成[备份指南](database-backup.md)第 1 至 3 步。已有账号和密码文件时不用重建。此处直接运行包内脚本，不依赖 systemd 定时器。
+
+```bash
+backup_dir=$(sudo mktemp -d /var/backups/termlume-upgrade-0110.XXXXXXXX) &&
+echo "Upgrade backups: $backup_dir"
+termlume_backup_check() {
+  sudo /usr/bin/python3 tools/database_backup.py --directory "${backup_dir:?}" backup --container postgres &&
+  sudo /usr/bin/python3 tools/database_backup.py --directory "$backup_dir" status &&
+  sudo /usr/bin/python3 tools/database_backup.py --directory "$backup_dir" drill
+}
+termlume_backup_check
+```
+
+记下独立备份目录。看到 `SHA256 OK` 和 `restore, migrations, tables, role and cleanup OK` 才继续。演练在新建的临时容器中进行，不会将数据写回原实例。现在只停止 TermLume API，做最后一份停写备份。
 
 ```bash
 termlume_compose stop workspace-api &&
-sudo systemctl daemon-reload &&
-sudo systemctl start termlume-backup.service &&
-sudo /usr/bin/python3 /usr/local/libexec/termlume/database_backup.py status &&
-sudo /usr/bin/python3 /usr/local/libexec/termlume/database_backup.py drill
+termlume_backup_check
 ```
 
-记下备份目录并另存到受保护的位置，避免日常轮换覆盖。确认看到 `SHA256 OK` 和 `restore, migrations, tables, role and cleanup OK`。如果此处失败，不要执行迁移。可运行 `termlume_compose start workspace-api` 恢复仍未替换的旧容器，排除备份问题后再安排升级。
+第二份也必须校验和演练成功。若失败，**不要迁移**，可用 `termlume_compose start workspace-api` 恢复尚未替换的旧容器。独立目录不会被日常定时器清理，请单独加密归档，按回退保留期处理。若 SSH 中断，重新进入新目录、定义函数并恢复已记下的 `backup_dir`，先用 `termlume_compose ps -a` 核实停写状态。
 
-### 第三步　迁移并启动新 API
+### 第三步　增量迁移并启动 API
 
 ```bash
 termlume_compose --profile migration run --rm migrate &&
 termlume_compose up -d --no-build --wait --wait-timeout 90 workspace-api &&
 termlume_compose ps &&
-curl -fsS https://termlume.leisora.icu/healthz
+curl -fsS https://termlume.leisora.icu/healthz && echo
+curl -sS -o /dev/null -w 'HTTP %{http_code}\n' https://termlume.leisora.icu/v1/workspace
+sudo docker exec -it postgres psql -X -U postgres -d termlume \
+  -c 'SELECT version, applied_at FROM public.termlume_migrations ORDER BY version;'
 ```
 
-应看到迁移成功，容器为 `healthy`，响应版本为 `0.10.0`。按上节查迁移清单，最后一项应以 `006_workspace_tools.sql` 结尾。该迁移给原有片段添加空分组，创建回收站和个人设置表。升级前已删除的主机不会自动进入回收站，可查看历史版本。
+逐项确认迁移显示 `Workspace database migrations applied.`，容器为 `healthy`，健康响应版本为 `0.11.0`，不带令牌访问工作区返回 `HTTP 401`。迁移表共 8 行，最后两行如下。
 
-### 第四步　验证客户端再发布
+| 新增迁移 | 作用 |
+| --- | --- |
+| `007_split_editor_roles.sql` | 增加主机编辑者、片段编辑者和数据库行级权限，原成员及邀请角色保持不变 |
+| `008_account_security.sql` | 增加设备登录提醒、注销确认和已删除授权摘要。迁移本身不会删除现有账号 |
 
-1. 按「验收」检查匿名请求返回 401，原账号登录可看到原主机和片段。
-2. 用专门的测试主机验证删除、恢复和历史差异。用第二台设备对比个人配置，确认只有主动应用才改变连接方式。
-3. 再做一次备份和演练。按 [备份指南](database-backup.md) 第 4、5 步确认定时器已启用，最后分发桌面版 0.15.0。
+### 第四步　验收后发布桌面版
 
-迁移或启动失败时保留日志和现有数据，停止发布客户端。在新目录运行 `termlume_compose logs --tail 100 workspace-api` 查看启动错误。不要改写迁移清单。迁移后如需回退，在隔离实例用升级前备份和旧版镜像核对数据，确认回退窗口内的新增数据已妥善处理后再切换。恢复演练命令只操作临时容器。
+1. 用桌面版 0.16.0 登录，检查已有主机、片段、收藏和个人设置。用测试团队验证主机编辑者不能改片段、片段编辑者不能恢复已删除主机，二者都不能整版恢复或导入配置。
+2. 从另一台设备登录测试账号，检查原设备能看到提醒。注销会永久删除 TermLume 个人工作区，不要拿正式账号做删除测试。删除边界及备份保留见[备份指南](database-backup.md)。
+3. 再执行一次 `termlume_backup_check` 验证升级后的备份和恢复。按[备份指南](database-backup.md)第 4、5 步确认定时器已安装且有下次执行时间，再按[发布桌面客户端](#发布桌面客户端)分发。
+
+若迁移或启动失败，保留迁移命令输出，在新目录执行 `termlume_compose logs --tail=100 workspace-api`，暂停分发客户端。不要手工改迁移记录。已完成迁移后需要回退时，在隔离实例用升级前备份和旧镜像核对数据，处理升级后新增数据、已注销账号和已撤销授权后再切换。不要覆盖共享 PostgreSQL 实例或整卷回滚。
 
 ## 排障
 
@@ -339,7 +385,7 @@ API 报无法读取配置时，检查 `/etc/termlume` 由 root 持有、权限 `
 ### 自定义端口或重打包桌面端
 
 - 默认回环端口 `18741` 已被占用时，首次初始化加上 `--api-port` 和空闲端口，并在 Nginx 上游和本机健康检查中使用同一个端口。已部署的实例同步修改 `/etc/termlume/compose.env` 的 `TERMLUME_API_PORT` 与 Nginx 上游，再启动 API 并重载 Nginx。
-- 使用自有域名时，更新 IAM 的 issuer、TermLume 初始化命令和 Nginx 站点，并在完整仓库的 `aegis-iam.json`、`workspace-api.json` 填写对应的正式 HTTPS 地址。Windows 用 `powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Build-Installer.ps1` 生成 `artifacts/TermLume-0.15.0-win-x64-Setup.exe`，macOS 按完整仓库的 `desktop/README.md` 分架构构建。
+- 使用自有域名时，更新 IAM 的 issuer、TermLume 初始化命令和 Nginx 站点，并在完整仓库的 `aegis-iam.json`、`workspace-api.json` 填写对应的正式 HTTPS 地址。Windows 用 `powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Build-Installer.ps1` 生成 `artifacts/TermLume-0.16.0-win-x64-Setup.exe`，macOS 按完整仓库的 `desktop/README.md` 分架构构建。
 
 ### 文件和运维命令
 

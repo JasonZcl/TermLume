@@ -58,6 +58,10 @@ test('two desktop profiles share an actual API and PostgreSQL through migration,
       const a = await desktop('first'), b = await desktop('second');
       const { context } = await a('workspaceSync');
       const admin = (action, args = {}) => a('workspaceAdmin', { action, arguments: args });
+      // Local protection follows the desktop profile, including during synchronization.
+      const protection = (client, action) => client('localSecurity', { action, confirmed: true });
+      assert.equal((await protection(a, 'enable')).encrypted, true);
+      assert.equal((await protection(b, 'status')).encrypted, false);
       const base = { workspaceId: context.id, category: 'connection' };
       const settingsAction = (call, action, ticket) => call('profileSync', { ...base, action, ticket, confirmed: true });
       await a('connectionSettings', { settings: { keepAliveSeconds: 51, connectTimeoutSeconds: 25, sftpTimeoutSeconds: 40, autoReconnect: true } });
@@ -79,7 +83,15 @@ test('two desktop profiles share an actual API and PostgreSQL through migration,
       assert.equal(merged.hosts.length, 1);
       assert.equal((await a('workspace')).snippets[0].group, 'Checks');
 
-      const before = (await a('workspaceSync')).revision;
+      const { dataDirectory: protectedPath, revision: before } = await a('workspaceSync');
+      const files = ['workspace.json', 'pending-changes.json', 'connection-settings.json'];
+      for (const file of files) {
+        const data = fs.readFileSync(path.join(protectedPath, file));
+        assert.equal(data.subarray(0, 5).toString(), 'TL16!');
+        assert.ok(!data.includes('fixture.test'));
+      }
+      assert.equal((await protection(a, 'rotate')).encrypted, true);
+      assert.equal((await a('workspace')).hosts[0].id, host.id);
       await a('deleteHost', { id: host.id });
       const history = await admin('workspace.historyItem', { revision: before });
       assert.equal(history.hosts[0].name, host.name);
@@ -90,9 +102,52 @@ test('two desktop profiles share an actual API and PostgreSQL through migration,
       const recovered = (await b('workspace')).hosts[0];
       assert.equal(recovered.name, host.name);
       assert.notEqual(recovered.id, host.id);
+
+      // Only older devices see the new login. Acknowledgment belongs to the observer and event.
+      const denied = async (client, action, args = {}) => {
+        const reply = await client.request({ id: crypto.randomUUID(), op: 'workspaceAdmin', payload: { action, arguments: args } });
+        assert.equal(reply.ok, false, action + ' must fail');
+      };
+      const alerts = await admin('device.alerts');
+      assert.equal(alerts.length, 1);
+      const { id, eventId } = alerts[0];
+      assert.equal(alerts[0].reauthorized, false);
+      assert.deepEqual(await b('workspaceAdmin', { action: 'device.alerts' }), []);
+      await denied(clients[0], 'device.review', { id, eventId: '0'.repeat(32) });
+      await admin('device.review', { id, eventId });
+      assert.deepEqual(await admin('device.alerts'), []);
+
+      // Deletion is bound to a single desktop and only erases app-owned data.
+      const { code } = await admin('account.prepareDelete');
+      assert.match(code, /^DELETE [A-F0-9]{6}$/);
+      await denied(clients[1], 'account.delete', { confirmation: code });
+      await denied(clients[0], 'account.delete', { confirmation: 'wrong' });
+      await denied(clients[0], 'account.delete', { confirmation: code, id });
+      const local = (await a('workspaceSync')).dataDirectory;
+      assert.ok(fs.existsSync(path.join(local, 'workspace.json')));
+      fs.writeFileSync(path.join(local, 'untouched.txt'), 'user file', { flag: 'wx' });
+      const receipt = await admin('account.delete', { confirmation: code });
+      assert.equal(receipt.deleted, true);
+      assert.equal(receipt.localCleared, true);
+      assert.equal(fs.existsSync(path.join(local, 'workspace.json')), false);
+      assert.equal(fs.readFileSync(path.join(local, 'untouched.txt'), 'utf8'), 'user file');
+      // The other active grant cannot reopen the erased account. Fresh authorization starts empty.
+      const previousDirectory = (await b('workspaceSync')).dataDirectory;
+      await denied(clients[1], 'device.list');
+      await b('authLogin');
+      assert.equal((await b('workspace')).hosts.length, 0);
+      const fresh = await b('workspaceSync');
+      assert.notEqual(fresh.context.id, context.id);
+      assert.equal(fresh.personalWorkspaceChanged, true);
+      assert.notEqual(fresh.dataDirectory, previousDirectory);
+      assert.ok(fs.existsSync(path.join(previousDirectory, 'workspace.json')));
       assert.equal(issuer.browserErrors.length, 0);
     } finally {
       for (const backend of clients) {
+        // Also retire test keys if an assertion interrupted the normal deletion path.
+        if (backend === clients[0] && backend.child.exitCode === null)
+          await backend.request({ id: crypto.randomUUID(), op: 'localSecurity',
+            payload: { action: 'disable', confirmed: true } }).catch(() => {});
         await backend.request({ id: crypto.randomUUID(), op: 'authLogout', payload: {} }).catch(() => {});
         const exited = backend.child.exitCode === null ? once(backend.child, 'exit') : null;
         await backend.close().catch(() => backend.child.kill());

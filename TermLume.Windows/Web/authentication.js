@@ -75,6 +75,7 @@ function renderAuthentication() {
 }
 
 function lockWorkspace() {
+  if (typeof resetAccountSecurity === 'function') resetAccountSecurity();
   closeProfileSync();
   resetWorkspaceReview();
   resetSnippetFilters();
@@ -141,6 +142,8 @@ async function unlockWorkspace() {
     showView('hosts');
     if (layoutError) toast(layoutError.message, true);
     initializeUpdates();
+    if (typeof watchAccountSecurity === 'function') watchAccountSecurity();
+    if (sync.personalWorkspaceChanged) toast('个人工作区已更换。原工作区的本机缓存已隔离，不会自动上传。', true);
     if (sync.legacyImportAvailable && sync.connected && !legacyImportOffered) {
       legacyImportOffered = true;
       try { await importLegacyWorkspace(); } catch (error) { toast(error.message, true); }
@@ -202,7 +205,7 @@ function accountSettings() {
 }
 
 function workspaceSynchronizationSettings() {
-  return ui`<section class="preference-card"><div class="preference-card-heading"><h3>工作区同步</h3><p>${workspaceSyncState.connected ? t('已连接，可同步当前账号的工作区。') : t('服务暂时离线，修改会保存在本机等待同步。')}</p></div><button class="secondary-button" data-action="refreshWorkspace">刷新工作区</button>${workspaceSyncState.legacyImportAvailable ? ui`<button class="secondary-button" data-action="importLegacyWorkspace">导入旧版本地数据</button>` : ''}<p class="settings-footnote">旧版数据只在确认后导入当前账号，原文件和备份会保留。密码与私钥文件留在本机；日志可同步，服务器指纹须在各设备核验。</p><div class="collaboration-quick-links"><button class="secondary-button" data-view="collaboration">管理工作区与设备</button><button class="secondary-button" data-collab="export">导出草稿</button><button class="secondary-button" data-collab="import">导入配置</button><button class="secondary-button" data-collab="activityToggle">${workspaceSyncState.activitySyncEnabled ? t('暂停活动日志同步') : t('启用活动日志同步')}</button></div>${workspaceSyncState.pending ? `<p>${escapeHtml(msg`有 ${workspaceSyncState.pending} 项待同步修改，已保存在本机。`)}</p><div class="collaboration-quick-links">${collabButton('重试同步', 'retry')}${collabButton('放弃待同步修改', 'discard')}${collabButton('导出草稿', 'export')}</div>` : ''}</section>`;
+  return ui`<section class="preference-card"><div class="preference-card-heading"><h3>工作区同步</h3><p>${workspaceSyncState.connected ? t('已连接，可同步当前账号的工作区。') : t('服务暂时离线，修改会保存在本机等待同步。')}</p></div><button class="secondary-button" data-action="refreshWorkspace">刷新工作区</button>${workspaceSyncState.legacyImportAvailable ? ui`<button class="secondary-button" data-action="importLegacyWorkspace">导入旧版本地数据</button>` : ''}<p class="settings-footnote">旧版数据只在确认后导入当前账号，原文件和备份会保留。密码与私钥文件留在本机；日志可同步，服务器指纹须在各设备核验。</p><div class="collaboration-quick-links"><button class="secondary-button" data-view="collaboration">管理工作区与设备</button><button class="secondary-button" data-collab="export">导出草稿</button><button class="secondary-button" data-collab="import"${workspaceSyncState.context?.canWrite === false ? ' disabled' : ''}>导入配置</button><button class="secondary-button" data-collab="activityToggle">${workspaceSyncState.activitySyncEnabled ? t('暂停活动日志同步') : t('启用活动日志同步')}</button></div>${workspaceSyncState.pending ? `<p>${escapeHtml(msg`有 ${workspaceSyncState.pending} 项待同步修改，已保存在本机。`)}</p><div class="collaboration-quick-links">${collabButton('重试同步', 'retry')}${collabButton('放弃待同步修改', 'discard')}${collabButton('导出草稿', 'export')}</div>` : ''}</section>`;
 }
 
 async function refreshWorkspaceSynchronization() {

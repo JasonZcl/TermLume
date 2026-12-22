@@ -2,7 +2,7 @@
 name: termlume-production
 
 x-api: &api
-  image: termlume-workspace-api:0.10.0
+  image: termlume-workspace-api:0.11.0
   build:
     context: ..
     dockerfile: TermLume.Api/Dockerfile

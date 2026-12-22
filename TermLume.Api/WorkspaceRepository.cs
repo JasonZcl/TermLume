@@ -22,8 +22,9 @@ public sealed partial class WorkspaceRepository
         var workspace = await ReadWorkspace(session.Connection, session.Transaction, session.UserId, workspaceId, platform, token);
         if (change is not null || import is not null)
         {
-            var personal = change?.Operation is "favorite" or "connected" or "preferences";
-            if (!personal) RequireWrite(session);
+            RequireWrite(session, change?.Operation);
+            var scope = WorkspaceDescriptor.ScopeFor(change?.Operation);
+            var personal = scope == WorkspaceWriteScope.Personal;
             var operationId = change?.OperationId is null ? (Guid?)null : Guid.TryParseExact(change.OperationId, "N", out var parsed) ? parsed : throw new InvalidDataException("操作标识无效。");
             var requestHash = change is null ? "" : Hash(JsonSerializer.Serialize(change with { ExpectedRevision = 0 }, WorkspaceStore.JsonOptions));
             var applied = operationId is null ? null : await session.Get("SELECT request_hash FROM termlume.applied_operations WHERE workspace_id=$1 AND user_id=$2 AND operation_id=$3", token, workspaceId, session.UserId, operationId.Value) as string;
@@ -37,7 +38,7 @@ public sealed partial class WorkspaceRepository
             if (!personal) await History(session, revision, "baseline", workspace, token);
             if (change is not null) workspace = WorkspaceChanges.Apply(workspace, change.Operation, change.Payload, platform == "macos", change.NewId);
             else workspace = MergeImport(workspace, import!.Workspace, revision, platform == "macos");
-            await SaveWorkspace(session.Connection, session.Transaction, session.UserId, workspaceId, platform, workspace, token, !personal);
+            await SaveWorkspace(session.Connection, session.Transaction, session.UserId, workspaceId, platform, workspace, token, scope);
             revision = (long)(await session.Get("SELECT termlume.bump_revision($1)", token, workspaceId))!;
             if (!personal)
             {
@@ -111,10 +112,8 @@ public sealed partial class WorkspaceRepository
         return result;
     }
 
-    private static async Task SaveWorkspace(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid userId, Guid workspaceId, string platform, Workspace workspace, CancellationToken cancellationToken, bool assets = true)
+    private static async Task SaveHosts(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid workspaceId, Workspace workspace, CancellationToken cancellationToken)
     {
-        if (assets)
-        {
         var groupIds = new Dictionary<string, Guid>(StringComparer.Ordinal);
         for (var index = 0; index < workspace.Groups.Count; index++)
         {
@@ -146,6 +145,10 @@ public sealed partial class WorkspaceRepository
                 """, cancellationToken, id, workspaceId, groupIds[host.Group], host.Name, host.Address, host.Port, host.Username, host.AuthType, host.Color, host.Note, index);
         }
         await Execute(connection, transaction, "DELETE FROM termlume.host_groups WHERE workspace_id=$1 AND NOT(name=ANY($2))", cancellationToken, workspaceId, workspace.Groups.ToArray());
+    }
+
+    private static async Task SaveSnippets(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid workspaceId, Workspace workspace, CancellationToken cancellationToken)
+    {
         await Execute(connection, transaction, "DELETE FROM termlume.snippets WHERE workspace_id=$1 AND NOT(id=ANY($2))", cancellationToken, workspaceId, workspace.Snippets.Select(snippet => Guid.Parse(snippet.Id)).ToArray());
         for (var index = 0; index < workspace.Snippets.Count; index++)
         {
@@ -156,7 +159,15 @@ public sealed partial class WorkspaceRepository
                     sort_order=EXCLUDED.sort_order,group_name=EXCLUDED.group_name
                 """, cancellationToken, Guid.Parse(snippet.Id), workspaceId, snippet.Name, snippet.Command, index, snippet.Group);
         }
-        }
+    }
+
+    private static async Task SaveWorkspace(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid userId, Guid workspaceId, string platform, Workspace workspace, CancellationToken cancellationToken, WorkspaceWriteScope scope)
+    {
+        // 即使快照包含其他分类，也只写入已获授权的资产，避免无权修改的表被整表回写。
+        if (scope is WorkspaceWriteScope.Hosts or WorkspaceWriteScope.All)
+            await SaveHosts(connection, transaction, workspaceId, workspace, cancellationToken);
+        if (scope is WorkspaceWriteScope.Snippets or WorkspaceWriteScope.All)
+            await SaveSnippets(connection, transaction, workspaceId, workspace, cancellationToken);
         foreach (var host in workspace.Hosts)
             await Execute(connection, transaction, "INSERT INTO termlume.user_host_state(user_id,workspace_id,host_id,favorite,last_connected_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id,workspace_id,host_id) DO UPDATE SET favorite=EXCLUDED.favorite,last_connected_at=EXCLUDED.last_connected_at", cancellationToken, userId, workspaceId, Guid.Parse(host.Id), host.Favorite, host.LastConnectedAt?.UtcDateTime);
         var common = JsonSerializer.SerializeToNode(workspace.Preferences, WorkspaceStore.JsonOptions)!.AsObject();

@@ -67,7 +67,7 @@ public sealed partial class WorkspaceController
                     {
                         key = pair.Key,
                         operations = pair.Value.Select(item => item.Operation),
-                        allowed = latest.Context?.CanWrite != false || pair.Value.All(item => item.Operation is "favorite" or "connected" or "preferences")
+                        allowed = pair.Value.All(item => latest.Context?.CanApply(item.Operation) != false)
                     })
                 };
             }
@@ -79,7 +79,7 @@ public sealed partial class WorkspaceController
             var keep = selection.ToHashSet(StringComparer.Ordinal);
             if (keep.Count != selection.Length || keep.Any(key => !targets.ContainsKey(key))) throw new WorkspaceConflictException();
             var chosen = outbox.Pending.Where(change => keep.Contains(ChangeTarget(change))).ToList();
-            if (latest.Context is { CanWrite: false } && chosen.Any(item => item.Operation is not ("favorite" or "connected" or "preferences")))
+            if (chosen.Any(item => latest.Context?.CanApply(item.Operation) == false))
                 throw new WorkspacePermissionException();
 
             // Replay a record's dependent edits in their original order; validate the entire selection before saving.

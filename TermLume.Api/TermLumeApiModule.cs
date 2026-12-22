@@ -23,7 +23,7 @@ namespace TermLume.Api;
 [DependsOn(typeof(AbpAspNetCoreMvcModule), typeof(AbpAutofacModule))]
 public sealed class TermLumeApiModule : AbpModule
 {
-    public const string ApiVersion = "0.10.0";
+    public static string ApiVersion { get; } = typeof(TermLumeApiModule).Assembly.GetName().Version!.ToString(3);
 
     public override void ConfigureServices(ServiceConfigurationContext context)
     {

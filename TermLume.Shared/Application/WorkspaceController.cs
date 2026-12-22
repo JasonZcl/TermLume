@@ -55,6 +55,8 @@ public sealed partial class WorkspaceController
     }
 
     public WorkspaceStatus Status => new(sessions.Count, sftpSessions.Count, transferJobs.Count);
+    public bool HasOpenWorkspace => !shuttingDown && AuthenticationState is { IsAuthenticated: true, ValidationPending: false } &&
+        (!synchronization.Enabled || loadedAccount is not null);
 
     public async Task HandleAsync(JsonElement request, IReadOnlyList<string>? nativePaths = null)
     {
@@ -66,6 +68,8 @@ public sealed partial class WorkspaceController
             id = request.GetProperty("id").GetString();
             if (string.IsNullOrEmpty(id) || id.Length > 100) throw new InvalidDataException("请求标识无效。");
             operation = request.GetProperty("op").GetString();
+            if (deletingAccount && operation is not ("shutdown" or "status"))
+                throw new InvalidOperationException("正在注销 TermLume 账号，请稍候。");
             if (shuttingDown && operation != "shutdown") throw new OperationCanceledException("应用正在退出。");
             var payload = request.GetProperty("payload");
             var protectedOperation = operation is not ("authStatus" or "authLogin" or "authCancel" or "authLogout" or "status" or "shutdown");
@@ -88,6 +92,7 @@ public sealed partial class WorkspaceController
                 "connectionRoute" => ConfigureRoute(payload),
                 "agentKeys" => await SshAgent.ListKeysAsync(accountCancellation.Token),
                 "sshCredentials" => ManageCredentials(payload),
+                "localSecurity" => LocalSecurity(payload),
                 "forwardTemplates" => ConfigureForwardTemplates(payload),
                 "profileSync" => await SyncProfileAsync(payload, generation),
                 "workspaceConflicts" => await ReviewConflictsAsync(payload, generation),
@@ -128,7 +133,8 @@ public sealed partial class WorkspaceController
                 _ => throw new InvalidOperationException("未知操作。")
             };
             // SSH 建连成功后同步最近连接时，IAM 可能刚好进入重试。已建立的会话仍应交给前端。
-            if (protectedOperation) RequireAuthenticationGeneration(requestGeneration.Value, sessionOperation || operation == "connect");
+            if (protectedOperation && result is not AccountDeletionResult)
+                RequireAuthenticationGeneration(requestGeneration.Value, sessionOperation || operation == "connect");
             host.Send(new { type = "reply", id, ok = true, result });
         }
         catch (Exception exception)
@@ -160,7 +166,7 @@ public sealed partial class WorkspaceController
         if (!payload.TryGetProperty("text", out var value) || value.ValueKind != JsonValueKind.String ||
             value.GetString() is not { Length: <= 1024 * 1024 } text)
             throw new InvalidDataException("剪贴板文本无效或过长。");
-        return host.RequestAsync<bool>("copy", new { text });
+        return host.RequestAsync<bool>("copy", new { text, clearAfter = ClipboardDelay() });
     }
 
     private void ShowSecurityNotice(string message, string title) => host.RequestAsync<bool>("securityNotice", new { title, message }).GetAwaiter().GetResult();

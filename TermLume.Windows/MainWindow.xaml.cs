@@ -24,13 +24,13 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         WindowWorkArea.Attach(this, WindowContent);
-        Loaded += InitializeAsync;
+        Loaded += StartWindowLock;
         Closing += OnClosing;
         StartupClose.Click += (_, _) => Close();
         StateChanged += (_, _) => Post(new { type = "windowState", maximized = WindowState == WindowState.Maximized });
     }
 
-    private async void InitializeAsync(object sender, RoutedEventArgs args)
+    private async void InitializeAsync()
     {
         var startupLanguage = Localization.Language;
         try
@@ -110,6 +110,15 @@ public partial class MainWindow : Window
             if (string.IsNullOrEmpty(requestId) || requestId.Length > 100) throw new InvalidDataException("请求标识无效。");
             var operation = request.GetProperty("op").GetString();
             var payload = request.GetProperty("payload");
+            CheckIdle();
+            // 仅允许输出流确认，防止锁定中远端持续输出导致接收缓冲区堆积。
+            if (WindowLocked && operation != "ack") throw new InvalidOperationException("请先解锁工作空间。");
+            if (operation == "windowLock")
+            {
+                var result = ControlLock(payload);
+                Post(new { type = "reply", id = requestId, ok = true, result });
+                return;
+            }
             if (operation == "window")
             {
                 var result = ControlWindow(payload.GetProperty("action").GetString());

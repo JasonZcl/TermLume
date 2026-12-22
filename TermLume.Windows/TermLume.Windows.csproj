@@ -5,19 +5,22 @@
         <AssemblyName>TermLume</AssemblyName>
         <RootNamespace>TermLume.Windows</RootNamespace>
         <Product>TermLume</Product>
-        <TargetFramework>net11.0-windows</TargetFramework>
+        <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
+        <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
         <UseWPF>true</UseWPF>
-        <Version>0.15.0</Version>
-        <RuntimeFrameworkVersion>11.0.1</RuntimeFrameworkVersion>
+        <Version>0.16.0</Version>
+        <TermLumeRuntimeVersion>11.0.1</TermLumeRuntimeVersion>
         <NuGetAudit>true</NuGetAudit>
         <NuGetAuditMode>all</NuGetAuditMode>
         <WarningsAsErrors>$(WarningsAsErrors);NU1903;NU1904</WarningsAsErrors>
         <ApplicationIcon>Assets\TermLume.ico</ApplicationIcon>
     </PropertyGroup>
 
+    <!-- RuntimeFrameworkVersion pins .NET, while the WinRT reference pack follows the Windows SDK. -->
     <ItemGroup>
+        <FrameworkReference Update="Microsoft.NETCore.App;Microsoft.WindowsDesktop.App.WPF" RuntimeFrameworkVersion="$(TermLumeRuntimeVersion)" />
         <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
         <ProjectReference Include="../TermLume.Shared/TermLume.Shared.csproj" />
         <Content Include="../aegis-iam.json" Link="aegis-iam.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

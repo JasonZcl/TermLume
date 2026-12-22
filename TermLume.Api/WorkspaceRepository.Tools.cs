@@ -52,7 +52,7 @@ public sealed partial class WorkspaceRepository
         if (!workspace.Groups.Contains(restored.Group)) workspace.Groups.Add(restored.Group);
         workspace.Hosts.Add(restored);
         WorkspaceChanges.Validate(workspace, platform == "macos");
-        await SaveWorkspace(session.Connection, session.Transaction, session.UserId, workspaceId, platform, workspace, token);
+        await SaveWorkspace(session.Connection, session.Transaction, session.UserId, workspaceId, platform, workspace, token, WorkspaceWriteScope.Hosts);
         var revision = (long)(await session.Get("SELECT termlume.bump_revision($1)", token, workspaceId))!;
         await History(session, revision, "restoreHost", workspace, token);
         await session.Audit("workspace.restoreHost", restored.Id, "已从回收站恢复主机。", token);

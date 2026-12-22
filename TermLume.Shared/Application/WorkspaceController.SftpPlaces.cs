@@ -55,7 +55,7 @@ public sealed partial class WorkspaceController
     {
         try
         {
-            using var input = File.OpenRead(file);
+            using var input = LocalDataProtection.OpenRead(file);
             if (input.Length > SftpPlacesMaxBytes) throw new InvalidDataException(SftpPlacesInvalid);
             var all = JsonSerializer.Deserialize<Dictionary<string, SftpPlaces>>(input, SftpPlacesJson)
                 ?? throw new InvalidDataException(SftpPlacesInvalid);
@@ -110,12 +110,6 @@ public sealed partial class WorkspaceController
     {
         var output = JsonSerializer.SerializeToUtf8Bytes(all, SftpPlacesJson);
         if (output.Length > SftpPlacesMaxBytes) throw new InvalidDataException("SFTP 目录记录已满，请清空最近目录或取消部分收藏。");
-        var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            File.WriteAllBytes(temp, output);
-            File.Move(temp, file, true);
-        }
-        finally { File.Delete(temp); }
+        LocalDataProtection.Write(file, output);
     }
 }

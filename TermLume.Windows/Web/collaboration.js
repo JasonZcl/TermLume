@@ -6,11 +6,29 @@ let collaborationError = '';
 let collaborationLoading = false;
 let collaborationEpoch = 0;
 let remoteLogOffset = 0;
-const workspaceRoles = { owner: '所有者', admin: '管理员', editor: '编辑者', viewer: '只读成员' };
+const workspaceRoles = { owner: '所有者', admin: '管理员', editor: '编辑者', hostEditor: '主机编辑者', snippetEditor: '片段编辑者', viewer: '只读成员' };
 const collaborationTabs = { workspaces: '工作区', members: '成员与邀请', history: '历史版本', trash: '主机回收站', devices: '设备', activity: '跨设备日志', audit: '服务端审计', trust: '指纹参考' };
 const adminRequest = (action, args = {}) => request('workspaceAdmin', { action, arguments: args });
 const collabButton = (label, action, attributes = '', danger = false) => `<button type="button" class="${danger ? 'danger' : 'secondary'}-button" data-collab="${action}" ${attributes}>${escapeHtml(t(label))}</button>`;
 const roleName = role => t(workspaceRoles[role] || role);
+
+function roleOptions(selected = 'viewer') {
+  return ['viewer', 'hostEditor', 'snippetEditor', 'editor', 'admin'].map(role =>
+    `<option value="${role}" ${role === selected ? 'selected' : ''}>${escapeHtml(roleName(role))}</option>`).join('');
+}
+
+function workspaceEditNotice(context) {
+  if (context?.canEditHosts && !context.canWrite) return t('你可以编辑主机、分组并恢复已删除的主机。命令片段只读。');
+  if (context?.canEditSnippets && !context.canWrite) return t('你可以编辑命令片段和片段分组。主机与主机分组只读。');
+  return t('当前工作区为只读，收藏与个人偏好仍可修改。');
+}
+
+function canOpenEditor(permission) {
+  const context = workspaceSyncState.context;
+  if ((context?.[permission] ?? context?.canWrite) !== false) return true;
+  toast(workspaceEditNotice(context), true);
+  return false;
+}
 
 function resetCollaboration() {
   collaborationEpoch++;
@@ -26,8 +44,20 @@ function updateSynchronizationNotice() {
   const pending = Number(state.pending || 0);
   notice.classList.toggle('hidden', !ready || (!pending && state.connected && state.context?.canWrite !== false));
   notice.classList.toggle('sync-conflict', Boolean(state.conflict));
-  notice.innerHTML = `<span>${escapeHtml(state.conflict ? t('待同步修改与远端冲突，请选择处理方式。') : pending ? msg`有 ${pending} 项待同步修改，已保存在本机。` : state.context?.canWrite === false ? t('当前工作区为只读，收藏与个人偏好仍可修改。') : t('服务暂时离线，修改会保存在本机等待同步。'))}</span><div>${state.conflict ? collabButton('对比并处理', 'conflicts') : pending ? collabButton('重试同步', 'retry') + collabButton('放弃待同步修改', 'discard') : collabButton('刷新', 'refresh')}${collabButton('导出草稿', 'export')}</div>`;
-  document.querySelectorAll('[data-action="newHost"], [data-action="newGroup"], [data-action="newSnippet"], [data-action="editHost"], [data-action="deleteHost"], [data-action="editSnippet"], [data-action="deleteSnippet"]').forEach(button => button.disabled = state.context?.canWrite === false);
+  notice.innerHTML = `<span>${escapeHtml(state.conflict ? t('待同步修改与远端冲突，请选择处理方式。') : pending ? msg`有 ${pending} 项待同步修改，已保存在本机。` : state.connected && state.context?.canWrite === false ? workspaceEditNotice(state.context) : t('服务暂时离线，修改会保存在本机等待同步。'))}</span><div>${state.conflict ? collabButton('对比并处理', 'conflicts') : pending ? collabButton('重试同步', 'retry') + collabButton('放弃待同步修改', 'discard') : collabButton('刷新', 'refresh')}${collabButton('导出草稿', 'export')}</div>`;
+  updateWorkspaceEditControls();
+}
+
+// 筛选列表、切换页面时会替换按钮，需要按当前成员角色重新设置可用状态。
+function updateWorkspaceEditControls(section) {
+  const context = workspaceSyncState.context;
+  if (!section || section === 'hosts')
+    document.querySelectorAll('[data-action="newHost"], [data-action="newGroup"], [data-action="editHost"], [data-action="deleteHost"]')
+      .forEach(button => button.disabled = (context?.canEditHosts ?? context?.canWrite) === false);
+  if (!section || section === 'snippets')
+    document.querySelectorAll('[data-action="newSnippet"], [data-action="editSnippet"], [data-action="deleteSnippet"]')
+      .forEach(button => button.disabled = (context?.canEditSnippets ?? context?.canWrite) === false);
+  if (!section) document.querySelectorAll('[data-collab="import"]').forEach(button => button.disabled = context?.canWrite === false);
 }
 
 async function loadCollaboration() {
@@ -62,13 +92,14 @@ function collaborationCard(title, subtitle, controls = '', body = '') {
 }
 
 function renderCollaboration() {
-  if (collaborationTab === 'trash' && !workspaceSyncState.context?.canWrite) {
+  const context = workspaceSyncState.context || {};
+  const showTrash = context.canEditHosts ?? context.canWrite;
+  if (collaborationTab === 'trash' && !showTrash) {
     collaborationTab = 'workspaces';
     resetCollaboration();
   }
   if (collaborationData === null && !collaborationLoading && !collaborationError) loadCollaboration();
-  const context = workspaceSyncState.context || {};
-  const navigation = Object.entries(collaborationTabs).filter(([key]) => key !== 'trash' || context.canWrite).map(([key, label]) => `<button role="tab" aria-selected="${key === collaborationTab}" class="${key === collaborationTab ? 'active' : ''}" data-collab-tab="${key}">${escapeHtml(t(label))}</button>`).join('');
+  const navigation = Object.entries(collaborationTabs).filter(([key]) => key !== 'trash' || showTrash).map(([key, label]) => `<button role="tab" aria-selected="${key === collaborationTab}" class="${key === collaborationTab ? 'active' : ''}" data-collab-tab="${key}">${escapeHtml(t(label))}</button>`).join('');
   let actions = collabButton('刷新', 'reload');
   if (collaborationTab === 'workspaces') actions += collabButton('新建共享工作区', 'create') + collabButton('使用邀请码加入', 'join');
   if (collaborationTab === 'members' && context.canManage && context.kind === 'shared') actions += collabButton('邀请成员', 'invite');
@@ -80,7 +111,7 @@ function renderCollaboration() {
     return collaborationCard(item.name, `${item.kind === 'personal' ? t('个人工作区') : t('共享工作区')} · ${roleName(item.role)}${selected ? ' · ' + t('正在使用') : ''}`, buttons);
   }).join('');
   if (data && collaborationTab === 'members') {
-    content = data.members.map(member => collaborationCard(member.name || member.id.slice(0, 8), `${roleName(member.role)}${member.current ? ' · ' + t('当前账号') : ''}`, member.role !== 'owner' && context.canManage ? `<select data-member-role="${escapeHtml(member.id)}" aria-label="${escapeHtml(t('成员权限'))}">${['admin', 'editor', 'viewer'].map(role => `<option value="${role}" ${role === member.role ? 'selected' : ''}>${escapeHtml(roleName(role))}</option>`).join('')}</select>${context.role === 'owner' ? collabButton('转让所有权', 'transfer', `data-id="${escapeHtml(member.id)}"`) : ''}${collabButton('移除成员', 'removeMember', `data-id="${escapeHtml(member.id)}"`, true)}` : '')).join('');
+    content = data.members.map(member => collaborationCard(member.name || member.id.slice(0, 8), `${roleName(member.role)}${member.current ? ' · ' + t('当前账号') : ''}`, member.role !== 'owner' && context.canManage ? `<select data-member-role="${escapeHtml(member.id)}" aria-label="${escapeHtml(t('成员权限'))}">${roleOptions(member.role)}</select>${context.role === 'owner' ? collabButton('转让所有权', 'transfer', `data-id="${escapeHtml(member.id)}"`) : ''}${collabButton('移除成员', 'removeMember', `data-id="${escapeHtml(member.id)}"`, true)}` : '')).join('');
     if (data.invites.length) content += `<h2 class="collaboration-section-title">${escapeHtml(t('成员邀请'))}</h2>` + data.invites.map(invite => collaborationCard(roleName(invite.role), `${activityTime(invite.expiresAt)} · ${invite.revoked ? t('已撤销') : invite.used ? t('已使用') : t('等待加入')}`, !invite.revoked && !invite.used ? collabButton('撤销邀请', 'revokeInvite', `data-id="${escapeHtml(invite.id)}"`, true) : '')).join('');
   }
   if (data && collaborationTab === 'history') content = data.map(item => collaborationCard(`${t('版本')} ${item.revision}`, `${activityTime(item.createdAt)} · ${item.actor || '—'} · ${item.operation}`, collabButton(context.canWrite ? '查看与恢复' : '查看版本', 'history', `data-revision="${item.revision}"`))).join('');
@@ -98,7 +129,7 @@ function renderCollaboration() {
   if (data && collaborationTab === 'trust') content = data.map(item => collaborationCard(serverEndpoint(item.entry.address, item.entry.port), `${item.entry.algorithm} · ${item.publishedBy || '—'} · ${activityTime(item.createdAt)}`, collabButton('核验并采用到本机', 'adopt', `data-endpoint="${escapeHtml(item.entry.endpoint)}"`) + (context.canManage ? collabButton('移除参考', 'removeTrust', `data-endpoint="${escapeHtml(item.entry.endpoint)}"`, true) : ''), `<code class="collaboration-fingerprint">${escapeHtml(item.entry.fingerprint)}</code>`)).join('');
   const notes = {
     workspaces: '切换工作区会关闭当前连接并取消传输。个人工作区始终保留，待同步修改按工作区分别保存。',
-    members: '编辑者可以维护主机和片段；只读成员可以连接主机。SSH 登录凭据仍由每位成员单独提供。邀请码仅可使用一次。',
+    members: '主机编辑者可维护主机、分组和回收站。片段编辑者可维护命令片段。导入配置和恢复历史版本需要编辑者、管理员或所有者权限。所有成员均可连接主机，SSH 凭据由本人提供。',
     trash: '删除的主机保留 30 天。恢复后会生成新的主机记录，需重新配置本机凭据和连接路线。',
     history: '保留最近 50 个配置版本。恢复主机、分组和片段；个人偏好、收藏、本机私钥路径与信任不随版本回退。',
     devices: '撤销会立即阻止该设备的原登录授权访问工作区。在线桌面端会在下一次请求或 30 秒检查时退出并关闭连接。',
@@ -156,7 +187,7 @@ document.addEventListener('click', async event => {
         }
         break;
       case 'invite':
-        openEditor(editorHeader(t('邀请成员'), t('邀请码仅显示一次，24 小时内有效。'), 'WORKSPACE') + `<div class="form-grid"><div class="field full"><label for="invite-role">${escapeHtml(t('成员权限'))}</label><select id="invite-role" name="role">${['viewer', 'editor', 'admin'].map(role => `<option value="${role}">${escapeHtml(roleName(role))}</option>`).join('')}</select></div></div>${editorFooter(t('创建邀请'))}`, async form => {
+        openEditor(editorHeader(t('邀请成员'), t('邀请码仅显示一次，24 小时内有效。'), 'WORKSPACE') + `<div class="form-grid"><div class="field full"><label for="invite-role">${escapeHtml(t('成员权限'))}</label><select id="invite-role" name="role">${roleOptions()}</select></div></div>${editorFooter(t('创建邀请'))}`, async form => {
           const invite = await adminRequest('workspace.invite', { role: new FormData(form).get('role'), hours: 24 });
           openEditor(editorHeader(t('成员邀请码'), t('请仅分享给预期成员，使用一次后失效。'), 'INVITATION') + `<div class="form-grid"><div class="field full"><textarea readonly rows="3" aria-label="${escapeHtml(t('成员邀请码'))}">${escapeHtml(invite.code)}</textarea></div></div><div id="form-error" class="form-error"></div><div class="dialog-footer">${collabButton('复制邀请码', 'copyInvite', `data-code="${escapeHtml(invite.code)}"`)}<button type="button" class="primary-button" data-action="closeEditor">${escapeHtml(t('关闭'))}</button></div>`, async () => {});
           await reloadCollaboration();

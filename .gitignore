@@ -19,6 +19,9 @@
 terminal-layout.json
 sftp-places.json
 sftp-checkpoints.bin
+clipboard-settings.json
+local-protection.json
+ssh-credentials.json
 sftp-checkpoints.bin.*.tmp
 forwarding-templates.json
 *.dump

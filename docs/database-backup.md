@@ -1,6 +1,6 @@
 # TermLume 数据库自动备份与隔离恢复演练
 
-适用于已完成 [生产部署](production.md) 第 5 步的 Linux 服务器。下面假设 PostgreSQL 容器名为 `postgres`，数据库为 `termlume`，管理员为 `postgres`。请从新发布包的解压目录执行命令。
+适用于已完成 [生产部署](production.md) 第 5 步的 Linux 服务器。下面假设 PostgreSQL 容器名为 `postgres`，数据库为 `termlume`，管理员为 `postgres`。请从新发布包的解压目录执行命令，例如 `/jason/codes/TermLume/termlume-release-0.11.0`。
 
 | 想做什么 | 从哪里开始 |
 | --- | --- |
@@ -10,9 +10,15 @@
 
 默认每天服务器时间 **03:15** 执行一次，保留最近 **7 份**。同一天的手工备份也占一份。脚本只备份 TermLume 业务数据库。本机 SSH 凭据、Aegis-IAM 库、PostgreSQL 全局角色与密码、服务器配置和证书需分别备份。
 
+### 已在运行 API 0.10.0 的服务器
+
+升级到 0.11.0 时，迁移 007 调整角色和行级权限，008 新增 `termlume.erased_grants` 表。若已按本指南为 `termlume_owner` 设置默认权限，新增表自动授予专用备份账号读取权。**不要重复创建账号或重置密码。** 已在使用专用账号时，先做一次手工备份和演练，再按[增量升级](production.md#升级)执行。迁移后再验证一次。
+
+只有手工备份、还没有定时任务时，请补齐第 1 步的服务和定时器文件，核对已有密码文件后，从第 3 步继续。设置定时器不会替代升级前的停写备份。
+
 ## 1. 核对环境并安装工具
 
-在服务器上运行以下命令。确认能看到预期的 PostgreSQL 版本、Python 3.9 以上版本和足够的磁盘空间。演练会临时解压整库，Docker 数据目录也要预留空间。
+在服务器上运行以下命令。若之前已修改服务中的容器名、保留份数或执行时间，先保存现有配置再决定是否覆盖。确认能看到预期的 PostgreSQL 版本、Python 3.9 以上版本和足够的磁盘空间。演练会临时解压整库，Docker 数据目录也要预留空间。
 
 ~~~bash
 pg_container=postgres
@@ -24,16 +30,18 @@ df -h /var/backups "$(sudo docker info --format '{{.DockerRootDir}}')" 2>/dev/nu
 sudo install -d -m 0700 /var/backups/termlume /usr/local/libexec/termlume
 sudo install -m 0700 tools/database_backup.py /usr/local/libexec/termlume/database_backup.py
 sudo install -m 0644 docker/production/termlume-backup.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl --no-pager cat termlume-backup.service termlume-backup.timer
 ~~~
 
 如果容器名不同，修改上方 `pg_container`，并运行 `sudoedit /etc/systemd/system/termlume-backup.service`，将 `--container postgres` 中的容器名一并改掉。要改保留份数可同时调整 `--keep 7`，最少保留 1 份。这里填写 **Docker 容器名**，与 IAM 使用的数据库网络别名、数据库管理员账号无关。
 
 ## 2. 一次性创建备份账号
 
-用管理员执行下列脚本。它只在已经完成迁移的 `termlume` 库开户和授权。若提示角色已存在，停止创建并核实已有角色和授权，避免覆盖现有配置。升级工具时已有专用账号可以跳过本节。
+用管理员执行下列脚本。它会新建一个实例级登录角色，只在已迁移的 `termlume` 数据库内授予读取备份对象所需的权限。若提示角色已存在，停止创建并核实已有角色和授权，避免覆盖现有配置。升级工具时已有专用账号可以跳过本节。
 
 ~~~bash
-sudo docker cp docker/production/backup-role.sql "$pg_container:/tmp/termlume-backup-role.sql"
+sudo docker cp docker/production/backup-role.sql "$pg_container:/tmp/termlume-backup-role.sql" &&
 sudo docker exec -it "$pg_container" psql -X -U "$pg_admin" -d termlume \
   -f /tmp/termlume-backup-role.sql
 ~~~
@@ -62,9 +70,9 @@ PY
 ## 3. 先手工备份，再验证能否恢复
 
 ~~~bash
-sudo systemctl daemon-reload
-sudo systemctl start termlume-backup.service
-sudo /usr/bin/python3 /usr/local/libexec/termlume/database_backup.py status
+sudo systemctl daemon-reload &&
+sudo systemctl start termlume-backup.service &&
+sudo /usr/bin/python3 /usr/local/libexec/termlume/database_backup.py status &&
 sudo /usr/bin/python3 /usr/local/libexec/termlume/database_backup.py drill
 ~~~
 
@@ -77,7 +85,7 @@ sudo /usr/bin/python3 /usr/local/libexec/termlume/database_backup.py drill
 ## 4. 开启每天自动执行
 
 ~~~bash
-sudo systemctl enable --now termlume-backup.timer
+sudo systemctl enable --now termlume-backup.timer &&
 sudo systemctl list-timers --all termlume-backup.timer
 ~~~
 
@@ -94,6 +102,7 @@ sudo journalctl -u termlume-backup.service -n 30 --no-pager
 
 | 看到的现象 | 先检查什么 |
 | --- | --- |
+| `Unit file termlume-backup.timer does not exist` | 尚未安装单元文件，回到第 1 步安装 `.service`、`.timer` 并执行 `daemon-reload`。先确认第 3 步成功，再启用定时器 |
 | `Read migration list failed` | 容器名、密码、迁移清单权限、容器内回环连接规则 |
 | `pg_dump failed` | 备份磁盘空间、表读取权限、数据库是否正执行迁移 |
 | `Check owner and private permissions` | 目录归 root 所有且权限 0700，密码文件及备份文件归 root 所有且权限 0600 |
@@ -101,11 +110,19 @@ sudo journalctl -u termlume-backup.service -n 30 --no-pager
 | `source image must be local` | 从受信任的镜像归档恢复原 PostgreSQL 镜像，核对清单中的镜像 ID |
 | 备份或演练被系统强行终止 | 检查磁盘和系统日志。用 `sudo docker ps -a --filter label=termlume.drill` 查找可能残留的演练容器，核对名称、标签及无网络状态后再单独处理 |
 
+迁移 008 之后可用下面的只读查询核对新增表。第一列应为 `t`，第二列应为 `f`。第一列为 `f` 时核对创建表的所有者和默认权限，确认 `termlume_backup` 确为专用备份角色后，可仅对该表执行 `GRANT SELECT ON termlume.erased_grants TO termlume_backup;`，再执行第 3 步。不要扩大运行角色权限。
+
+~~~bash
+sudo docker exec -it postgres psql -X -U postgres -d termlume \
+  -c "SELECT has_table_privilege('termlume_backup', 'termlume.erased_grants', 'SELECT') AS backup_read,
+             has_table_privilege('termlume_app', 'termlume.erased_grants', 'SELECT') AS api_direct_read;"
+~~~
+
 进行中的备份放在独立暂存目录，完成后才发布。失败时保留之前的完整备份。清理旧备份只处理脚本识别、校验通过且目录内只有规定文件的备份。遇到异常文件时会停止清理并报告失败，请先人工核实。
 
 ## 6. 升级前备份和定期演练
 
-升级前重新执行第 3 步，记下输出的备份目录名。每份目录包含 `termlume.dump` 和 `termlume.dump.json`。如需演练某个历史版本，先列出目录，再把实际目录名填入下方命令。
+按[正式部署升级流程](production.md#升级)执行时，停写备份位于单独的 `/var/backups/termlume-upgrade-0110.*` 目录。下方命令默认查日常备份。查看升级备份时改为列出实际的升级目录，并在 `drill` 前添加 `--directory "/var/backups/实际升级目录名"`。每份目录包含 `termlume.dump` 和 `termlume.dump.json`。如需演练某个历史版本，先列出目录，再把实际目录名填入下方命令。
 
 ~~~bash
 sudo ls -1 /var/backups/termlume/
@@ -114,5 +131,11 @@ sudo /usr/bin/python3 /usr/local/libexec/termlume/database_backup.py drill \
 ~~~
 
 建议定期在低峰时段执行演练，升级 PostgreSQL 或清理旧镜像前确认保留了对应镜像。备份包含主机信息等敏感数据，`pg_dump` 自定义格式没有加密。将整份目录和所需镜像通过受控渠道加密保存在异机，独立保管密钥和可信校验值。同机的 7 份备份无法覆盖整机或磁盘丢失。
+
+### 注销后的备份处理
+
+注销 TermLume 账号不会改写现有备份。备份中可能仍包含已删除的配置、设备和活动记录。日常备份按份数轮换，升级前的独立目录及异机副本需要各自设置保留期限、限制读取并按期清理。业务日志保留七天不代表备份在七天后自动销毁。
+
+恢复到注销之前的时间点可能重新引入已删除的个人数据，也可能丢失后续的授权撤销记录及 `erased_grants` 摘要。恢复实例接入生产前，应先在隔离环境核对并处理这些差异，确认旧授权无法访问。不要直接把回退实例接入公网。
 
 遇到真实故障时先停止业务写入、保留现有现场，另行制定切换到恢复实例的步骤。此处的演练在验证后销毁临时实例，不执行生产切换。

@@ -4,8 +4,8 @@ TermLume 是一款支持 Windows 与 macOS 的 SSH / SFTP 桌面客户端，提�
 
 | 组件 | 版本 / 技术 | 职责 |
 | --- | --- | --- |
-| 桌面客户端 | 0.15.0；Windows WPF / macOS Electron | SSH / SFTP、本机凭据与信任、工作区界面和离线草稿 |
-| 工作区 API | 0.10.0；ABP Framework 10.7.1 / .NET 11 | 业务权限、配置同步、团队协作和服务端审计 |
+| 桌面客户端 | 0.16.0；Windows WPF / macOS Electron | SSH / SFTP、本机凭据与信任、工作区界面和离线草稿 |
+| 工作区 API | 0.11.0；ABP Framework 10.7.1 / .NET 11 | 业务权限、配置同步、团队协作和服务端审计 |
 | PostgreSQL | 独立 `termlume` 业务库 | 保存所有账号和工作区的业务数据，通过 RLS 隔离 |
 | Aegis-IAM | 同级目录中的独立项目 | 登录、会话、令牌签发与撤销 |
 
@@ -19,14 +19,19 @@ TermLume 是一款支持 Windows 与 macOS 的 SSH / SFTP 桌面客户端，提�
 
 启动后必须先通过 Aegis-IAM 登录，才能使用工作空间。当前分发配置使用正式 IAM `https://iam.leisora.icu`、工作区 API `https://termlume.leisora.icu` 和公共客户端 `termlume-desktop`，回调地址为 `http://127.0.0.1:47831/callback/`，允许 `openid profile email offline_access`。正式服务器的 DNS、HTTPS、IAM 客户端登记和已有 Docker 数据库接入步骤见 [正式部署](docs/production.md)；协议与会话说明见 [Aegis-IAM 对接](docs/aegis-iam.md)。
 
-桌面端当前版本为 **0.15.0**，本地安装包为 `artifacts/TermLume-0.15.0-win-x64-Setup.exe`，校验值见同目录 `.sha256` 文件。桌面端变更见 [变更记录](CHANGELOG.md)。**先升级工作区 API 至 0.10.0，执行迁移 006，再分发桌面端。** 参阅 [版本说明](docs/releases/0.15.0.md)、[升级步骤](docs/production.md#升级) 和 [版本规划](docs/roadmap.md)。本地构建尚未上传 GitHub Releases。
+桌面端当前版本为 **0.16.0**，本地安装包为 `artifacts/TermLume-0.16.0-win-x64-Setup.exe`，校验值见同目录 `.sha256` 文件。桌面端变更见 [变更记录](CHANGELOG.md)。**先升级工作区 API 至 0.11.0，执行迁移 007 和 008，再分发桌面端。** 参阅 [版本说明](docs/releases/0.16.0.md)、[升级步骤](docs/production.md#升级) 和 [版本规划](docs/roadmap.md)。本地构建尚未上传 GitHub Releases。
 
-## 0.15.0 使用入口
+## 0.16.0 使用入口
 
-本版同时补齐了 SFTP 文件暂停、重启续传、同名处理和传输校验。[查看 0.13 和 0.14 逐项核对结果](docs/roadmap.md#0130-和-0140-功能核对)
+本版完善工作区锁定、本机加密、团队权限和账号安全。[查看 0.13 和 0.14 逐项核对结果](docs/roadmap.md#0130-和-0140-功能核对)
 
 | 任务 | 在哪里操作 |
 | --- | --- |
+| 锁定窗口 | Windows「设置 → 数据与安全 → 设置应用锁」，设置独立密码并保存恢复码。Windows 11 可选 Windows Hello。 |
+| 加密工作区文件、自动清除剪贴板 | 「设置 → 数据与安全 → 本机数据保护」。按工作区开启，先同步重要数据。 |
+| 清除保存的 SSH 密码和私钥口令 | 「设置 → 连接设置 → 本机 SSH 凭据」，逐条移除或清除当前工作区的全部凭据。 |
+| 核对新设备或注销个人账号 | 「设置 → 数据与安全 → 账号安全」。请先查看[注销范围](docs/releases/0.16.0.md#退出与注销)。 |
+| 仅允许编辑主机或片段 | 「工作区 → 成员与邀请」选择主机编辑者或片段编辑者，两种角色均可读取共享配置。 |
 | 跨设备复制配置 | 「设置 → 连接设置 → 管理同步」，分别对比超时与保活、连接方式、转发模板、远端收藏。新设备需手动应用。 |
 | 恢复误删主机 | 点击左上角工作区名称，打开「主机回收站」。有编辑权限的成员可在 30 天内恢复，恢复后重新配置本机凭据和路线。 |
 | 查看变更 | 「工作区 → 历史版本」，点开记录可与当前配置逐字段对比。恢复会替换整个工作区的共享配置。 |
@@ -52,7 +57,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Publish-WorkspaceDoc
 Invoke-RestMethod http://127.0.0.1:18741/healthz
 ```
 
-容器使用 `termlume-workspace-api:0.10.0`，配置重启策略和健康检查；同一服务及数据库承载所有工作区。数据库密码保存在被 Git 忽略的服务器本地配置中，不进入镜像或安装包。主机、分组、片段、收藏与偏好按账号或工作区同步；支持团队角色、设备撤销、活动日志同步、服务端审计、指纹参考、历史恢复和离线队列。SSH 凭据与私钥留在本机，指纹采用仍须逐设备核验。旧版配置在登录后确认导入并保留备份。本机开发也可使用 `tools/Start-WorkspaceApi.ps1`，配置和部署说明见 [PostgreSQL 工作区](docs/postgresql.md)。
+容器使用 `termlume-workspace-api:0.11.0`，配置重启策略和健康检查；同一服务及数据库承载所有工作区。数据库密码保存在被 Git 忽略的服务器本地配置中，不进入镜像或安装包。主机、分组、片段、收藏与偏好按账号或工作区同步；支持团队角色、设备撤销、活动日志同步、服务端审计、指纹参考、历史恢复和离线队列。SSH 凭据与私钥留在本机，指纹采用仍须逐设备核验。旧版配置在登录后确认导入并保留备份。本机开发也可使用 `tools/Start-WorkspaceApi.ps1`，配置和部署说明见 [PostgreSQL 工作区](docs/postgresql.md)。
 
 ## 下载与安装（无需编译）
 
@@ -60,19 +65,19 @@ Invoke-RestMethod http://127.0.0.1:18741/healthz
 
 ### 下载安装包（Windows）
 
-从旧版升级时，先结束正在进行的传输，退出 TermLume，再手动运行 0.15.0 安装包。安装程序会保留个人数据。管理员应先备份现有数据库并完成 API 升级和迁移。Aegis-IAM 沿用原配置。当前构建使用正式服务地址，本机测试的地址覆盖方法见 [开发联调](docs/postgresql.md)。
+从旧版升级时，先结束正在进行的传输，退出 TermLume，再手动运行 0.16.0 安装包。安装程序会保留个人数据。管理员应先备份现有数据库并完成 API 升级和迁移。Aegis-IAM 沿用原配置。当前构建使用正式服务地址，本机测试的地址覆盖方法见 [开发联调](docs/postgresql.md)。
 
 | 项目 | 说明 |
 | --- | --- |
-| 当前版本 | v0.15.0 |
+| 当前版本 | v0.16.0 |
 | 下载位置 | [GitHub Releases → Assets](https://github.com/JasonZcl/TermLume/releases) |
-| 安装包文件名 | `TermLume-0.15.0-win-x64-Setup.exe` |
+| 安装包文件名 | `TermLume-0.16.0-win-x64-Setup.exe` |
 | 安装包大小 | 以安装包文件属性为准 |
 | 目标平台 | Windows 10 / 11，win-x64 安装包 |
 | .NET 环境 | 已内置，不需要另外安装 .NET Runtime 或 SDK |
 | WebView2 环境 | 已安装则复用；缺少时需要联网安装 Microsoft 官方运行时 |
 
-1. 本地测试使用 `artifacts/TermLume-0.15.0-win-x64-Setup.exe`；正式发布后可从 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 对应版本 **Assets** 下载。`Source code (zip)` / `Source code (tar.gz)` 是源码，不是安装包。
+1. 本地测试使用 `artifacts/TermLume-0.16.0-win-x64-Setup.exe`；正式发布后可从 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 对应版本 **Assets** 下载。`Source code (zip)` / `Source code (tar.gz)` 是源码，不是安装包。
 2. 保存远端工作并正常退出旧版 TermLume，然后双击安装包，选择简体中文或 English，按提示安装。
 3. 安装完成后，从开始菜单打开 TermLume；安装器默认不自动启动应用。初始程序目录为 `%LOCALAPPDATA%\Programs\TermLume`，也可以在安装时修改。
 4. 升级时直接运行新安装包，无需手动卸载；安装器会先静默卸载已登记的旧版程序，再安装新版本。主机、分组、语言、快捷键、已知主机、日志和缓存保存在独立的 `%LOCALAPPDATA%\TermLume`，自动卸载始终保留这些数据。
@@ -81,12 +86,12 @@ Invoke-RestMethod http://127.0.0.1:18741/healthz
 
 ### 校验安装包
 
-v0.15.0 的 SHA-256 随安装包输出在 `.exe.sha256` 文件中，每次重新构建后均重新生成。
+v0.16.0 的 SHA-256 随安装包输出在 `.exe.sha256` 文件中，每次重新构建后均重新生成。
 
 在下载的安装包所在目录打开 PowerShell，运行以下命令，将输出的 `Hash` 与对应版本的校验值比较（大小写不影响比较）：
 
 ```powershell
-Get-FileHash -LiteralPath ./TermLume-0.15.0-win-x64-Setup.exe -Algorithm SHA256
+Get-FileHash -LiteralPath ./TermLume-0.16.0-win-x64-Setup.exe -Algorithm SHA256
 ```
 
 应用和安装包目前未使用代码签名证书，Windows 可能提示发布者未知。校验值用于核对文件完整性，不能代替发布者数字签名。
@@ -167,8 +172,8 @@ macOS 使用 `⌘⇧F` 和 `⌘⇧P`。如已有自定义快捷键占用这些�
 
 | 设备 | 构建命令（在 `desktop` 目录中） | 生成文件 |
 | --- | --- | --- |
-| Apple Silicon | `npm run dist:mac:arm64` | `TermLume-0.15.0-macOS-arm64.dmg` / `.zip` |
-| Intel | `npm run dist:mac:x64` | `TermLume-0.15.0-macOS-x64.dmg` / `.zip` |
+| Apple Silicon | `npm run dist:mac:arm64` | `TermLume-0.16.0-macOS-arm64.dmg` / `.zip` |
+| Intel | `npm run dist:mac:x64` | `TermLume-0.16.0-macOS-x64.dmg` / `.zip` |
 
 - **安装与升级**：打开 DMG，将 `TermLume.app` 拖入「应用程序」。更新前正常退出旧版本，再替换应用；个人配置放在独立目录，不随 `.app` 覆盖。内置 .NET 后端，使用者无需另外安装 .NET 或 WebView2。
 - **界面与操作**：保留主机、分组、命令片段、已知主机、日志、中英文切换与 SSH / SFTP 功能；使用 macOS 红黄绿窗口按钮、可缩放窗口、原生文件选择框及独立密码弹窗。可从 Finder 拖入普通文件上传，双栏间拖放上传 / 下载；不支持从远端面板直接拖出到 Finder。
@@ -206,12 +211,12 @@ dotnet run --project TermLume.Windows
 发布框架依赖版。目标设备需要 .NET 11 Desktop Runtime（11.0.1 或更新补丁）和 WebView2 Runtime。
 
 ```powershell
-dotnet publish TermLume.Windows/TermLume.Windows.csproj -c Release -r win-x64 --self-contained false -o "$env:TEMP/TermLume-framework-dependent-v0.15.0"
+dotnet publish TermLume.Windows/TermLume.Windows.csproj -c Release -r win-x64 --self-contained false -o "$env:TEMP/TermLume-framework-dependent-v0.16.0"
 ```
 
 ## Windows 安装包
 
-运行本地 `artifacts/TermLume-0.15.0-win-x64-Setup.exe`，或在正式发布后从 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 下载对应安装包，再双击安装。支持简体中文 / English 安装及卸载界面，默认仅为当前 Windows 用户安装，无需管理员权限；可选桌面快捷方式，也可从开始菜单打开。安装包内置 .NET，目标电脑无需另外安装 .NET Desktop Runtime。缺少 WebView2 Runtime 时，安装器使用带 Microsoft 数字签名的官方引导程序联网安装；离线电脑请提前安装 WebView2 Evergreen Runtime。运行时安装失败会中止应用安装，不继续更新程序文件。不自动启动应用，避免意外创建连接。
+运行本地 `artifacts/TermLume-0.16.0-win-x64-Setup.exe`，或在正式发布后从 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 下载对应安装包，再双击安装。支持简体中文 / English 安装及卸载界面，默认仅为当前 Windows 用户安装，无需管理员权限；可选桌面快捷方式，也可从开始菜单打开。安装包内置 .NET，目标电脑无需另外安装 .NET Desktop Runtime。缺少 WebView2 Runtime 时，安装器使用带 Microsoft 数字签名的官方引导程序联网安装；离线电脑请提前安装 WebView2 Evergreen Runtime。运行时安装失败会中止应用安装，不继续更新程序文件。不自动启动应用，避免意外创建连接。
 
 - **升级 / 重装**：直接运行新安装包，无需手动卸载。安装器按固定产品标识识别当前用户已登记的旧版，先检查运行状态、路径、版本和 WebView2 前置条件，再使用旧版自己的卸载器静默移除程序文件，最后安装新版本。自动卸载始终保留个人数据，旧版卸载失败或卸载器缺失时停止安装；也支持选择新程序目录，旧目录内非安装器创建的文件会保留。主机、分组、设置、信任记录、日志和缓存仍保存在 `%LOCALAPPDATA%\TermLume`，不会覆盖或初始化。阻止降级，包括通过更改安装目录绕过版本检查。只处理当前用户已登记的同一产品，不搜索或删除其他账号、便携副本及下载的旧安装包。新文件安装阶段失败不会自动恢复已卸载的旧版程序，可修复问题后重新运行同版或更新安装包；个人数据继续保留。
 - **先关闭应用**：安装 / 卸载前请保存远端工作并正常退出 TermLume。检测到运行中的实例会要求先关闭，不强制结束 SSH 会话、不自动重启应用。
@@ -307,7 +312,7 @@ node --test tests/*.test.cjs desktop/tests/*.test.cjs
 - 在终端工具栏点击「命令片段」或按 `Ctrl+Shift+S` 打开右侧面板，按名称或命令搜索，在不中断当前会话的情况下新建、编辑、复制和使用片段。快捷键可以在设置中修改；如果旧配置已把该组合分配给其他操作，会保留原绑定并将新操作设为未绑定。
 - 默认「仅填入」只支持单行命令，不发送回车。多行片段可复制后检查，或切换到「确认后执行」；后者必须再次确认目标和命令才会发送命令与回车。取消确认不会发送任何内容。
 - 执行前请确认目标是 shell 提示符，并清空未提交的输入；命令会发往现有交互式终端，不是隔离脚本任务，不保证多行命令逐条成功或依次等待结束。断开的会话、空白及包含控制字符的片段会被拒绝。
-- 片段会同步到工作区，并以明文缓存在本机。共享工作区成员可以查看片段，请勿写入密码、令牌或私钥。
+- 片段会同步到工作区，默认以明文缓存在本机，可在各工作区开启本机加密。共享工作区成员可以查看片段，请勿写入密码、令牌或私钥。
 
 ## 外观与快捷键
 
@@ -389,7 +394,7 @@ node --test tests/*.test.cjs desktop/tests/*.test.cjs
 
 - 「已知主机」按地址、端口及协商的主机密钥算法分别保存信任记录。原有指纹变化时不会自动替换，连接会被阻止；核实服务器确实换钥后，再移除对应旧记录并重新连接确认。移除信任不会中断现有会话。
 - 核验时间记录的是 SSH 握手中的服务器身份核验，不代表用户认证成功。「日志」中的连接成功事件表示交互式终端已就绪。
-- 当前账号日志位于 `%LOCALAPPDATA%\TermLume\accounts\<账号与服务标识>\activity-log.json`，为本地明文，最多保留最近 2,000 条事件，达到上限自动淘汰旧事件；不是终端录屏、命令历史或防篡改审计系统。异常退出可能没有正常退出 / 断开事件。
+- 当前账号日志位于 `%LOCALAPPDATA%\TermLume\accounts\<账号与服务标识>\activity-log.json`，默认保存在本机，可选加密，最多保留最近 2,000 条事件，达到上限自动淘汰旧事件；不是终端录屏、命令历史或防篡改审计系统。异常退出可能没有正常退出 / 断开事件。
 - 日志不收集密码、私钥内容或口令、终端输入 / 输出，也不直接持久化异常原文。记录可能包含主机名称、地址、用户名、指纹、会话 ID 和连接时长；导出及分享前请检查。
 - 导出包含当前筛选条件下的全部匹配事件，不限于当前页，通过系统保存对话框选择 JSON 文件。清空本机日志会删除本机全部记录，不仅是当前筛选结果；云端个人日志可单独清空，服务端审计由后台按 7 天保留期清理。不会删除主机配置或本机信任。
 - 日志文件损坏时显示警告，不静默覆盖原文件；新事件暂存内存。先备份损坏文件，再确认清空以重建。磁盘写入失败也会在日志页提示，不因此阻断 SSH。
@@ -397,8 +402,8 @@ node --test tests/*.test.cjs desktop/tests/*.test.cjs
 ## 数据与安全边界
 
 - 主机、分组、收藏、最近连接、命令片段与偏好设置通过 `TermLume.Api` 保存到独立 PostgreSQL 业务库。身份由 IAM 令牌验证后的 issuer + subject 决定，每个账号拥有独立工作区。请勿在备注或片段中保存秘密。
-- 当前账号的本机缓存、私钥路径与信任记录保存在 Windows 的 `%LOCALAPPDATA%/TermLume/accounts/<账号与服务标识>/` 或 macOS 的 `~/Library/Application Support/TermLume/accounts/<账号与服务标识>/`，为本机明文。原根目录旧数据保留，登录后可确认导入并自动备份。
-- 活动日志在本机为明文，可将脱敏元数据同步到工作区 API；服务端活动日志及操作审计统一保留 7 天。API 启动时及每小时清理过期记录，查询仅返回保留期内的数据；可暂停同步或清空云端个人日志。消息原文、异常详情、完整路径与终端内容不会上传。
+- 当前账号的本机缓存、私钥路径与信任记录保存在 Windows 的 `%LOCALAPPDATA%/TermLume/accounts/<账号与服务标识>/` 或 macOS 的 `~/Library/Application Support/TermLume/accounts/<账号与服务标识>/`，默认以明文保存，可在「设置 → 数据与安全」开启本机加密。原根目录旧数据保留，登录后可确认导入并自动备份。
+- 活动日志在本机默认以明文保存，可将脱敏元数据同步到工作区 API；服务端活动日志及操作审计统一保留 7 天。API 启动时及每小时清理过期记录，查询仅返回保留期内的数据；可暂停同步或清空云端个人日志。消息原文、异常详情、完整路径与终端内容不会上传。
 - SSH 密码或私钥口令仅在用户勾选后写入系统凭据库。私钥文件不会复制，私钥路径不会上传。认证库使用托管字符串，不能承诺密码在内存中被即时清零。
 - RSA 私钥使用 SHA-2 签名认证，不尝试旧的 `ssh-rsa` / SHA-1 签名或 DSA。仅支持这些旧算法的服务器需要先升级服务器配置。
 - 首次信任（TOFU）不是自动验证服务器身份；指纹应由独立可信渠道确认。

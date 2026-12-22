@@ -43,6 +43,7 @@ internal sealed class WindowsWorkspaceHost(Window owner, Action<object> send) : 
     public Task<T?> RequestAsync<T>(string operation, object? payload = null)
     {
         owner.Dispatcher.VerifyAccess();
+        if (owner is MainWindow { WindowLocked: true }) throw new OperationCanceledException("请先解锁工作空间。");
         var request = JsonSerializer.SerializeToElement(payload, WorkspaceStore.JsonOptions);
         try
         {
@@ -56,7 +57,7 @@ internal sealed class WindowsWorkspaceHost(Window owner, Action<object> send) : 
                 "importWorkspace" => PickWorkspaceImport(request),
                 "openBrowser" => OpenBrowser(request),
                 "openRelease" => OpenRelease(request),
-                "copy" => Copy(request.GetProperty("text").GetString()!),
+                "copy" => Copy(request.GetProperty("text").GetString()!, request.GetProperty("clearAfter").GetInt32()),
                 "paste" => Clipboard.ContainsText() ? Clipboard.GetText() : "",
                 "pickKey" => PickKey(),
                 _ => throw new InvalidOperationException("未知原生操作。")
@@ -77,7 +78,12 @@ internal sealed class WindowsWorkspaceHost(Window owner, Action<object> send) : 
         }
     }
 
-    private static bool Copy(string text) { Clipboard.SetText(text); return true; }
+    private ExpiringClipboard? clipboard;
+    private bool Copy(string text, int delay)
+    {
+        (clipboard ??= new ExpiringClipboard(owner)).Set(text, delay);
+        return true;
+    }
 
     private string? PickKey()
     {

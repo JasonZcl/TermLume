@@ -125,11 +125,11 @@ test('PostgreSQL workspace: real persistence, JWT authorization, isolation and c
       const health = await request(null, '/healthz');
       assert.equal(health.status, 200);
       assert.equal(health.data.framework, 'ABP');
-      assert.equal(health.data.version, '0.10.0');
+      assert.equal(health.data.version, '0.11.0');
       const capabilities = await request(alpha, '/v1/workspace/actions', 'POST', { action: 'capabilities', payload: {} });
       assert.equal(capabilities.status, 200);
       assert.equal(capabilities.data.version, health.data.version, 'Service metadata must report the deployed API version');
-      for (const name of ['snippetGroups', 'hostTrash', 'personalSettings']) assert.equal(capabilities.data[name], true);
+      for (const name of ['snippetGroups', 'hostTrash', 'personalSettings', 'splitEditorRoles']) assert.equal(capabilities.data[name], true);
       assert.equal(sql("SELECT count(*) FROM public.termlume_migrations WHERE version='TermLume.Api.Migrations.006_workspace_tools.sql'"), '1');
       for (const route of ['/api/abp/application-configuration', '/api/abp/api-definition', '/api/abp/application-localization', '/api/app/workspace']) {
         assert.equal((await request(null, route)).status, 404, 'Framework infrastructure must not expose extra routes');
@@ -205,7 +205,7 @@ test('PostgreSQL workspace: real persistence, JWT authorization, isolation and c
       assert.equal(sql(`${scope} WITH changed AS (UPDATE termlume.hosts SET name='Hijacked' WHERE workspace_id=${literal(workspaceId)} RETURNING id) SELECT count(*) FROM changed; ROLLBACK;`).split('\n').at(-1), '0');
       sql(`${scope} INSERT INTO termlume.snippets(id,workspace_id,name,command,sort_order) VALUES(gen_random_uuid(),${literal(workspaceId)},'Hijacked','false',0); COMMIT;`, true);
       assert.equal(sql("SELECT rolsuper,rolbypassrls,rolcreatedb,rolcreaterole FROM pg_roles WHERE rolname='termlume_app'"), 'f|f|f|f');
-      assert.equal(sql("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='termlume' AND c.relkind='r' AND c.relrowsecurity"), '18');
+      assert.equal(sql("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='termlume' AND c.relkind='r' AND c.relrowsecurity"), '19');
       assert.equal(sql("SELECT count(*) FROM information_schema.columns WHERE table_schema='termlume' AND column_name <> 'token_hash' AND column_name ~ '(password|secret|private|token|fingerprint)'"), '0');
     });
     await t.test('simultaneous edits detect conflicts without losing a successful update', async () => {
@@ -259,7 +259,21 @@ test('PostgreSQL workspace: real persistence, JWT authorization, isolation and c
       assert.equal((await request(alpha, '/v1/workspace', 'GET', undefined, { 'X-TermLume-Platform': 'unknown' })).status, 400);
       const full = { ...snapshot.workspace, snippets: Array.from({ length: 110 }, (_, index) => ({ id: crypto.randomUUID(), name: 'Large ' + index, command: 'x'.repeat(20000) })) };
       assert.equal((await request(alpha, '/v1/workspace/import', 'POST', { expectedRevision: snapshot.revision, workspace: full })).status, 400);
-      assert.equal((await request(alpha, '/v1/workspace/changes', 'POST', JSON.stringify({ expectedRevision: snapshot.revision, operation: 'saveGroup', payload: { name: 'x'.repeat(3200000) } }))).status, 413);
+      // Kestrel can reject the declared length before fetch has finished sending the body.
+      // Wait for 100 Continue to avoid racing the 413 response with a socket reset on Windows.
+      const oversized = JSON.stringify({ expectedRevision: snapshot.revision, operation: 'saveGroup', payload: { name: 'x'.repeat(3200000) } });
+      const status = await new Promise((resolve, reject) => {
+        const upload = http.request(apiUrl + '/v1/workspace/changes', { method: 'POST', agent: false,
+          signal: AbortSignal.timeout(10000), headers: { Authorization: 'Bearer ' + alpha, 'Content-Type': 'application/json',
+            'Content-Length': Buffer.byteLength(oversized), Expect: '100-continue' } }, response => {
+          response.resume();
+          resolve(response.statusCode);
+        });
+        upload.on('error', reject);
+        upload.once('continue', () => upload.end(oversized));
+        upload.flushHeaders();
+      });
+      assert.equal(status, 413);
       assert.equal((await request(alpha)).data.revision, snapshot.revision);
     });
     await t.test('imports merge data and preserve existing records', async () => {
@@ -320,6 +334,81 @@ test('PostgreSQL workspace: real persistence, JWT authorization, isolation and c
       current = (await request(beta, '/v1/workspace', 'GET', undefined, { 'X-TermLume-Workspace': team })).data;
       assert.equal((await request(beta, '/v1/workspace/changes', 'POST', { expectedRevision: current.revision, operation: 'saveSnippet', payload: { name: 'Team command', command: 'uptime' } }, { 'X-TermLume-Workspace': team })).status, 200);
       assert.equal((await action(beta, 'workspace.invite', { role: 'viewer' }, team)).status, 403);
+    });
+    await t.test('scoped editors can only change their own asset category, including after role changes', async () => {
+      const owner = issue('roles-owner'), hosts = issue('roles-hosts'), snippets = issue('roles-snippets');
+      const id = (await action(owner, 'workspace.create', { name: 'Scoped editing' })).data.id;
+      const headers = { 'X-TermLume-Workspace': id };
+      const read = async token => (await request(token, '/v1/workspace', 'GET', undefined, headers)).data;
+      const admin = (token, name, payload = {}) => action(token, name, payload, id);
+      for (const [token, role] of [[hosts, 'hostEditor'], [snippets, 'snippetEditor']]) {
+        const invite = await admin(owner, 'workspace.invite', { role });
+        assert.equal(invite.status, 200);
+        const joined = await action(token, 'workspace.join', { code: invite.data.code });
+        assert.equal(joined.data.role, role);
+        const current = await read(token);
+        assert.equal(current.context.canWrite, false, 'full workspace import and restore require a full editor');
+        assert.equal(current.context.canManage, false);
+        assert.equal(current.context.canEditHosts, role === 'hostEditor');
+        assert.equal(current.context.canEditSnippets, role === 'snippetEditor');
+        assert.equal((await admin(token, 'workspace.invite', { role: 'editor' })).status, 403);
+        assert.equal((await request(token, '/v1/workspace/import', 'POST',
+          { expectedRevision: current.revision, workspace: current.workspace }, headers)).status, 403);
+      }
+      let revision = 0;
+      const write = async (token, operation, payload, expected = 200, operationId) => {
+        const reply = await request(token, '/v1/workspace/changes', 'POST',
+          { operation, expectedRevision: revision, payload, operationId }, headers);
+        assert.equal(reply.status, expected, operation);
+        if (expected === 200) assert.equal(reply.data.revision, ++revision);
+        return reply.data?.workspace;
+      };
+      const host = { name: 'Staging', address: 'staging.test', group: 'Lab' };
+      const cmd = { name: 'Health', command: 'uptime', group: 'Checks' };
+      await write(hosts, 'saveGroup', { name: 'Lab' });
+      const hostId = (await write(hosts, 'saveHost', host)).hosts[0].id;
+      const opId = crypto.randomUUID().replaceAll('-', '');
+      const snippetId = (await write(snippets, 'saveSnippet', cmd, 200, opId)).snippets[0].id;
+      await write(snippets, 'saveHost', host, 403);
+      await write(snippets, 'saveGroup', { name: 'Other' }, 403);
+      await write(snippets, 'deleteHost', { id: hostId }, 403);
+      await write(hosts, 'saveSnippet', cmd, 403);
+      await write(hosts, 'deleteSnippet', { id: snippetId }, 403);
+      await write(snippets, 'favorite', { id: hostId });
+      for (const token of [hosts, snippets]) {
+        assert.equal((await admin(token, 'workspace.historyItem', { revision: 0 })).status, 200);
+        assert.equal((await admin(token, 'workspace.restore', { revision: 0, expectedRevision: revision })).status, 403);
+      }
+      // Changing either category must not re-save a table protected by the other RLS policy.
+      const scope = (sub, fixture = '') => `BEGIN; ${fixture} SET LOCAL ROLE termlume_app; SELECT set_config('termlume.issuer',${literal(issuer)},true),set_config('termlume.subject',${literal(sub)},true);`;
+      for (const [sub, table] of [['roles-hosts', 'snippets'], ['roles-snippets', 'hosts'], ['roles-snippets', 'host_groups']])
+        assert.equal(sql(`${scope(sub)} WITH removed AS (DELETE FROM termlume.${table} WHERE workspace_id=${literal(id)} RETURNING id) SELECT count(*) FROM removed; ROLLBACK;`).split('\n').at(-1), '0');
+      const history = 'termlume.workspace_history', teamWhere = `workspace_id=${literal(id)}`;
+      assert.equal(sql(`${scope('roles-hosts')} WITH changed AS (UPDATE ${history} SET operation='replaced' WHERE ${teamWhere} RETURNING revision)
+        SELECT count(*) FROM changed; ROLLBACK;`).split('\n').at(-1), '0', 'existing snapshots cannot be edited');
+      sql(`${scope('roles-snippets')} INSERT INTO ${history}(workspace_id,revision,actor_name,operation,snapshot)
+        VALUES(${literal(id)},999,'fixture','future','{}'); ROLLBACK;`, true);
+      // Seed extra revisions only inside this isolated transaction. RLS must preserve the newest 50 even for a broad DELETE.
+      const fixture = `INSERT INTO ${history}(workspace_id,revision,actor_name,operation,snapshot)
+        SELECT ${literal(id)},n,'fixture','snapshot','{}'::jsonb FROM generate_series(100,154) n;`;
+      const rotation = sql(`${scope('roles-snippets', fixture)}
+        DELETE FROM ${history} WHERE ${teamWhere};
+        SELECT count(*),min(revision),max(revision) FROM ${history} WHERE ${teamWhere}; ROLLBACK;`);
+      assert.equal(rotation.split('\n').at(-1), '50|105|154', 'retention keeps exactly the 50 most recent snapshots');
+      await write(hosts, 'deleteHost', { id: hostId });
+      assert.equal((await admin(snippets, 'hostTrash.list')).status, 403);
+      assert.equal((await admin(snippets, 'hostTrash.restore', { id: hostId, expectedRevision: revision })).status, 403);
+      assert.equal(sql(`${scope('roles-snippets')} SELECT count(*) FROM termlume.host_trash WHERE workspace_id=${literal(id)}; ROLLBACK;`).split('\n').at(-1), '0');
+      assert.equal((await admin(hosts, 'hostTrash.list')).data[0].id, hostId);
+      assert.equal((await admin(hosts, 'hostTrash.restore', { id: hostId, expectedRevision: revision })).data.revision, ++revision);
+      const member = (await admin(owner, 'workspace.members')).data.find(x => x.role === 'snippetEditor');
+      assert.equal((await admin(owner, 'workspace.memberRole', { id: member.id, role: 'hostEditor' })).status, 200);
+      await write(snippets, 'saveSnippet', cmd, 403, opId);
+      await write(snippets, 'deleteSnippet', { id: snippetId }, 403);
+      assert.equal((await write(snippets, 'saveGroup', { name: 'After change' })).snippets[0].id, snippetId);
+      assert.equal((await admin(owner, 'workspace.memberRole', { id: member.id, role: 'snippetEditor' })).status, 200);
+      assert.equal((await write(snippets, 'deleteSnippet', { id: snippetId })).hosts[0].name, host.name);
+      assert.equal((await admin(owner, 'workspace.delete')).status, 200);
     });
     await t.test('personal settings are private, do not advance shared revisions and reject stale or malformed writes', async () => {
       const initial = (await request(alpha)).data;
@@ -497,6 +586,32 @@ test('PostgreSQL workspace: real persistence, JWT authorization, isolation and c
       assert.equal((await action(alpha, 'trust.remove', { endpoint: entry.endpoint }, team)).status, 200);
       assert.deepEqual((await action(alpha, 'trust.list', {}, team)).data, []);
     });
+    await t.test('account closure binds the ticket to the account, grant and device and preserves shared data', async () => {
+      const owner = issue('close-owner'), member = issue('close-member'), other = issue('close-member');
+      const headers = () => ({ 'X-TermLume-Device': crypto.randomUUID().replaceAll('-', '') });
+      const first = headers(), second = headers();
+      const close = (token, payload, device = first) => action(token, 'account.delete', payload, null, device);
+      const prepare = token => action(token, 'account.prepareDelete', {}, null, first);
+      const shared = (await action(owner, 'workspace.create', { name: 'Keep this shared workspace' })).data.id;
+      assert.equal((await prepare(owner)).status, 400);
+      const { code } = (await action(owner, 'workspace.invite', { role: 'viewer' }, shared)).data;
+      assert.equal((await action(member, 'workspace.join', { code })).status, 200);
+      assert.equal((await action(member, 'account.prepareDelete')).status, 400);
+      const { ticket } = (await prepare(member)).data;
+      assert.match(ticket, /^[A-F0-9]{64}$/);
+      const payload = { ticket, confirmation: 'DELETE ' + ticket.slice(0, 6) };
+      assert.equal((await action(other, 'device.list', {}, null, second)).status, 200);
+      assert.equal((await close(other, payload, second)).status, 400);
+      assert.equal((await close(issue('close-outsider'), payload)).status, 400);
+      assert.equal((await close(member, { ...payload, userId: 'close-owner' })).status, 400);
+      assert.equal((await close(member, { ...payload, confirmation: 'DELETE' })).status, 400);
+      assert.equal((await close(member, payload)).status, 200);
+      assert.equal((await close(member, payload)).status, 401);
+      assert.equal((await request(other)).status, 401);
+      assert.equal((await action(owner, 'workspace.members', {}, shared)).data.length, 1);
+      assert.notEqual((await action(issue('close-invite'), 'workspace.join', { code })).status, 200);
+      assert.equal((await request(issue('close-member'))).status, 200);
+    });
     await t.test('device revocation binds grants and privacy sanitization removes client secrets from uploaded activity', async () => {
       const device = crypto.randomUUID().replaceAll('-', ''); const otherDevice = crypto.randomUUID().replaceAll('-', ''); const deviceToken = issue('device-user');
       const headers = { 'X-TermLume-Device': device, 'X-TermLume-Version': '0.8.0' };
@@ -623,7 +738,12 @@ test('PostgreSQL workspace: real persistence, JWT authorization, isolation and c
   } finally {
     try { await stopApi(); }
     finally {
-      try { sql(`DELETE FROM termlume.app_users WHERE issuer=${literal(issuer)};`); }
+      try {
+        sql(`BEGIN;
+          DELETE FROM termlume.workspaces WHERE owner_id IN (SELECT id FROM termlume.app_users WHERE issuer=${literal(issuer)});
+          DELETE FROM termlume.app_users WHERE issuer=${literal(issuer)};
+          COMMIT;`);
+      }
       finally {
         await close(issuerServer);
         fs.rmSync(root, { recursive: true, force: true });

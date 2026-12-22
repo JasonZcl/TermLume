@@ -34,7 +34,7 @@ public sealed partial class WorkspaceController
     {
         try
         {
-            using var stream = File.OpenRead(RoutesFile);
+            using var stream = LocalDataProtection.OpenRead(RoutesFile);
             if (stream.Length > 8 * 1024 * 1024) throw new InvalidDataException(RoutesUnreadable);
             var routes = JsonSerializer.Deserialize<Dictionary<string, Route>>(stream, WorkspaceStore.JsonOptions);
             if (routes is null || routes.Any(pair => pair.Value?.Target?.Id != pair.Key ||
@@ -122,13 +122,7 @@ public sealed partial class WorkspaceController
         var data = JsonSerializer.SerializeToUtf8Bytes(routes, WorkspaceStore.JsonOptions);
         if (data.Length > 8 * 1024 * 1024) throw new InvalidDataException("连接方式文件过大。");
         var file = RoutesFile;
-        var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            File.WriteAllBytes(temp, data);
-            File.Move(temp, file, true);
-        }
-        finally { File.Delete(temp); }
+        LocalDataProtection.Write(file, data);
     }
 
     private async Task<object> ConnectViaRouteAsync(HostProfile target, JsonElement payload, long generation, string id,

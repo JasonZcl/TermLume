@@ -43,6 +43,9 @@ public sealed partial class WorkspaceRepository
                 "INSERT INTO termlume.app_users(id,issuer,subject,display_name) VALUES($1,$2,$3,$4) ON CONFLICT(issuer,subject) DO UPDATE SET display_name=EXCLUDED.display_name RETURNING id",
                 token, Guid.NewGuid(), identity.Issuer, identity.Subject, identity.DisplayName))!;
             var session = new Session(connection, transaction, userId, identity);
+            // 在账户行锁之后检查，避免并发注销时旧授权重建个人工作区。拒绝时整个事务回滚。
+            if ((bool)(await session.Get("SELECT termlume.grant_erased($1)", token, identity.GrantId))!)
+                throw new WorkspaceAccessException();
             await session.Run("INSERT INTO termlume.workspaces(id,owner_id) VALUES($1,$2) ON CONFLICT(owner_id) WHERE kind='personal' DO NOTHING", token, Guid.NewGuid(), userId);
             await session.Run("INSERT INTO termlume.workspace_members(workspace_id,user_id,role,display_name) SELECT id,$1,'owner',$2 FROM termlume.workspaces WHERE owner_id=$1 AND kind='personal' ON CONFLICT(workspace_id,user_id) DO UPDATE SET display_name=EXCLUDED.display_name", token, userId, identity.DisplayName);
             if (!string.IsNullOrEmpty(identity.GrantId) && (bool)(await session.Get("SELECT EXISTS(SELECT FROM termlume.device_grants WHERE user_id=$1 AND grant_id=$2 AND revoked)", token, userId, identity.GrantId))!)
@@ -54,9 +57,13 @@ public sealed partial class WorkspaceRepository
                 if ((long)(await session.Get("SELECT count(*) FROM termlume.devices WHERE user_id=$1 AND active AND id<>$2", token, userId, device))! >= 30)
                     throw new InvalidDataException("最多允许 30 台设备，请先移除不再使用的设备。");
                 await session.Run("""
-                    INSERT INTO termlume.devices(user_id,id,name,platform,version) VALUES($1,$2,$3,$4,$5)
-                    ON CONFLICT(user_id,id) DO UPDATE SET last_seen=now(),version=EXCLUDED.version,active=true
-                    """, token, userId, device, (platform == "macos" ? "macOS" : "Windows") + " · " + device.ToString("N")[..6], platform, identity.Version);
+                    INSERT INTO termlume.devices AS d(user_id,id,name,platform,version,login_event,login_at)
+                    VALUES($1,$2,$3,$4,$5,$6,clock_timestamp())
+                    ON CONFLICT(user_id,id) DO UPDATE SET last_seen=now(),version=EXCLUDED.version,active=true,
+                      login_event=CASE WHEN NOT d.active OR d.platform<>EXCLUDED.platform THEN EXCLUDED.login_event ELSE d.login_event END,
+                      login_at=CASE WHEN NOT d.active OR d.platform<>EXCLUDED.platform THEN EXCLUDED.login_at ELSE d.login_at END,
+                      reauthorized=d.reauthorized OR NOT d.active OR d.platform<>EXCLUDED.platform,platform=EXCLUDED.platform
+                    """, token, userId, device, (platform == "macos" ? "macOS" : "Windows") + " · " + device.ToString("N")[..6], platform, identity.Version, Guid.NewGuid());
                 await session.Run("INSERT INTO termlume.device_grants(user_id,device_id,grant_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", token, userId, device, identity.GrantId);
             }
             if (requireWorkspace)
@@ -86,7 +93,12 @@ public sealed partial class WorkspaceRepository
         session.Context = await Describe(session, id, token);
     }
 
-    private static void RequireWrite(Session session) { if (!session.Context.CanWrite) throw new WorkspacePermissionException("此工作区为只读，你可以连接主机和调整自己的收藏与偏好。"); }
+    private static void RequireWrite(Session session, string? operation)
+    {
+        if (session.Context.CanApply(operation)) return;
+        if (session.Context.Role == "viewer") throw new WorkspacePermissionException("此工作区为只读，你可以连接主机和调整自己的收藏与偏好。");
+        throw new WorkspacePermissionException();
+    }
     private static void RequireManage(Session session) { if (!session.Context.CanManage) throw new WorkspacePermissionException("只有工作区所有者或管理员可以执行此操作。"); }
     private static string Text(string value, int maximum)
     {

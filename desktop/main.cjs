@@ -5,6 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
 const { Backend } = require('./backend.cjs');
+const timedClipboard = require('./clipboard.cjs').expiringClipboard(clipboard);
 const { pageUrl, credentialUrl, trustedFrame, validateRequest, resourcePath, authorizationUrl, releaseUrl, DesktopError, failureReply } = require('./security.cjs');
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'termlume', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
@@ -170,7 +171,7 @@ async function hostRequest(operation, payload = {}) {
   switch (operation) {
     case 'openBrowser': await shell.openExternal(authorizationUrl(payload.url)); return true;
     case 'openRelease': await shell.openExternal(releaseUrl(payload.tag)); return true;
-    case 'copy': clipboard.writeText(payload.text); return true;
+    case 'copy': return timedClipboard.copy(payload.text, payload.clearAfter);
     case 'paste': return clipboard.readText();
     case 'pickKey': return enqueuePrompt(async () => {
       const selected = await dialog.showOpenDialog(mainWindow, { title: text('选择 SSH 私钥', 'Select an SSH private key'), properties: ['openFile', 'showHiddenFiles'] });
@@ -264,6 +265,7 @@ else {
   process.once('uncaughtException', () => fatalError(text('TermLume 遇到意外错误，请重新打开应用。', 'TermLume encountered an unexpected error. Please restart the app.')));
   app.on('second-instance', () => { if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); } });
   app.on('activate', () => { if (mainWindow && !mainWindow.isDestroyed()) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); } });
+  app.on('will-quit', timedClipboard.clear);
   app.on('before-quit', event => { if (!closed && mainWindow) { event.preventDefault(); void requestClose(); } });
   app.on('window-all-closed', () => { if (closed) app.quit(); });
   app.whenReady().then(async () => {

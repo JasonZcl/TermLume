@@ -20,7 +20,8 @@ public sealed class ActivityLogStore
         try
         {
             if (!File.Exists(filePath)) return;
-            var loaded = JsonSerializer.Deserialize<List<ActivityLogEntry>>(File.ReadAllText(filePath), WorkspaceStore.JsonOptions)
+            using var input = LocalDataProtection.OpenRead(filePath);
+            var loaded = JsonSerializer.Deserialize<List<ActivityLogEntry>>(input, WorkspaceStore.JsonOptions)
                 ?? throw new InvalidDataException();
             if (loaded.Any(entry => entry is null || string.IsNullOrWhiteSpace(entry.Id) || entry.Message is null || entry.Event is null || entry.Details is null || entry.Level is not ("info" or "warning" or "error") || entry.Category is not ("connection" or "security" or "application")))
                 throw new InvalidDataException();
@@ -79,8 +80,6 @@ public sealed class ActivityLogStore
     private void Save(List<ActivityLogEntry> value)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
-        var temporaryPath = filePath + ".tmp";
-        File.WriteAllText(temporaryPath, JsonSerializer.Serialize(value, WorkspaceStore.JsonOptions));
-        File.Move(temporaryPath, filePath, true);
+        LocalDataProtection.Write(filePath, JsonSerializer.SerializeToUtf8Bytes(value, WorkspaceStore.JsonOptions));
     }
 }

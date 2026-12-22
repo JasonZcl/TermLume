@@ -31,7 +31,10 @@ await AuthenticationBoundaryTests.RunAsync(Path.Combine(root, "boundaries"), Che
 await WorkspaceSynchronizationTests.RunAsync(Path.Combine(root, "workspace-sync"), Check);
 await CollaborationTests.RunAsync(Path.Combine(root, "workspace-sync"), Check);
 ConnectionTests.Run(root, Check);
+LocalSecurityTests.Run(root, Check);
+AccountDataCleanupTests.Run(root, Check);
 ForwardingTests.Run(Check);
+WindowLockTests.Run(Path.Combine(root, "window-lock"), Check);
 MessageTests.Run(Path.Combine(root, "messages"), Check);
 await UpdateTests.RunAsync(Path.Combine(root, "updates"), Check);
 using var fixture = Process.Start(new ProcessStartInfo("node")
@@ -83,7 +86,7 @@ try
         await controller.HandleAsync(JsonSerializer.SerializeToElement(new { id, op = operation, payload = payload ?? new { } }, WorkspaceStore.JsonOptions)).WaitAsync(TimeSpan.FromSeconds(25));
         return host.Messages.Last(message => message.GetProperty("type").GetString() == "reply" && message.GetProperty("id").GetString() == id);
     }
-    foreach (var operation in new[] { "workspace", "saveHost", "saveGroup", "connect", "sftpDefaultLocal", "sftpDropUpload", "logs", "exportLogs", "preferences", "connectionSettings", "connectionRoute", "terminalLayout", "monitor", "agentKeys", "sshCredentials", "sftpPause", "sftpCheckpoints", "sftpForgetCheckpoint", "sftpResume", "sftpDiscard", "sftpPlaces", "profileSync", "forwardTemplates", "workspaceConflicts", "sftpEditor", "forwarding", "updates", "copy", "paste", "pickKey" })
+    foreach (var operation in new[] { "workspace", "saveHost", "saveGroup", "connect", "sftpDefaultLocal", "sftpDropUpload", "logs", "exportLogs", "preferences", "connectionSettings", "connectionRoute", "terminalLayout", "monitor", "agentKeys", "localSecurity", "sshCredentials", "sftpPause", "sftpCheckpoints", "sftpForgetCheckpoint", "sftpResume", "sftpDiscard", "sftpPlaces", "profileSync", "forwardTemplates", "workspaceConflicts", "sftpEditor", "forwarding", "updates", "copy", "paste", "pickKey" })
     {
         var denied = await Call(operation);
         Check(!denied.GetProperty("ok").GetBoolean() && denied.GetProperty("errorCode").GetString() == "authentication_required", "Backend denies unauthenticated " + operation);

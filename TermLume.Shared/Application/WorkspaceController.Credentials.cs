@@ -8,13 +8,20 @@ namespace TermLume.Shared.Application;
 
 public sealed partial class WorkspaceController
 {
+    private long credentialGeneration;
+
     private object ManageCredentials(JsonElement payload)
     {
         var credentials = new SshCredentialStore(store.DirectoryPath);
         switch (payload.GetProperty("action").GetString())
         {
             case "list": break;
+            case "forgetAll" when payload.TryGetProperty("confirmed", out var consent) && consent.ValueKind == JsonValueKind.True:
+                credentialGeneration++;
+                credentials.ForgetAll();
+                break;
             case "forget" when payload.TryGetProperty("hostId", out var id) && id.GetString() is { Length: > 0 } hostId:
+                credentialGeneration++;
                 credentials.Forget(hostId);
                 break;
             default: throw new InvalidDataException("凭据请求无效。");
@@ -50,6 +57,7 @@ public sealed partial class WorkspaceController
         Action validate, CancellationToken cancellation, Func<SshLogin, Task<object>> connect, bool isJump = false)
     {
         var credentials = new SshCredentialStore(store.DirectoryPath);
+        var initialGeneration = credentialGeneration;
         var mode = route?.Authentication ?? "default";
         var agent = mode is "agent" or "agentInteractive";
         var manual = mode is "default" or "keyInteractive";
@@ -124,7 +132,7 @@ public sealed partial class WorkspaceController
                 if (agent) login.AgentKey = await SshAgent.OpenKeyAsync(route!.AgentFingerprint!, cancellation);
                 validate();
                 var result = await connect(login);
-                if (canRemember && remember && !useSaved && secret.Length > 0)
+                if (canRemember && remember && !useSaved && secret.Length > 0 && initialGeneration == credentialGeneration)
                 {
                     // 已建连后保存失败不应触发重复连接，也不能跨账号写入凭据。
                     try

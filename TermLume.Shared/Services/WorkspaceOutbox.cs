@@ -14,8 +14,9 @@ public sealed class WorkspaceOutbox
     public static WorkspaceOutbox Load(string directory, WorkspaceSnapshot fallback)
     {
         var path = Path.Combine(directory, "pending-changes.json");
-        var result = File.Exists(path)
-            ? JsonSerializer.Deserialize<WorkspaceOutbox>(File.ReadAllText(path), WorkspaceStore.JsonOptions) ?? throw new InvalidDataException("待同步队列损坏，请先备份文件后修复。")
+        using var input = File.Exists(path) ? LocalDataProtection.OpenRead(path) : null;
+        var result = input is not null
+            ? JsonSerializer.Deserialize<WorkspaceOutbox>(input, WorkspaceStore.JsonOptions) ?? throw new InvalidDataException("待同步队列损坏，请先备份文件后修复。")
             : new WorkspaceOutbox { Confirmed = fallback };
         if (result.Pending is null || result.LocalKeys is null || result.Confirmed is null || result.Pending.Count > 200 || result.LocalKeys.Count > 1000 || result.Confirmed.Revision < 0)
             throw new InvalidDataException("待同步队列无效，请先备份文件后修复。");
@@ -35,8 +36,7 @@ public sealed class WorkspaceOutbox
         var bytes = JsonSerializer.SerializeToUtf8Bytes(this, WorkspaceStore.JsonOptions);
         if (bytes.Length > 4 * 1024 * 1024) throw new InvalidDataException("待同步队列超过 4 MiB，请先同步。");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllBytes(path + ".tmp", bytes);
-        File.Move(path + ".tmp", path, true);
+        LocalDataProtection.Write(path, bytes);
     }
 }
 

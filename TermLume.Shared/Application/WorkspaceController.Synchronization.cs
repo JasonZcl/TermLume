@@ -50,7 +50,7 @@ public sealed partial class WorkspaceController
                 if (selected is not null && !Guid.TryParseExact(selected, "N", out _)) throw new InvalidDataException("工作区选择记录无效。");
                 admin.SelectedWorkspaceId = selected;
             }
-            var directory = admin?.SelectedWorkspaceId is { } selectedId ? Path.Combine(AccountDirectory, "workspaces", selectedId) : AccountDirectory;
+            var directory = admin?.SelectedWorkspaceId is { } selectedId ? Path.Combine(AccountDirectory, "workspaces", selectedId) : PersonalDirectory();
             var scopedStore = new WorkspaceStore(directory);
             var local = scopedStore.Load();
             var nextOutbox = WorkspaceOutbox.Load(directory, new WorkspaceSnapshot(0, WorkspaceChanges.Portable(local)));
@@ -63,15 +63,24 @@ public sealed partial class WorkspaceController
                 admin.SelectedWorkspaceId = null;
                 Directory.CreateDirectory(AccountDirectory);
                 File.WriteAllText(SelectionPath, "null");
-                scopedStore = new WorkspaceStore(AccountDirectory);
+                scopedStore = new WorkspaceStore(PersonalDirectory());
                 local = scopedStore.Load();
-                nextOutbox = WorkspaceOutbox.Load(AccountDirectory, new WorkspaceSnapshot(0, WorkspaceChanges.Portable(local)));
+                nextOutbox = WorkspaceOutbox.Load(scopedStore.DirectoryPath, new WorkspaceSnapshot(0, WorkspaceChanges.Portable(local)));
                 snapshot = await synchronization.ReadAsync(accountCancellation.Token);
                 host.Send(new { type = "workspaceAccessLost" });
             }
             catch (IOException error) when (error is not (WorkspaceAccessException or WorkspaceConflictException or WorkspacePermissionException) && File.Exists(Path.Combine(scopedStore.DirectoryPath, "workspace.json")))
             { RequireAuthenticationGeneration(generation); synchronizationError = UserMessages.From(error, "workspaceSync"); }
             RequireAuthenticationGeneration(generation);
+            personalWorkspaceChanged = false;
+            if (snapshot?.Context is { Kind: "personal" } current &&
+                nextOutbox.Confirmed.Context is { } previous && current.Id != previous.Id)
+            {
+                scopedStore = NewPersonalStore(current.Id, scopedStore.DirectoryPath);
+                local = scopedStore.Load();
+                nextOutbox = WorkspaceOutbox.Load(scopedStore.DirectoryPath, snapshot);
+                personalWorkspaceChanged = true;
+            }
             store = scopedStore;
             connectionSettings = ConnectionSettings.Load(File.Exists(Path.Combine(store.DirectoryPath, ConnectionSettings.FileName))
                 ? store.DirectoryPath : dataDirectory);
@@ -258,7 +267,7 @@ public sealed partial class WorkspaceController
         try
         {
             RequireAuthenticationGeneration(generation);
-            if (workspaceContext is { CanWrite: false } && operation is not ("favorite" or "connected" or "preferences")) throw new WorkspacePermissionException();
+            if (workspaceContext?.CanApply(operation) == false) throw new WorkspacePermissionException();
             if (outbox!.Conflict) throw new WorkspaceConflictException();
             var portable = JsonNode.Parse(payload.GetRawText())!.AsObject();
             if (operation == "favorite")
@@ -335,7 +344,7 @@ public sealed partial class WorkspaceController
         routes = VisibleRoutes(),
         activitySyncEnabled = synchronization.Enabled && loadedAccount is not null && ActivitySynchronizationEnabled,
         context = workspaceContext, pending = outbox?.Pending.Count ?? 0, conflict = outbox?.Conflict ?? false,
-        error = synchronizationError, legacyImportAvailable = LegacyImportAvailable,
+        error = synchronizationError, legacyImportAvailable = LegacyImportAvailable, personalWorkspaceChanged,
         dataDirectory = loadedAccount is null ? null : store.DirectoryPath
     };
 

@@ -47,11 +47,21 @@ function bindSavedCredentials() {
   const active = () => ready && list.isConnected && authenticationGeneration === generation;
   async function update(action, hostId) {
     try {
-      const entries = await request('sshCredentials', {action, hostId});
+      const entries = await request('sshCredentials', action === 'forgetAll' ? { action, confirmed: true } : {action, hostId});
       if (!active()) return;
       list.innerHTML = entries.map((entry, index) => settingRow(entry.name,
         t(entry.key ? '私钥口令' : '密码'), ui`<button type="button" class="secondary-button" data-forget="${index}">移除</button>`
       )).join('') || ui`<div class="preference-row"><div class="preference-label">尚未保存 SSH 凭据</div></div>`;
+      if (entries.length) {
+        list.insertAdjacentHTML('beforeend', ui`<div class="preference-link-row"><span>当前工作区</span><button type="button" class="danger-button" data-forget-all>清除全部 SSH 凭据</button></div>`);
+        list.querySelector('[data-forget-all]').addEventListener('click', async event => {
+          const button = event.currentTarget;
+          if (!await confirmAction(t('清除全部 SSH 凭据？'), t('仅删除当前工作区在此设备保存的 SSH 密码和私钥口令。已建立的连接和私钥文件不受影响。')) || !active()) return;
+          button.disabled = true;
+          await update('forgetAll');
+          button.disabled = false;
+        });
+      }
       list.querySelectorAll('[data-forget]').forEach(button => button.addEventListener('click', async () => {
         const entry = entries[Number(button.dataset.forget)];
         if (!await confirmAction(t('移除本机凭据？'), t('将从系统凭据库移除“{0}”的凭据。已建立的连接不受影响。', entry.name)) || !active()) return;

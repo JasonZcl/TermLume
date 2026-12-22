@@ -1,6 +1,6 @@
 {
   "name": "termlume-desktop",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "private": true,
   "description": "TermLume SSH and SFTP desktop workspace",
   "author": "TermLume contributors",
@@ -17,9 +17,13 @@
   },
   "devDependencies": {
     "electron": "45.6.2",
-    "electron-builder": "26.18.1"
+    "electron-builder": "26.18.1",
+    "plist": "file:./scripts/plist-compat",
+    "plist-secure": "npm:plist@5.0.1"
   },
   "overrides": {
+    "semver@^7": "7.8.6",
+    "plist": "$plist",
     "@electron/asar": "4.3.4",
     "@electron/universal": "3.0.6",
     "minimatch@>=7.0.0 <11.0.12": "11.0.12",

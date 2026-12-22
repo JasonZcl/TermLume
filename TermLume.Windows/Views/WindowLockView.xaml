@@ -1,0 +1,78 @@
+<UserControl x:Class="TermLume.Windows.Views.WindowLockView" x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:TermLume.Windows.Views"
+             Background="#1D1D2C" Foreground="#F3F3FB" FontFamily="Segoe UI, Microsoft YaHei UI">
+    <UserControl.Resources>
+        <Style TargetType="PasswordBox">
+            <Setter Property="MaxLength" Value="128"/>
+            <Setter Property="FontSize" Value="16"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Background" Value="#21212F"/>
+            <Setter Property="BorderBrush" Value="#504F68"/>
+            <Setter Property="Padding" Value="10,8"/>
+            <Setter Property="Margin" Value="0,8,0,12"/>
+        </Style>
+        <Style TargetType="Button">
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Background" Value="#38384F"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Padding" Value="16,10"/>
+            <Setter Property="Margin" Value="0,8,0,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}" BorderThickness="1" BorderBrush="Transparent">
+                            <ContentPresenter HorizontalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="White"/></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Opacity" Value="0.85"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value="0.5"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <Border Width="466" VerticalAlignment="Center" HorizontalAlignment="Center" CornerRadius="16"
+                Margin="18" Padding="32,24" Background="#29293B" BorderBrush="#464660" BorderThickness="1">
+            <StackPanel>
+                <StackPanel Orientation="Horizontal">
+                    <Path Width="17" Height="20" Stretch="Uniform" Stroke="#C0BCFF" StrokeThickness="1.7"
+                          Data="M6,10 V7 A6,6 0 0 1 18,7 V10 M4,10 H20 V23 H4 Z M12,15 V18"/>
+                    <TextBlock Text="TermLume" Margin="10,0" FontSize="16" FontWeight="SemiBold"/>
+                </StackPanel>
+                <TextBlock x:Name="Heading" Margin="0,16,0,8" FontSize="22" FontWeight="SemiBold"/>
+                <TextBlock x:Name="Help" TextWrapping="Wrap" Foreground="#C4C4D7" LineHeight="19" Margin="0,0,0,12"/>
+                <StackPanel x:Name="VerifyPanel">
+                    <Label Target="{Binding ElementName=Password}" Foreground="#E3E1FF" Padding="0" Content="{local:Translate '应用密码或恢复码'}"/>
+                    <PasswordBox x:Name="Password"/>
+                    <Button x:Name="VerifyButton" Background="#6762B8" IsDefault="True" Content="{local:Translate '解锁'}"/>
+                    <Button x:Name="HelloButton" Content="{local:Translate '使用 Windows Hello 验证'}"/>
+                </StackPanel>
+                <StackPanel x:Name="SetupPanel" Visibility="Collapsed">
+                    <DockPanel LastChildFill="False">
+                        <Label DockPanel.Dock="Left" Target="{Binding ElementName=TimeoutBox}" Foreground="#E3E1FF" Padding="0" VerticalAlignment="Center" Content="{local:Translate '自动锁定'}"/>
+                        <ComboBox x:Name="TimeoutBox" DockPanel.Dock="Right" Padding="7,4" MinWidth="130"/>
+                    </DockPanel>
+                    <CheckBox x:Name="UseHello" IsEnabled="False" Margin="0,14,0,4" Foreground="White" Content="{local:Translate '同时允许 Windows Hello 解锁'}"/>
+                    <TextBlock x:Name="HelloInfo" Foreground="#C4C4D7" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                    <Label Target="{Binding ElementName=NewPassword}" Foreground="#E3E1FF" Padding="0" Content="{local:Translate '新应用密码（8 至 128 个字符）'}"/>
+                    <PasswordBox x:Name="NewPassword"/>
+                    <Label Target="{Binding ElementName=ConfirmPassword}" Foreground="#E3E1FF" Padding="0" Content="{local:Translate '重复新密码'}"/>
+                    <PasswordBox x:Name="ConfirmPassword"/>
+                    <TextBlock Text="{local:Translate '恢复码只在这里显示一次。请将它保存在安全的地方。'}" Foreground="#E3E1FF" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="Recovery" Foreground="#C2E6D6" FontFamily="Consolas" FontSize="16" Margin="0,6,0,10"/>
+                    <CheckBox x:Name="SavedCode" Foreground="White" Content="{local:Translate '我已保存恢复码'}"/>
+                    <Button x:Name="SaveButton" Background="#6762B8" Content="{local:Translate '保存本机锁定设置'}"/>
+                    <Button x:Name="DisableButton" Foreground="#FFBBB9" Content="{local:Translate '关闭本机锁定'}"/>
+                </StackPanel>
+                <TextBlock x:Name="Error" Foreground="#FFBBB9" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,8,0,0"/>
+                <Button x:Name="BackButton" Background="Transparent"/>
+            </StackPanel>
+        </Border>
+    </ScrollViewer>
+</UserControl>

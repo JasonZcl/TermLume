@@ -527,6 +527,11 @@ app.on('browser-window-created', (_event, window) => {
 
       assert.equal(await window.webContents.executeJavaScript("JSON.stringify(workspace.hosts)"), '[]');
       await window.webContents.executeJavaScript("showView('settings'); settingsSection = 'privacy'; renderSettings();");
+      await waitFor("!!$('#clear-clipboard-after') && !!$('#delete-account') && !!$('#check-device-alerts')");
+      assert.equal(await evaluate("$('#clear-clipboard-after').value"), "0");
+      await evaluate("$('#clear-clipboard-after').value='30'; $('#clear-clipboard-after').dispatchEvent(new Event('change'))");
+      await waitFor("!$('#clear-clipboard-after').disabled && $('#clear-clipboard-after').value==='30'");
+      assert.equal(await evaluate("request('localSecurity',{action:'status'}).then(s => s.seconds)"), 30);
       const cachePath = await window.webContents.executeJavaScript("document.querySelector('.settings-data-path').textContent");
       assert.ok(cachePath.includes(path.sep + 'accounts' + path.sep));
       assert.ok(cachePath.endsWith(path.sep + 'workspace.json'));

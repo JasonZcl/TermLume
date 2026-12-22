@@ -48,7 +48,7 @@ public sealed record ConnectionSettings
         {
             var path = Path.Combine(dataDirectory, FileName);
             if (!File.Exists(path)) return new();
-            using var stream = File.OpenRead(path);
+            using var stream = LocalDataProtection.OpenRead(path);
             if (stream.Length > 4096) return new();
             using var json = JsonDocument.Parse(stream);
             return Parse(json.RootElement);
@@ -62,12 +62,6 @@ public sealed record ConnectionSettings
         Validate();
         Directory.CreateDirectory(dataDirectory);
         var path = Path.Combine(dataDirectory, FileName);
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            File.WriteAllText(temporary, JsonSerializer.Serialize(this, WorkspaceStore.JsonOptions));
-            File.Move(temporary, path, true);
-        }
-        finally { File.Delete(temporary); }
+        LocalDataProtection.Write(path, JsonSerializer.SerializeToUtf8Bytes(this, WorkspaceStore.JsonOptions));
     }
 }

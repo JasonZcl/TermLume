@@ -107,9 +107,59 @@ internal static class CollaborationTests
             check(!denied.GetProperty("ok").GetBoolean() && !auth.State.IsAuthenticated, "Revoked API device access signs the desktop out instead of falling back to cache");
         }
         finally { await controller.ShutdownAsync(); }
+        await ScopedEditsAsync(Path.Combine(directory, "scoped-edits"), check);
         await StalePermissionAsync(Path.Combine(directory, "stale-load-permission"), check, loading: true);
         await StalePermissionAsync(Path.Combine(directory, "stale-refresh-permission"), check, loading: false);
         await RevocationDuringSelectionAsync(Path.Combine(directory, "revoked-on-selection"), check);
+    }
+
+    private static async Task ScopedEditsAsync(string directory, Action<bool, string> check)
+    {
+        var auth = new Authentication(); var api = new Api(); var host = new Host();
+        var controller = new WorkspaceController(directory, host, new Dispatcher(), auth, api);
+        Task<JsonElement> Call(string op, object? payload = null) => Send(controller, host, op, payload);
+        void Role(string role) => api.Team = api.Team with { Context = api.Team.Context! with { Role = role } };
+        static bool Forbidden(JsonElement reply) => !reply.GetProperty("ok").GetBoolean() && reply.GetProperty("errorCode").GetString() == "workspace_forbidden";
+        try
+        {
+            await Call("workspace");
+            Role("hostEditor");
+            await Call("selectWorkspace", new { id = api.Team.Context!.Id });
+            var context = (await Call("workspaceSync")).GetProperty("result").GetProperty("context");
+            check(context.GetProperty("canEditHosts").GetBoolean() && !context.GetProperty("canEditSnippets").GetBoolean() && !context.GetProperty("canWrite").GetBoolean(),
+                "The native workspace descriptor reports separate asset grants");
+            check((await Call("saveGroup", new { name = "Servers" })).GetProperty("ok").GetBoolean() &&
+                (await Call("workspaceAdmin", new { action = "hostTrash.list" })).GetProperty("ok").GetBoolean() &&
+                Forbidden(await Call("saveSnippet", new { name = "Check", command = "uptime" })) &&
+                Forbidden(await Call("workspaceAdmin", new { action = "workspace.restore" })) && Forbidden(await Call("importWorkspace")),
+                "Host editors can edit groups and access trash but cannot edit snippets or replace the entire workspace");
+            Role("snippetEditor");
+            await Call("workspace");
+            check((await Call("saveSnippet", new { name = "Check", command = "uptime" })).GetProperty("ok").GetBoolean() &&
+                Forbidden(await Call("saveGroup", new { name = "Denied" })) &&
+                Forbidden(await Call("workspaceAdmin", new { action = "hostTrash.restore" })) && Forbidden(await Call("importWorkspace")),
+                "Switching to snippet editor immediately prevents host writes, trash recovery and imports");
+
+            Role("editor");
+            await Call("workspace");
+            api.Offline = true;
+            await Call("workspace");
+            await Call("saveGroup", new { name = "Pending" });
+            await Call("saveSnippet", new { name = "Pending command", command = "df" });
+            Role("snippetEditor");
+            api.Team = api.Team with { Revision = api.Team.Revision + 1, Context = api.Team.Context! with { Revision = api.Team.Revision + 1 } };
+            api.Offline = false;
+            await Call("workspace");
+            var review = (await Call("workspaceConflicts", new { action = "preview" })).GetProperty("result");
+            var targets = review.GetProperty("targets");
+            check(targets.GetArrayLength() == 2 && !targets[0].GetProperty("allowed").GetBoolean() && targets[1].GetProperty("allowed").GetBoolean(),
+                "Conflict review allows only edits within the latest membership scope");
+            Role("hostEditor");
+            var request = new { action = "apply", ticket = review.GetProperty("ticket").GetString(), keep = new[] { targets[1].GetProperty("key").GetString() } };
+            check(Forbidden(await Call("workspaceConflicts", request)) && api.Team.Workspace.Snippets.Count == 1,
+                "Conflict resolution rechecks permissions after a role change without a revision bump");
+        }
+        finally { await controller.ShutdownAsync(); }
     }
 
     private static async Task RevocationDuringSelectionAsync(string directory, Action<bool, string> check)

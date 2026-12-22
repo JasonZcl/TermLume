@@ -19,7 +19,7 @@ internal sealed class SshCredentialStore(string directory)
     {
         try
         {
-            using var input = File.OpenRead(file);
+            using var input = LocalDataProtection.OpenRead(file);
             if (input.Length > 8 * 1024 * 1024) throw new InvalidDataException();
             var entries = JsonSerializer.Deserialize<Dictionary<string, Entry>>(input, WorkspaceStore.JsonOptions);
             if (entries is null || entries.Values.Any(v => v is not { Binding.Length: 64, Name: not null, Fingerprint: not null }))
@@ -35,15 +35,18 @@ internal sealed class SshCredentialStore(string directory)
 
     private void Update(Dictionary<string, Entry> entries)
     {
-        var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(entries, WorkspaceStore.JsonOptions);
-            if (bytes.Length > 8 * 1024 * 1024) throw new IOException();
-            File.WriteAllBytes(temp, bytes);
-            File.Move(temp, file, true);
-        }
-        finally { File.Delete(temp); }
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(entries, WorkspaceStore.JsonOptions);
+        if (bytes.Length > 8 * 1024 * 1024) throw new IOException();
+        LocalDataProtection.Write(file, bytes);
+    }
+
+    internal void ForgetAll()
+    {
+        var entries = Entries();
+        if (entries.Count == 0) return;
+        // Keep the index retryable if the credential vault becomes unavailable during deletion.
+        foreach (var id in entries.Keys) NativeCredentialStore.Delete(Target(id));
+        Update([]);
     }
 
     internal void Forget(string id, Entry? expected = null)

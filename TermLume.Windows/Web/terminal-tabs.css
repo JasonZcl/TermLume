@@ -34,7 +34,14 @@
   .terminal-toolbar > div { justify-content: flex-end; }
   #terminal-state { margin-right: auto; }
 }
-.production-badge { flex: none; display: inline-flex; align-items:center; padding: 1px 5px; line-height: 15px; vertical-align: middle; font: 600 10px/15px "Segoe UI", "Microsoft YaHei UI", sans-serif; color: #ffbda8; border: 1px solid #d981664d; background: #da603b22; border-radius: 5px; }
+.production-badge { flex: none; display: inline-flex; align-items:center; padding: 1px 5px; line-height: 15px; vertical-align: middle; font: 600 10px/15px "Segoe UI", "Microsoft YaHei UI", sans-serif; color: #ffdeb5; border: 1px solid #df954b; background: #653511; border-radius: 5px; }
+.host-card:has(.production-badge), .sftp-connection:has(.production-badge),
+.terminal-pane .pane-heading:has(.production-badge) { box-shadow: inset 3px 0 #ffae61; }
+.tab:has(.production-badge) { box-shadow: inset 0 -2px #ffae61; }
+.terminal-toolbar:has(#terminal-production:not(.hidden)) {
+  background: linear-gradient(90deg, #493022, var(--panel) 68%);
+  box-shadow: inset 0 -2px #ed994a;
+}
 .host-name .production-badge { margin-right: 6px; }
 .route-grid .production-toggle { display: flex; align-items:center; flex-direction:row; gap: 9px; color: #edc7b1; font-size:12px; cursor:pointer; }
 .route-grid .production-toggle span { color:var(--muted); font-size:11px; margin-left:auto; }

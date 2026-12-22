@@ -21,7 +21,7 @@ foreach ($name in @('TermLume.Shared','TermLume.DesktopBackend')) {
 }
 $desktopMetadata = Get-Content -LiteralPath (Join-Path $repository 'desktop/package.json') -Raw | ConvertFrom-Json
 if ($desktopMetadata.version -ne $version) { throw 'Electron package version must match the Windows installer.' }
-$runtimeVersion = [version]$project.Project.PropertyGroup.RuntimeFrameworkVersion
+$runtimeVersion = [version]$project.Project.PropertyGroup.TermLumeRuntimeVersion
 if ($runtimeVersion -lt [version]'11.0.1') { throw 'The self-contained runtime must meet the .NET 11.0.1 security baseline.' }
 
 if (-not $IsccPath) {
@@ -94,7 +94,7 @@ $workspaceApi = Get-Content -LiteralPath $workspaceApiPath -Raw | ConvertFrom-Js
 
 # 防止误把已有工作空间、日志或浏览器用户目录当作发布文件分发。
 $unexpectedData = Get-ChildItem -LiteralPath $publishDirectory -Recurse -Force | Where-Object {
-    $_.Name -in @('workspace.json', 'activity-log.json', 'WebView2', '.local', 'database.local.json', 'api-settings.local.json', 'migration-settings.local.json', 'pending-changes.json', 'selected-workspace.json', 'device-id.json', 'device-preferences.json', 'activity-synced.json', 'connection-settings.json', 'connection-routes.json', 'terminal-layout.json', 'sftp-places.json', 'sftp-checkpoints.bin', 'forwarding-templates.json', 'desktop-updates.json')
+    $_.Name -in @('workspace.json', 'activity-log.json', 'WebView2', '.local', 'database.local.json', 'api-settings.local.json', 'migration-settings.local.json', 'pending-changes.json', 'selected-workspace.json', 'device-id.json', 'device-preferences.json', 'activity-synced.json', 'connection-settings.json', 'connection-routes.json', 'terminal-layout.json', 'sftp-places.json', 'sftp-checkpoints.bin', 'forwarding-templates.json', 'desktop-updates.json', 'local-protection.json', 'clipboard-settings.json', 'ssh-credentials.json')
 }
 if ($unexpectedData) { throw 'User data must never be included in the installer payload.' }
 if (-not (Test-Path -LiteralPath (Join-Path $publishDirectory 'coreclr.dll'))) {

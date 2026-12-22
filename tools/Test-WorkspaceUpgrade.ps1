@@ -52,7 +52,7 @@ try {
     [IO.File]::WriteAllText($app, (@{ConnectionStrings=@{Workspace=$base+"Username=termlume_app;Password=$runtime"}} | ConvertTo-Json), $enc)
     if ($Upgrade) {
         $fixture = @('BEGIN; SET LOCAL ROLE termlume_migrator; CREATE TABLE public.termlume_migrations (version text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now());')
-        foreach ($file in Get-ChildItem 'TermLume.Api/Migrations/00[1-5]*.sql' | Sort-Object Name) {
+        foreach ($file in Get-ChildItem 'TermLume.Api/Migrations/00[1-6]*.sql' | Sort-Object Name) {
             $content = [System.IO.File]::ReadAllText($file.FullName).Replace([string]([char]13) + [char]10,[string]([char]10))
             $checksum = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($enc.GetBytes($content)))
             $fixture += $content
@@ -69,7 +69,7 @@ try {
         & $exe --settings $migrate --migrate
         if ($LASTEXITCODE) { throw 'Migration failure' }
     }
-    if ((Invoke-TestSql 'SELECT count(*) FROM public.termlume_migrations;') -ne '6') { throw 'Migration count' }
+    if ((Invoke-TestSql 'SELECT count(*) FROM public.termlume_migrations;') -ne '8') { throw 'Migration count' }
     if ($Upgrade -and (Invoke-TestSql "SELECT count(*) FROM termlume.snippets WHERE command='legacy' AND group_name='';") -ne '1') { throw 'Upgrade data mismatch' }
     $env:TERMLUME_TEST_API_SETTINGS = $app
     $env:TERMLUME_TEST_API_EXECUTABLE = $exe

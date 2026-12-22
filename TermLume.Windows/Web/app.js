@@ -454,6 +454,7 @@ function renderHosts() {
     const emptyGroup = currentGroup && !query;
     const message = query ? t('没有找到匹配的主机，试试其他关键词，或按 Enter 创建连接。') : emptyGroup ? t('分组已准备好，添加主机时会自动归入此分组。') : currentView === 'favorites' ? t('还没有收藏，点击主机上的星标即可添加。') : currentView === 'recent' ? t('连接过的主机会出现在这里。') : t('添加第一台主机，开始你的终端工作空间。');
     target.innerHTML = `<div class="library-empty"><div class="empty-terminal-mark">${icon(emptyGroup ? 'folder' : firstHost ? 'terminal' : 'search')}</div><h2>${emptyGroup ? t('分组中还没有主机') : firstHost ? t('连接，从这里开始') : t('这里还没有主机')}</h2><p>${message}</p>${firstHost || emptyGroup ? ui`<button class="secondary-button" data-action="newHost">${icon('plus')}${emptyGroup ? t('添加主机到此分组') : t('添加第一台主机')}</button><span class="empty-shortcut">或使用 Ctrl + N 快速创建</span>` : ''}</div>`;
+    updateWorkspaceEditControls('hosts');
     refreshShortcutHints();
     return;
   }
@@ -468,6 +469,7 @@ function renderHosts() {
       <div class="host-card-actions"><button class="icon-button host-favorite ${host.favorite ? 'favorite-on' : ''}" data-action="favorite" data-id="${escapeHtml(host.id)}" title="${host.favorite ? t('取消收藏') : t('收藏主机')}" aria-label="${host.favorite ? t('取消收藏') : t('收藏主机')}">${icon('star')}</button><button class="icon-button" data-action="editHost" data-id="${escapeHtml(host.id)}" title="编辑主机" aria-label="编辑主机">${icon('edit')}</button><button class="icon-button host-delete" data-action="deleteHost" data-id="${escapeHtml(host.id)}" title="删除主机" aria-label="删除主机">${icon('trash')}</button><button class="icon-button host-route ${route ? 'has-route' : ''}" data-action="route" data-id="${escapeHtml(host.id)}" title="${escapeHtml(t('连接方式') + ' · ' + routeName(route))}" aria-label="连接方式">${icon('link')}</button><button class="icon-button" data-action="openSftp" data-id="${escapeHtml(host.id)}" title="SFTP 文件传输" aria-label="打开 SFTP">${icon('folder')}</button><button class="connect-button" data-action="connect" data-id="${escapeHtml(host.id)}" title="连接到 ${escapeHtml(host.name)}">${icon('arrow')}<span>连接</span></button></div>
     </article>`;
   }).join('')}</div>`;
+  updateWorkspaceEditControls('hosts');
 }
 
 function terminalTheme() {
@@ -807,6 +809,7 @@ function editorFooter(label) {
 }
 
 function openGroupEditor() {
+  if (!canOpenEditor('canEditHosts')) return;
   openEditor(editorHeader(t('新建分组'), t('先创建分组，再按环境或用途添加主机。'), 'HOST GROUP') + ui`<div class="form-grid">
     <div class="field full"><label for="group-name">分组名称</label><input id="group-name" name="name" placeholder="例如：生产环境、开发环境" maxlength="80" required autofocus><span class="field-hint">支持空分组，不需要填写服务器地址或登录信息。</span></div>
     </div>${editorFooter(t('创建分组'))}`, async form => {
@@ -820,6 +823,7 @@ function openGroupEditor() {
 }
 
 function openHostEditor(initial = {}, group = currentGroup) {
+  if (!canOpenEditor('canEditHosts')) return;
   const host = { name: '', address: '', port: 22, username: 'root', group: group || '未分组', authType: 'password', privateKeyPath: '', note: '', color: 'mint', favorite: false, ...initial };
   openEditor(editorHeader(host.id ? t('编辑主机') : t('新建主机'), t('保存连接信息，登录凭据将在连接时单独询问。')) + ui`<div class="form-grid">
     <div class="field full"><label for="host-name">名称</label><input id="host-name" name="name" placeholder="例如：Production · Singapore" maxlength="100" value="${escapeHtml(host.name)}" required autofocus></div>
@@ -847,6 +851,7 @@ function renderSnippets() {
   const filter = groups.length > 1 ? ui`<select id="snippet-filter" aria-label="片段分组"><option value="-1">全部分组</option>${options}</select>` : '';
   const snippets = workspace.snippets.filter(item => snippetGroup === null || (item.group || '') === snippetGroup);
   $('#page').innerHTML = heading('LESS TYPING, MORE DOING', t('命令片段'), t('在终端侧栏快速查找片段，选择目标会话后填入或确认执行。'), ui`<button class="primary-button" data-action="newSnippet">${icon('plus')}新建片段</button>`) + (workspace.snippets.length ? `${filter}<div class="snippet-grid">${snippets.map(snippet => ui`<article class="snippet-card"><div class="snippet-heading">${icon('code')}<span>${escapeHtml(snippet.name)}${snippetBadge(snippet)}</span><div class="host-actions"><button class="icon-button" data-action="editSnippet" data-id="${escapeHtml(snippet.id)}" title="编辑片段" aria-label="编辑片段">${icon('edit')}</button><button class="icon-button" data-action="deleteSnippet" data-id="${escapeHtml(snippet.id)}" title="删除片段" aria-label="删除片段">${icon('trash')}</button></div></div><pre>${escapeHtml(snippet.command)}</pre><div class="snippet-footer"><button class="subtle-button" data-action="copySnippet" data-id="${escapeHtml(snippet.id)}">${icon('copy')}复制</button><button class="connect-button" data-action="useSnippet" data-id="${escapeHtml(snippet.id)}">使用片段${icon('arrow')}</button></div></article>`).join('')}</div>` : ui`<div class="no-results">${icon('code')}<br>把重复的敲击，变成一个片段。<br><button class="subtle-button" data-action="newSnippet">创建你的第一个命令片段 ${icon('plus')}</button></div>`) + uiHtml('<p class="settings-note">片段会同步到工作区，并以明文缓存在本机。请勿保存密码、令牌或私钥。</p>');
+  updateWorkspaceEditControls('snippets');
   $('#snippet-filter')?.addEventListener('change', event => {
     snippetGroup = groups[Number(event.target.value)] ?? null;
     renderSnippets();
@@ -855,6 +860,7 @@ function renderSnippets() {
 }
 
 function openSnippetEditor(snippet = {}) {
+  if (!canOpenEditor('canEditSnippets')) return;
   openEditor(editorHeader(snippet.id ? t('编辑片段') : t('新建命令片段'), t('保存后，工作区成员可查看片段。请勿写入密码、令牌或私钥。'), 'COMMAND SNIPPET') + ui`<div class="form-grid"><div class="field full"><label for="snippet-name">名称</label><input id="snippet-name" name="name" required maxlength="100" value="${escapeHtml(snippet.name)}" placeholder="例如：查看磁盘空间" autofocus></div><div class="field full"><label for="snippet-group">片段分组</label><input id="snippet-group" name="group" maxlength="80" list="snippet-groups" value="${escapeHtml(snippet.group ?? snippetGroup ?? '')}" placeholder="选择或输入分组，可留空"><datalist id="snippet-groups">${snippetGroups().filter(Boolean).map(name => `<option value="${escapeHtml(name)}"></option>`).join('')}</datalist></div><div class="field full"><label for="snippet-command">命令</label><textarea class="command-textarea" id="snippet-command" name="command" required maxlength="20000" spellcheck="false" placeholder="df -h">${escapeHtml(snippet.command)}</textarea><small>用 {{var:path}} 插入变量，使用片段时再填写。最多 12 个不同变量。</small></div></div>${editorFooter(t('保存片段'))}`, async form => {
     const draft = { ...snippet, ...Object.fromEntries(new FormData(form)) };
     snippetVariables(draft.command);

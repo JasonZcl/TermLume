@@ -405,6 +405,14 @@ function bindTerminalTools() {
       event.preventDefault();
     }
   }, {passive:false});
+  document.addEventListener('copy', event => {
+    if (!event.isTrusted || !event.target.closest('.terminal-pane')) return;
+    const session = sessions.get(activeSession);
+    if (!session?.pane.contains(event.target) || !session.terminal.hasSelection()) return;
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    request('copy', { text: session.terminal.getSelection() }).catch(error => toast(error.message, true));
+  }, true);
   document.addEventListener('paste', event => {
     if (!event.target.closest('.terminal-pane')) return;
     event.stopImmediatePropagation();
