@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 DEFAULT_DIR = Path("/var/backups/termlume")
+UPGRADE_DIR = Path("/var/backups/termlume-upgrade")
 PASSWORD_FILE = Path("/etc/termlume/backup.password")
 NAME = re.compile(r"termlume-(\d{8}T\d{6}Z)-[a-f0-9]{12}")
 IMAGE = re.compile(r"sha256:[0-9a-f]{64}")
@@ -75,6 +76,9 @@ def locked(directory):
 
 
 def source(container, password_file, command, **kwargs):
+    # Explicit one-off upgrade mode only. The scheduled job always uses the dedicated role.
+    if password_file is None:
+        return docker("exec", "-u", "postgres", container, *command, "-U", "postgres", **kwargs)
     # The password travels on stdin only. No shell interpolation or host port is needed.
     require_private(password_file)
     require(password_file.stat().st_size <= 4096, "Unexpected password file size")
@@ -134,11 +138,17 @@ def verify(folder):
 
 def prune(directory, keep):
     require(keep >= 1, "Keep at least one backup")
-    for folder in archives(directory)[keep:]:
-        # Never recurse, follow links or remove unrelated, damaged or incomplete archives.
+    folders = archives(directory)
+    if len(folders) <= keep:
+        return
+    # A damaged recent archive must not displace a working older one. Validate the
+    # entire rotation before removing anything, including the copies being retained.
+    for folder in folders:
         verify(folder)
+    for folder in folders[keep:]:
         require({file.name for file in folder.iterdir()} == {DUMP, MANIFEST},
                 "Extra files in expired backup; manual review required")
+    for folder in folders[keep:]:
         (folder / DUMP).unlink()
         (folder / MANIFEST).unlink()
         folder.rmdir()
@@ -146,7 +156,7 @@ def prune(directory, keep):
 
 def backup(directory, container, password_file, keep):
     require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", container), "Invalid container name")
-    require(keep >= 1, "Keep at least one backup")
+    require(keep is None or keep >= 1, "Keep at least one backup")
     image = docker("container", "inspect", "--format", "{{.Image}}", container, step="Inspect source image")
     require(IMAGE.fullmatch(image), "Invalid PostgreSQL image ID")
 
@@ -182,8 +192,8 @@ def backup(directory, container, password_file, keep):
         # Publish both files together before aging any older backups out.
         Path(stage).rename(directory / name)
     verify(directory / name)
-    prune(directory, keep)
-    (directory / FAILED).unlink(missing_ok=True)
+    if keep is not None:
+        prune(directory, keep)
     return name
 
 
@@ -250,26 +260,38 @@ def drill(folder):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--directory", type=Path, default=DEFAULT_DIR)
+    parser.add_argument("--directory", type=Path, help="Override the default directory for this command")
     commands = parser.add_subparsers(dest="action", required=True)
     create = commands.add_parser("backup")
     create.add_argument("--container", default="postgres")
     create.add_argument("--password-file", type=Path, default=PASSWORD_FILE)
     create.add_argument("--keep", type=int, default=7)
+    upgrade = commands.add_parser("upgrade", help="Back up termlume and rehearse recovery without rotating archives")
+    upgrade.add_argument("--container", default="postgres")
+    credentials = upgrade.add_mutually_exclusive_group()
+    credentials.add_argument("--password-file", type=Path, default=PASSWORD_FILE)
+    credentials.add_argument("--local-admin", action="store_true",
+                             help="Use the existing postgres user via the container's local socket")
     check = commands.add_parser("status")
     check.add_argument("--max-age-hours", type=int, default=36)
     rehearse = commands.add_parser("drill")
     rehearse.add_argument("--backup-id", help="Directory name of an older backup; default: latest")
     args = parser.parse_args(argv)
-    directory = args.directory.absolute()
+    manual = args.action == "upgrade"
+    directory = (args.directory or (UPGRADE_DIR if manual else DEFAULT_DIR)).absolute()
     previous_umask = os.umask(0o077)
     try:
-        if args.action == "backup":
+        if args.action in ("backup", "upgrade"):
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         with locked(directory):
-            if args.action == "backup":
+            if args.action in ("backup", "upgrade"):
                 try:
-                    name = backup(directory, args.container, args.password_file, args.keep)
+                    password = None if manual and args.local_admin else args.password_file
+                    name = backup(directory, args.container, password, None if manual else args.keep)
+                    if manual:
+                        print(f"{directory / name}  SHA256 OK", flush=True)
+                        drill(directory / name)
+                    (directory / FAILED).unlink(missing_ok=True)
                 except Exception:
                     try:
                         (directory / FAILED).touch(exist_ok=False)

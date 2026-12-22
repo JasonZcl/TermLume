@@ -98,7 +98,7 @@ dotnet build TermLume.sln -c Release
 # 跨平台：只构建核心与后端，不构建 WPF 工程
 dotnet build TermLume.DesktopBackend/TermLume.DesktopBackend.csproj -c Release
 
-# 配置隔离的测试 Python 环境后执行，具体步骤见根目录 README
+# 配置隔离的测试 Python 环境后执行，具体步骤见 docs/development.md
 dotnet run --project tests/TermLume.SecurityTests -c Release -p:SelfContained=true
 dotnet run --project tests/TermLume.PortableTests -c Release -r win-x64
 node --test tests/*.test.cjs desktop/tests/*.test.cjs
@@ -113,7 +113,7 @@ macOS 的 PortableTests 使用 `-r osx-arm64` 或 `-r osx-x64`。共享控制器
 
 共享核心的 `AegisAuthentication` 管理 OIDC 授权码 / PKCE、签名校验、刷新轮换、UserInfo 校验和撤销，令牌不进入 Web 界面。`WorkspaceApiClient` 从后端的 `IWorkspaceAccessTokenProvider` 获取访问令牌，通过受信配置的业务 API 读写工作区；不把数据库连接串交给桌面。`IAegisSessionStore` 保存与 issuer、client ID 和账号绑定的刷新凭据；生产实现 `SystemAegisSessionStore` 调用 Windows 凭据管理器或 macOS 钥匙串，不依赖 WPF 或 Electron。按数据目录隔离的进程锁防止多个实例消费同一刷新凭据，数据目录内仅保存无令牌的启用标记。启动时使用保存的凭据刷新并完成签名与 UserInfo 校验后才解锁；关闭仅释放会话，退出登录则删除系统凭据并请求服务端撤销。`WorkspaceController` 在处理所有工作区操作前检查账号授权；退出或失效会关闭 SSH / SFTP。`IWorkspaceAuthentication` 和 `IAegisSessionStore` 供隔离测试替换依赖，两个生产入口始终使用真实 Aegis 实现，没有免登录开关。Windows / Electron 负责打开系统浏览器。部署与协议说明见 [Aegis-IAM 对接](aegis-iam.md)。
 
-## 0.8.0 工作区协作
+## 工作区协作
 
 `WorkspaceController` 按账号及工作区隔离缓存、信任、日志和 `WorkspaceOutbox`。队列先落盘，服务器以操作 ID 去重并以修订号检测冲突。工作区切换在认证代次之外也更新访问代次，使旧网络回复、凭据窗口和文件对话框失效，并关闭连接与传输。
 
@@ -138,3 +138,10 @@ Windows 由 `MainWindow.Lock.cs` 监听空闲、会话和电源事件，原生 `
 已有 Npgsql 仓储继续负责事务内 RLS 上下文、操作去重和修订号。应用服务及控制器禁用自动 ABP 工作单元，避免与这些显式事务重叠；SQL 迁移及其历史校验值保持稳定。框架参数审计关闭，业务审计由原有仓储写入。仅发现业务及健康控制器，ABP 基础设施 API 不加入路由；严格 JSON、请求大小限制、Origin 拒绝和实时授权校验均有集成测试覆盖。
 
 `tools/Publish-WorkspaceDocker.ps1` 先备份已有 `termlume` 库，再准备配置、构建 `termlume-workspace-api:0.11.0`、验证迁移并启动容器。容器以非 root 身份和只读文件系统运行，数据库配置只读挂载，健康探针访问实际数据库。Docker 与本机开发服务使用相同的 `18741` 端口，部署脚本会关闭自己启动的本机 API。
+
+## 桌面更新和诊断
+
+- `DesktopUpdates` 在设备上保存渠道、检查时间和跳过的版本。`UpdateVersion` 按三段版本号比较，同一版本按 Beta、RC、正式版依次排序。只有已发布的有效安装包可以进入下载或跳转流程。
+- `UpdatePackageDownloader` 仅接受固定仓库的校验文件和 Windows 安装包。`UpdatePackageTrust` 用 Windows 验签结果中的叶证书指纹与构建时写入的指纹比对。原生端接手安装前保持文件只读锁，并确认本机应用登记和工作区状态。
+- `WorkspaceController.Diagnostics` 只从预定义字段生成报告。前端预览后提交一次性标识，原生对话框由用户指定保存位置。详见[诊断与反馈](diagnostics.md)。
+- 发布过程使用 GitHub Release 草稿，验证签名和附件后再公开，详见[Windows 发布指南](release-automation.md)。工作区 API 不承担安装包分发或接收诊断报告。

@@ -4,17 +4,39 @@
 
 | 想做什么 | 从哪里开始 |
 | --- | --- |
+| 只需要为这次升级备份 | [单次升级备份](#单次升级备份)，无需安装定时器 |
 | 第一次开启自动备份 | 按第 1 至 4 步完成首次备份和恢复演练 |
 | 每天检查备份 | 第 5 步，可接入自己的监控 |
 | 升级前另存一份，或验证旧备份 | 第 6 步 |
 
 默认每天服务器时间 **03:15** 执行一次，保留最近 **7 份**。同一天的手工备份也占一份。脚本只备份 TermLume 业务数据库。本机 SSH 凭据、Aegis-IAM 库、PostgreSQL 全局角色与密码、服务器配置和证书需分别备份。
 
-### 已在运行 API 0.10.0 的服务器
+## 单次升级备份
+
+以下命令使用与本文配套的 `tools/database_backup.py`。如果只升级桌面补丁，API 已是 `0.11.0` 且数据库已执行 `008`，无需为此次更新停止服务或执行迁移。
+
+| 类型 | 默认目录 | 清理方式 |
+| --- | --- | --- |
+| `upgrade` 的升级备份 | `/var/backups/termlume-upgrade/` | 不自动清理。备份后立即校验并在临时容器中恢复演练 |
+| `backup` 的日常备份 | `/var/backups/termlume/` | 每次备份成功后轮换，默认保留最近 7 份。轮换前检查全部相关备份，若损坏则暂停清理并报错 |
+| 恢复演练实例 | 临时 Docker 容器及匿名卷 | 只清理由本次演练创建、身份核验通过的容器和卷，保留原始备份 |
+
+在解压目录先执行 `python3 tools/database_backup.py upgrade --help`。旧脚本没有此命令，需要更新脚本。已有专用备份账号和 `/etc/termlume/backup.password` 时用第一条。此前通过本地套接字备份、尚未建立专用账号的管理员用第二条。两条命令只选一条。
+
+~~~bash
+# 使用专用备份账号
+sudo /usr/bin/python3 tools/database_backup.py upgrade --container postgres
+# 或使用容器内已有的 postgres 管理员
+sudo /usr/bin/python3 tools/database_backup.py upgrade --container postgres --local-admin
+~~~
+
+只有同时出现 `SHA256 OK`、`restore, migrations, tables, role and cleanup OK` 和 `backup OK` 才算成功。看到校验通过但演练失败时停止升级。检查容器名称、镜像、磁盘和权限，重新备份并演练。命令不会创建正式库角色、安装定时器或修改 PostgreSQL 认证规则。不要把日常备份目录和手动升级备份目录混用。
+
+## 已在运行 API 0.10.0 的服务器
 
 升级到 0.11.0 时，迁移 007 调整角色和行级权限，008 新增 `termlume.erased_grants` 表。若已按本指南为 `termlume_owner` 设置默认权限，新增表自动授予专用备份账号读取权。**不要重复创建账号或重置密码。** 已在使用专用账号时，先做一次手工备份和演练，再按[增量升级](production.md#升级)执行。迁移后再验证一次。
 
-只有手工备份、还没有定时任务时，请补齐第 1 步的服务和定时器文件，核对已有密码文件后，从第 3 步继续。设置定时器不会替代升级前的停写备份。
+之前只用容器内的管理员做过手工备份，又准备启用定时备份时，先完成第 1 步，再根据是否已有专用备份账号决定是否需要第 2 步。设置定时器不会替代升级前的停写备份。
 
 ## 1. 核对环境并安装工具
 
@@ -122,7 +144,7 @@ sudo docker exec -it postgres psql -X -U postgres -d termlume \
 
 ## 6. 升级前备份和定期演练
 
-按[正式部署升级流程](production.md#升级)执行时，停写备份位于单独的 `/var/backups/termlume-upgrade-0110.*` 目录。下方命令默认查日常备份。查看升级备份时改为列出实际的升级目录，并在 `drill` 前添加 `--directory "/var/backups/实际升级目录名"`。每份目录包含 `termlume.dump` 和 `termlume.dump.json`。如需演练某个历史版本，先列出目录，再把实际目录名填入下方命令。
+本版[正式部署升级流程](production.md#升级)将停写备份存入 `/var/backups/termlume-upgrade/`。早期版本若使用了 `/var/backups/termlume-upgrade-0110.*`，请保留原目录，按实际路径查询。下方命令默认查日常备份。查看升级备份时改为列出实际的升级目录，并在 `drill` 前添加 `--directory "/var/backups/实际升级目录名"`。每份目录包含 `termlume.dump` 和 `termlume.dump.json`。如需演练某个历史版本，先列出目录，再把实际目录名填入下方命令。
 
 ~~~bash
 sudo ls -1 /var/backups/termlume/

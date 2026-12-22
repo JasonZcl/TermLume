@@ -15,6 +15,8 @@ let completed = false;
 let clipboardReads = 0;
 let clipboardWrites = 0;
 let filePickers = 0;
+const feedbackPages = [];
+const reportFile = path.join(fs.realpathSync(root), 'diagnostic-report.json');
 async function captureCurrentPage(window, filename) {
   // Hidden windows may return their previous compositor frame on the first capture.
   await window.webContents.capturePage();
@@ -419,6 +421,7 @@ async function exerciseForwarding(window, evaluate, waitFor) {
 clipboard.readText = () => { clipboardReads++; return 'synthetic-clipboard-only'; };
 clipboard.writeText = () => { clipboardWrites++; };
 dialog.showOpenDialog = async () => { filePickers++; return { canceled: true, filePaths: [] }; };
+dialog.showSaveDialog = async () => ({ canceled: false, filePath: reportFile });
 const timeout = setTimeout(() => { console.error('Desktop smoke test timed out'); app.exit(1); }, 65000);
 dialog.showErrorBox = (_title, message) => { console.error(message); clearTimeout(timeout); app.exit(1); };
 app.on('browser-window-created', (_event, window) => {
@@ -520,6 +523,7 @@ app.on('browser-window-created', (_event, window) => {
       await evaluate("$('#auto-reconnect').click()");
       await waitFor('!savingConnectionSettings && !connectionSettings.autoReconnect');
       await evaluate("settingsSection = 'about'; renderSettings()");
+      assert.equal(await evaluate("$('#desktop-diagnostics h3').textContent"), '诊断与反馈');
       await waitFor("!updateBusy && !!updateState && $('#automatic-updates').checked");
       await evaluate("$('#automatic-updates').click()");
       await waitFor('!updateBusy && !updateState.automatic');
@@ -559,6 +563,20 @@ app.on('browser-window-created', (_event, window) => {
         if (section === 'connections') await waitFor("$('#saved-credentials').innerText.includes('No saved SSH credentials')");
         assert.doesNotMatch(await evaluate("$('.settings-content').innerText"), /[\u3400-\u9fff]/);
       }
+      assert.equal(await evaluate("$('#desktop-diagnostics h3').textContent"), 'Diagnostics and feedback');
+      assert.equal(await evaluate("$('[data-report-preview]').hidden"), true);
+      await evaluate("$('[data-diagnostics=preview]').click()");
+      await waitFor("!$('[data-report-preview]').hidden");
+      const review = await evaluate("$('[data-report-preview] p').textContent");
+      assert.equal(JSON.parse(review).language, 'en');
+      assert.equal(fs.existsSync(reportFile), false);
+      await evaluate("$('[data-diagnostics=export]').click()");
+      await waitFor("!$('[data-diagnostics=export]').disabled");
+      assert.equal(fs.readFileSync(reportFile, 'utf8'), review);
+      assert.deepEqual(feedbackPages, []);
+      await evaluate("$('[data-diagnostics=feedback]').click()");
+      await waitFor("!$('[data-diagnostics=feedback]').disabled");
+      assert.deepEqual(feedbackPages, ['https://github.com/JasonZcl/TermLume/issues/new']);
       assert.equal(await window.webContents.executeJavaScript("(async () => JSON.stringify(await request('sftpDefaultLocal')).includes('computer:'))()"), true);
       assert.equal(await window.webContents.executeJavaScript(`(async () => {
         const saved = await request('saveHost', { name: 'Synthetic cancelled host', address: '127.0.0.1', port: 9, username: 'synthetic', authType: 'password', group: 'Test', note: '', privateKeyPath: '' });
@@ -614,7 +632,10 @@ app.on('quit', () => { if (!completed) process.exitCode = 1; });
   process.env.TERMLUME_IAM_CLIENT_ID = 'termlume-desktop';
   process.env.TERMLUME_IAM_REDIRECT_URI = await oidc.callbackUri();
   process.env.TERMLUME_WORKSPACE_API_URL = oidc.issuer;
-  shell.openExternal = raw => oidc.openBrowser(raw);
+  shell.openExternal = async raw => {
+    if (raw.startsWith('https://github.com/')) { feedbackPages.push(raw); return; }
+    await oidc.openBrowser(raw);
+  };
   app.on('quit', () => { void oidc.close(); });
   require('../main.cjs');
 })().catch(error => { console.error(error); app.exit(1); });

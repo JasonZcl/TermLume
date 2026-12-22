@@ -1,8 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Interop;
-using Windows.Security.Credentials.UI;
+using TermLume.Windows.Platform;
 using TermLume.Shared.Services;
 using Localization = TermLume.Shared.Services.Localization;
 
@@ -63,6 +62,7 @@ internal partial class WindowLockView : UserControl
         DisableButton.Click += (_, _) =>
         {
             if (retired || busy || SetupPanel.Visibility != Visibility.Visible || policy is null) return;
+            if (!owner.CanChangeLock(this)) return;
             try
             {
                 store.Remove();
@@ -101,10 +101,11 @@ internal partial class WindowLockView : UserControl
         TimeoutBox.SelectedIndex = Array.IndexOf(Intervals, policy?.Minutes ?? 10);
         Recovery.Text = WorkspaceLockPolicy.GenerateRecoveryCode();
         NewPassword.Focus();
-        bool supported = await HelloAvailableAsync();
+        // 保留已启用的选择。检测尚未完成或设备暂时不可用时，保存设置不能静默关闭 Hello。
+        UseHello.IsChecked = policy?.Hello == true;
+        bool supported = await WindowsHello.AvailableAsync();
         if (retired) return;
-        UseHello.IsEnabled = supported;
-        UseHello.IsChecked = supported && policy?.Hello == true;
+        UseHello.IsEnabled = supported || policy?.Hello == true;
         HelloInfo.Text = Localization.Text(supported
             ? "启用时需要通过一次 Windows Hello 验证。"
             : "Windows Hello 不可用。请在 Windows 11 中配置登录选项。");
@@ -128,8 +129,9 @@ internal partial class WindowLockView : UserControl
             Error.Text = Localization.Text("请先保存恢复码并勾选确认。");
             return;
         }
-        bool useHello = UseHello.IsEnabled && UseHello.IsChecked == true;
+        bool useHello = UseHello.IsChecked == true;
         if (useHello && (!await ConfirmHelloAsync() || retired)) return;
+        if (!owner.CanChangeLock(this)) return;
         try
         {
             var updated = store.Save(NewPassword.Password, Recovery.Text, Intervals[TimeoutBox.SelectedIndex], useHello);
@@ -141,25 +143,14 @@ internal partial class WindowLockView : UserControl
     private void StoreFailed() =>
         Error.Text = Localization.Text("无法保存锁定设置，请检查 Windows 凭据管理器。");
 
-    private static async Task<bool> HelloAvailableAsync()
-    {
-        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return false;
-        try { return await UserConsentVerifier.CheckAvailabilityAsync() == UserConsentVerifierAvailability.Available; }
-        catch (Exception) { return false; }
-    }
-
     private async Task<bool> ConfirmHelloAsync()
     {
         busy = true;
         SetupPanel.IsEnabled = VerifyPanel.IsEnabled = false;
         try
         {
-            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) && await HelloAvailableAsync() && !retired)
-            {
-                var result = await UserConsentVerifierInterop.RequestVerificationForWindowAsync(
-                    new WindowInteropHelper(owner).Handle, Localization.Text("验证身份以继续使用 TermLume"));
-                if (result == UserConsentVerificationResult.Verified) return true;
-            }
+            if (await WindowsHello.AvailableAsync() && !retired && await WindowsHello.VerifyAsync(owner) && !retired)
+                return true;
         }
         catch (Exception) { /* Hello 服务或设备不可用时不能跳过验证。 */ }
         finally

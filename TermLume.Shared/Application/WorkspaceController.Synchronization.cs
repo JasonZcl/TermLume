@@ -73,6 +73,14 @@ public sealed partial class WorkspaceController
             { RequireAuthenticationGeneration(generation); synchronizationError = UserMessages.From(error, "workspaceSync"); }
             RequireAuthenticationGeneration(generation);
             personalWorkspaceChanged = false;
+            // 缓存启动时尚未确认是否在另一台设备注销过。先绑定旧工作区 ID，
+            // 避免重连时把旧草稿、日志或导入请求写进新建的默认个人工作区。
+            if (snapshot is null && admin is { SelectedWorkspaceId: null } &&
+                nextOutbox.Confirmed.Context is { Kind: "personal" } cached)
+            {
+                if (!Guid.TryParseExact(cached.Id, "N", out _)) throw new InvalidDataException("工作区标识无效。");
+                admin.SelectedWorkspaceId = cached.Id;
+            }
             if (snapshot?.Context is { Kind: "personal" } current &&
                 nextOutbox.Confirmed.Context is { } previous && current.Id != previous.Id)
             {
@@ -224,6 +232,14 @@ public sealed partial class WorkspaceController
             {
                 if (outbox!.Pending.Count > 0)
                 {
+                    // 旧个人区被删除时，先走下方的权限丢失流程，不提交或改写原队列。
+                    if (!synchronizationAvailable && workspaceContext is { Kind: "personal" } cached &&
+                        synchronization is IWorkspaceAdministration { SelectedWorkspaceId: not null })
+                    {
+                        var remote = await synchronization.ReadAsync(accountCancellation.Token);
+                        RequireAuthenticationGeneration(generation);
+                        if (remote.Context?.Id != cached.Id) throw new WorkspacePermissionException();
+                    }
                     await DrainOutboxAsync(generation);
                     // 即使冲突暂停重放，也继续检查设备撤销和成员资格。
                     if (outbox.Pending.Count > 0)

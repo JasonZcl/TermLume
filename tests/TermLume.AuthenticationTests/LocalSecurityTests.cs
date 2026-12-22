@@ -32,6 +32,8 @@ internal static class LocalSecurityTests
             foreach (var key in new[] { "connection-routes", "forwarding-templates", "sftp-places", "terminal-layout", "activity-log" })
                 File.WriteAllText(FileAt(key), name);
             new ConnectionSettings { KeepAliveSeconds = 35 }.Save(dir);
+            using (var locked = File.Open(other, FileMode.Open, FileAccess.Read, FileShare.None))
+                check(store.Load().Groups.Contains(name), "optional layout lock does not block ordinary workspace startup");
             var paths = Directory.GetFiles(dir);
             check(paths.Length == 9 && LocalDataProtection.Configure(dir, "enable") &&
                 paths.All(path => File.ReadAllBytes(path).AsSpan().StartsWith("TL16!"u8) && !File.ReadAllText(path).Contains(name)),
@@ -43,6 +45,9 @@ internal static class LocalSecurityTests
             check(!File.ReadAllBytes(file).SequenceEqual(first), "repeated save uses fresh encryption material");
             LocalDataProtection.Configure(dir, "rotate");
             var rotated = File.ReadAllBytes(file);
+            File.WriteAllText(marker, """{"Slot":2,"Previous":1}""");
+            check(LocalDataProtection.Configure(dir, "rotate") && File.ReadAllBytes(file).SequenceEqual(rotated),
+                "retry after interrupted rotation keeps converted files and does not rotate twice");
             File.WriteAllBytes(file, first);
             check(Denied(() => store.Load()), "retired file rejected");
             File.WriteAllBytes(file, File.ReadAllBytes(other));
@@ -53,6 +58,10 @@ internal static class LocalSecurityTests
             File.WriteAllBytes(file, rotated);
             File.Delete(marker);
             check(Denied(() => store.Load()) && Denied(() => store.Save(workspace)), "lost marker never overwrites encrypted data");
+            File.Delete(other);
+            check(Denied(() => LocalDataProtection.Configure(dir)) &&
+                Denied(() => LocalDataProtection.Write(other, "new layout"u8.ToArray())) && !File.Exists(other),
+                "lost marker refuses new plaintext files beside encrypted data");
             File.WriteAllText(marker, """{"Slot":2}""");
             var old = vault.Entries();
             vault.ForgetAll();
@@ -67,7 +76,8 @@ internal static class LocalSecurityTests
                 "finish an interrupted change with mixed files");
             LocalDataProtection.Configure(dir, "enable");
             LocalDataProtection.RemoveKeys(dir);
-            check(Denied(() => store.Load()) && Denied(() => store.Save(workspace)), "lost OS key cannot silently reset workspace");
+            check(Denied(() => LocalDataProtection.Configure(dir)) && Denied(() => store.Load()) &&
+                Denied(() => store.Save(workspace)), "lost OS key cannot silently reset workspace");
         }
         finally
         {

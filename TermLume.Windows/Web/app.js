@@ -212,7 +212,7 @@ function request(op, payload = {}, additionalObjects = null) {
   const id = crypto.randomUUID();
   return new Promise((resolve, reject) => {
     // 超时只结束页面等待，不代表原生连接或传输已取消；取消须发送相应操作。
-    const longRunning = ['connect', 'exportLogs', 'exportWorkspace', 'importWorkspace', 'adoptTrustReference', 'authLogin'].includes(op) || op.startsWith('sftp');
+    const longRunning = ['connect', 'diagnostics', 'updates', 'exportLogs', 'exportWorkspace', 'importWorkspace', 'adoptTrustReference', 'authLogin'].includes(op) || op.startsWith('sftp');
     // SFTP 连接还包含首次列目录。为三次手动认证和目录读取的最长超时留出余量。
     const timeoutMs = op === 'sftpConnect' ? 900000 : longRunning ? 600000 : op === 'authStatus' ? 90000 : 30000;
     const timeout = setTimeout(() => {
@@ -221,7 +221,8 @@ function request(op, payload = {}, additionalObjects = null) {
         request('disconnect', { sessionId: payload.sessionId }).catch(() => {});
       reject(new Error('操作等待超时，请检查连接状态。'));
     }, timeoutMs);
-    pending.set(id, { resolve, reject, timeout, generation: authenticationGeneration, op });
+    pending.set(id, { resolve, reject, timeout, generation: authenticationGeneration, op,
+      accountDeletion: op === 'workspaceAdmin' && payload?.action === 'account.delete' });
     try {
       if (additionalObjects) {
         if (!bridge.postMessageWithAdditionalObjects) throw new Error('当前 WebView2 版本不支持外部拖入，请更新 WebView2 或在左侧选择文件上传。');
@@ -244,7 +245,8 @@ bridge?.addEventListener('message', event => {
     lockWorkspace(); resetCollaboration();
     const generation = authenticationGeneration;
     unlockWorkspace().then(() => {
-      if (generation === authenticationGeneration && ready) toast('你已失去原工作区权限，已返回个人工作区。', true);
+      if (generation === authenticationGeneration && ready && !workspaceSyncState.personalWorkspaceChanged)
+        toast('你已失去原工作区权限，已返回个人工作区。', true);
     }).catch(error => {
       if (generation !== authenticationGeneration) return;
       authenticationError = error.message; renderAuthentication();
@@ -259,6 +261,8 @@ bridge?.addEventListener('message', event => {
     }
   } else if (message.type === 'sftpEnded') {
     onSftpEnded(message);
+  } else if (message.type === 'updateProgress') {
+    if (ready) showUpdateProgress(message);
   } else if (message.type === 'sftpProgress') {
     onSftpProgress(message.job);
   } else if (message.type === 'activityChanged') {
@@ -277,7 +281,13 @@ bridge?.addEventListener('message', event => {
     if (!callback) return;
     clearTimeout(callback.timeout);
     pending.delete(message.id);
-    if (callback.generation !== authenticationGeneration && !['authStatus', 'authLogin', 'authCancel', 'authLogout', 'status', 'window', 'shutdown'].includes(callback.op)) { callback.reject(new Error('工作区已切换，请重试。')); return; }
+    // 注销会先退出登录，再异步清理本机数据。只接受紧随这次退出返回的清理结果。
+    const deletionReceipt = callback.accountDeletion && message.ok && message.result?.deleted === true &&
+      !authenticationState.isAuthenticated && !authenticationState.isLoggingIn && callback.generation + 1 === authenticationGeneration;
+    if (callback.generation !== authenticationGeneration && !deletionReceipt &&
+        !['authStatus', 'authLogin', 'authCancel', 'authLogout', 'status', 'window', 'shutdown'].includes(callback.op)) {
+      callback.reject(new Error('工作区已切换，请重试。')); return;
+    }
     if (message.ok) callback.resolve(message.result);
     else {
       if (message.errorCode === 'authentication_required' && callback.generation === authenticationGeneration) {

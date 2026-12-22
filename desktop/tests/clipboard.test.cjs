@@ -41,3 +41,49 @@ test('clipboard expiry leaves other content and rich formats alone', () => {
   timer.clear();
   assert.equal(clipboard.readText(), 'test');
 });
+
+test('clipboard expiry retries a busy clipboard and rechecks the contents before clearing', t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const { clipboard, timer } = simulate();
+  const clear = clipboard.clear;
+  let busy = true;
+  clipboard.clear = () => {
+    if (busy) throw new Error('Unavailable');
+    clear();
+  };
+  timer.copy('first', 15);
+  t.mock.timers.tick(15000);
+  assert.equal(clipboard.readText(), 'first');
+  busy = false;
+  t.mock.timers.tick(200);
+  assert.equal(clipboard.readText(), '');
+
+  busy = true;
+  timer.copy('second', 30);
+  t.mock.timers.tick(30000);
+  clipboard.writeText('newer');
+  busy = false;
+  t.mock.timers.tick(200);
+  assert.equal(clipboard.readText(), 'newer');
+});
+
+test('expiry retries cannot shorten a later timer or keep running after quit', t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const { clipboard, timer } = simulate();
+  let busy = true;
+  clipboard.availableFormats = () => {
+    if (busy) throw new Error('Unavailable');
+    return ['text/plain'];
+  };
+  timer.copy('same', 15);
+  t.mock.timers.tick(15000);
+  timer.copy('same', 60);
+  busy = false;
+  t.mock.timers.tick(200);
+  assert.equal(clipboard.readText(), 'same');
+  busy = true;
+  timer.clear();
+  busy = false;
+  t.mock.timers.tick(60000);
+  assert.equal(clipboard.readText(), 'same');
+});

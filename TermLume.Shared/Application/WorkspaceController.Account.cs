@@ -45,6 +45,9 @@ public sealed partial class WorkspaceController
     {
         if (workspaceContext?.Kind != "personal")
             throw new InvalidOperationException("请先切换到个人工作区再注销。");
+        // 注销是账号操作，服务端不会使用选择的工作区 ID。先等缓存重新连上原个人区。
+        if (!synchronizationAvailable)
+            throw new InvalidOperationException("请先连接工作区服务。");
         if (sessions.Count != 0 || sftpSessions.Count != 0 || transferJobs.Count != 0)
             throw new InvalidOperationException("请先断开 SSH、SFTP 连接并结束传输，再注销账号。");
         if (outbox is not null && outbox.Pending.Count > 0)

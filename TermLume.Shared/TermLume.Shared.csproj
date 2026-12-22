@@ -3,7 +3,7 @@
     <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>0.16.0</Version>
+    <Version>0.17.0</Version>
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
     <WarningsAsErrors>$(WarningsAsErrors);NU1903;NU1904</WarningsAsErrors>
@@ -15,5 +15,7 @@
     <!-- IdentityModel 传递依赖的 10.0.2 受 GHSA-jhxf-6qff-p2jg 影响。 -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
     <EmbeddedResource Include="Resources/LoginCallback.*" />
+    <AssemblyMetadata Include="TermLumeUpdateSignerSha256" Value="$(TermLumeUpdateSignerSha256)" Condition="'$(TermLumeUpdateSignerSha256)' != ''" />
+    <AssemblyMetadata Include="TermLumeReleaseTag" Value="$(TermLumeReleaseTag)" Condition="'$(TermLumeReleaseTag)' != ''" />
   </ItemGroup>
 </Project>

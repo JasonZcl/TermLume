@@ -15,7 +15,10 @@ test('only the backend can request a browser visit to a fixed TermLume release p
   assert.throws(() => validateRequest({ id: '1', op: 'openRelease', payload: { tag: 'v1.0.0' } }));
   assert.equal(releaseUrl('v0.10.0'), 'https://github.com/JasonZcl/TermLume/releases/tag/v0.10.0');
   assert.equal(releaseUrl('1.0.0'), 'https://github.com/JasonZcl/TermLume/releases/tag/1.0.0');
-  for (const tag of ['v1.0.0-rc.1', 'v1.0.0\n', '01.0.0', '//evil.invalid', '1.2.3?x', '1.2.3/..', '1.2.3%2f', null, ['v1.0.0']])
+  for (const tag of ['v1.0.0-rc.1', '0.17.0-beta.123456789'])
+    assert.equal(releaseUrl(tag), 'https://github.com/JasonZcl/TermLume/releases/tag/' + tag);
+  for (const tag of ['v1.0.0-rc.0', 'v1.0.0-beta.01', '0.17.0-beta.1234567890', 'v1.0.0-rc.1?x', '1.2.3-alpha.2',
+    'v1.0.0\n', '01.0.0', '//evil.invalid', '1.2.3?x', '1.2.3/..', '1.2.3%2f', null, ['v1.0.0']])
     assert.throws(() => releaseUrl(tag));
 });
 

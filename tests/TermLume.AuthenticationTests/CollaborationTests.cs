@@ -111,6 +111,48 @@ internal static class CollaborationTests
         await StalePermissionAsync(Path.Combine(directory, "stale-load-permission"), check, loading: true);
         await StalePermissionAsync(Path.Combine(directory, "stale-refresh-permission"), check, loading: false);
         await RevocationDuringSelectionAsync(Path.Combine(directory, "revoked-on-selection"), check);
+        await ReconnectAfterDeletionAsync(Path.Combine(directory, "recreated-account"), check, pending: false);
+        await ReconnectAfterDeletionAsync(Path.Combine(directory, "recreated-with-drafts"), check, pending: true);
+    }
+
+    private static async Task ReconnectAfterDeletionAsync(string directory, Action<bool, string> check, bool pending)
+    {
+        var auth = new Authentication(); var api = new Api(); var host = new Host();
+        var controller = new WorkspaceController(directory, host, new Dispatcher(), auth, api);
+        Task<JsonElement> Call(string op, object? payload = null) => Send(controller, host, op, payload);
+        async Task<JsonElement> State() => (await Call("workspaceSync")).GetProperty("result");
+        try
+        {
+            await Call("workspace");
+            var original = (await State()).GetProperty("dataDirectory").GetString()!;
+            var oldId = api.Personal.Context!.Id;
+            api.Offline = true;
+            await Call("workspace");
+            if (pending) await Call("saveGroup", new { name = "Previous draft" });
+            await controller.ShutdownAsync();
+            // Another device deleted the account. New authorization for the same IAM subject
+            // starts while the workspace API is unavailable. Both revisions are still zero.
+            api.Personal = new(0, new Workspace(), new(Guid.NewGuid().ToString("N"), "Personal", "personal", "owner", 0));
+            controller = new WorkspaceController(directory, host, new Dispatcher(), auth, api);
+            await Call("workspace");
+            check(!(await State()).GetProperty("connected").GetBoolean() && api.SelectedWorkspaceId == oldId,
+                "Offline personal profile stays bound to its cached workspace ID");
+            api.Offline = false;
+            var refresh = await Call("retryPendingChanges");
+            check(!refresh.GetProperty("ok").GetBoolean() && auth.State.IsAuthenticated &&
+                host.Messages.Any(item => item.GetProperty("type").GetString() == "workspaceAccessLost"),
+                "Reconnect closes an obsolete personal workspace without logging out of IAM");
+            await Call("workspace");
+            var state = await State();
+            check(state.GetProperty("personalWorkspaceChanged").GetBoolean() &&
+                state.GetProperty("dataDirectory").GetString() != original && state.GetProperty("pending").GetInt32() == 0 &&
+                api.LastChange is null && api.Personal.Workspace.Groups.Count == 0,
+                "A replacement personal workspace receives neither old drafts nor the old cache directory");
+            var old = WorkspaceOutbox.Load(original, api.Personal);
+            check(!old.Conflict && old.Pending.Count == (pending ? 1 : 0) && old.Confirmed.Context?.Id == oldId,
+                "Original offline outbox survives without being submitted or marked conflicted");
+        }
+        finally { await controller.ShutdownAsync(); }
     }
 
     private static async Task ScopedEditsAsync(string directory, Action<bool, string> check)
@@ -261,7 +303,8 @@ internal static class CollaborationTests
             var value = new Workspace(); value.Groups.Add("Shared"); value.Hosts.Add(new HostProfile { Id = Guid.NewGuid().ToString("N"), Name = "Shared host", Address = "shared.test", Group = "Shared" });
             Team = new(0, value, new(Guid.NewGuid().ToString("N"), "Team", "shared", "viewer", 0));
         }
-        private WorkspaceSnapshot Current => SelectedWorkspaceId is null ? Personal : Team;
+        private WorkspaceSnapshot Current => SelectedWorkspaceId is null || SelectedWorkspaceId == Personal.Context!.Id ? Personal :
+            SelectedWorkspaceId == Team.Context!.Id ? Team : throw new WorkspacePermissionException();
         private void Available() { if (Revoked) throw new WorkspaceAccessException(); if (Offline) throw new IOException("Synthetic offline API"); }
         public Task<WorkspaceSnapshot> ReadAsync(CancellationToken token) { Available(); return PendingRead?.Task ?? Task.FromResult(Current with { Workspace = WorkspaceChanges.Clone(Current.Workspace) }); }
         public Task<WorkspaceSnapshot> ChangeAsync(WorkspaceChange change, CancellationToken token)
@@ -270,7 +313,7 @@ internal static class CollaborationTests
             if (change.OperationId is { } id && applied.Contains(id)) return ReadAsync(token);
             if (change.ExpectedRevision != Current.Revision) throw new WorkspaceConflictException();
             var next = Current with { Revision = Current.Revision + 1, Workspace = WorkspaceChanges.Apply(Current.Workspace, change.Operation, change.Payload, OperatingSystem.IsMacOS(), change.NewId), Context = Current.Context! with { Revision = Current.Revision + 1 } };
-            if (SelectedWorkspaceId is null) Personal = next; else Team = next;
+            if (Current == Personal) Personal = next; else Team = next;
             if (change.OperationId is { } operation) applied.Add(operation);
             if (LoseNextResponse) { LoseNextResponse = false; throw new IOException("Synthetic response lost after commit"); }
             return Task.FromResult(next);

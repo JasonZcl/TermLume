@@ -30,7 +30,7 @@ npm --prefix desktop test
 npm --prefix desktop run test:backend
 ```
 
-SSH / SFTP 测试的隔离 Python 环境按根目录 README 配置后运行 `dotnet run --project tests/TermLume.SecurityTests -c Release`。涉及 API、数据库或权限的变更，另运行 `node --test tests/workspace-api.integration.cjs`，并用 `TERMLUME_TEST_DOCKER_IMAGE` 指定构建后的镜像重复验证。测试使用隔离临时目录和可清理的测试身份；不要在常规测试中创建长期保留的业务库。
+SSH / SFTP 测试的隔离 Python 环境按[开发指南](docs/development.md#安全回归测试)配置后运行 `dotnet run --project tests/TermLume.SecurityTests -c Release`。涉及 API、数据库或权限的变更，先在 Windows 的 PowerShell 7.2 以上运行 `./tools/Test-WorkspaceUpgrade.ps1 -Upgrade`。使用临时数据库验证完升级后，按[服务端验证步骤](docs/postgresql.md#验证)核对生产构建。测试使用隔离临时目录和可清理的测试身份；不要在常规测试中创建长期保留的业务库。
 
 ## 桌面端打包
 

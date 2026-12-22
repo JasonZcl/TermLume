@@ -45,6 +45,8 @@ internal sealed class WindowsWorkspaceHost(Window owner, Action<object> send) : 
         owner.Dispatcher.VerifyAccess();
         if (owner is MainWindow { WindowLocked: true }) throw new OperationCanceledException("请先解锁工作空间。");
         var request = JsonSerializer.SerializeToElement(payload, WorkspaceStore.JsonOptions);
+        if (operation == "installUpdate" && typeof(T) == typeof(bool) && owner is MainWindow window)
+            return InstallUpdateAsync<T>(window, request);
         try
         {
             object? result = operation switch
@@ -53,10 +55,11 @@ internal sealed class WindowsWorkspaceHost(Window owner, Action<object> send) : 
                 "trustHost" => ShowNotice(request, confirmTrust: true),
                 "securityNotice" => ShowNotice(request),
                 "pickFolder" => PickFolder(request),
-                "exportLogs" or "exportWorkspace" => PickLogExport(request),
+                "exportLogs" or "exportWorkspace" or "exportDiagnostics" => PickLogExport(request),
                 "importWorkspace" => PickWorkspaceImport(request),
                 "openBrowser" => OpenBrowser(request),
                 "openRelease" => OpenRelease(request),
+                "openFeedback" => OpenFeedback(),
                 "copy" => Copy(request.GetProperty("text").GetString()!, request.GetProperty("clearAfter").GetInt32()),
                 "paste" => Clipboard.ContainsText() ? Clipboard.GetText() : "",
                 "pickKey" => PickKey(),
@@ -72,7 +75,8 @@ internal sealed class WindowsWorkspaceHost(Window owner, Action<object> send) : 
                 "copy" or "paste" => "无法访问剪贴板，请稍后重试。",
                 "openBrowser" => "无法打开系统浏览器，请检查默认浏览器设置。",
                 "openRelease" => "无法打开发布页面。",
-                "pickFolder" or "pickKey" or "exportLogs" or "exportWorkspace" or "importWorkspace" => "无法打开文件选择窗口，请检查路径和访问权限。",
+                "openFeedback" => "无法打开反馈页面，请检查默认浏览器设置。",
+                "pickFolder" or "pickKey" or "exportLogs" or "exportWorkspace" or "exportDiagnostics" or "importWorkspace" => "无法打开文件选择窗口，请检查路径和访问权限。",
                 _ => "原生操作失败或已取消。"
             }, error);
         }
@@ -105,10 +109,19 @@ internal sealed class WindowsWorkspaceHost(Window owner, Action<object> send) : 
     private static bool OpenRelease(JsonElement request)
     {
         var tag = request.GetProperty("tag").GetString();
-        if (!DesktopUpdates.IsReleaseTag(tag)) throw new InvalidDataException("无效的发布版本。");
+        if (!DesktopUpdates.IsUpdateTag(tag)) throw new InvalidDataException("无效的发布版本。");
         Process.Start(new ProcessStartInfo("https://github.com/JasonZcl/TermLume/releases/tag/" + tag) { UseShellExecute = true });
         return true;
     }
+
+    private static bool OpenFeedback()
+    {
+        Process.Start(new ProcessStartInfo("https://github.com/JasonZcl/TermLume/issues/new") { UseShellExecute = true });
+        return true;
+    }
+
+    private static async Task<T?> InstallUpdateAsync<T>(MainWindow window, JsonElement request) =>
+        (T)(object)await window.InstallUpdateAsync(request);
 
     private object? RequestSecret(JsonElement request, bool legacy)
     {

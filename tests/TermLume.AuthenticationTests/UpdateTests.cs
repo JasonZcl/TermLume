@@ -58,12 +58,35 @@ internal static class UpdateTests
         check((await updates.CheckAsync(true, default)).Checked && handler.Count == 3,
             "Users can check manually when automatic checks are off");
         updates.SetAutomatic(true);
-        check((await Create(version: "0.10.0").CheckAsync(true, default)).Status == "current" &&
-            (await Create(version: "1.0.0").CheckAsync(true, default)).Available is null,
-            "Identical versions and downgrades are never offered");
+        check(await Create(version: "0.10.0").CheckAsync(true, default) is
+            { Status: "missing", UnavailableVersion: "0.21.0", Available: null },
+            "Newer releases for other platforms do not imply that Windows is up to date");
+        check(await Create(version: "1.0.0").CheckAsync(true, default) is
+            { Status: "current", UnavailableVersion: null, Available: null }, "Downgrades are never offered");
         check((await Create("macOS-arm64").CheckAsync(true, default)).Available?.Version == "0.20.0" &&
             (await Create("macOS-x64").CheckAsync(true, default)).Available?.Version == "0.21.0",
             "macOS releases select matching DMG or ZIP assets for the running architecture");
+        var installed = Release("v0.15.0", "TermLume-0.15.0-win-x64-Setup.exe");
+        var emptyRelease = new { tag_name = "v0.16.0", draft = false, prerelease = false, assets = Array.Empty<object>() };
+        var desktop = Create(version: "0.15.0");
+        handler.Releases = [installed, Release("v1.0.0", windows, draft: true), Release("v2.0.0", windows, prerelease: true)];
+        check(await desktop.CheckAsync(true, default) is { Status: "current", UnavailableVersion: null, Available: null },
+            "Drafts and prereleases do not change current status");
+        handler.Releases = [emptyRelease, installed];
+        check(await desktop.CheckAsync(true, default) is { Status: "missing", UnavailableVersion: "0.16.0", Available: null },
+            "A public v0.16.0 release with no assets is not mistaken for v0.15.0 being current");
+        try { desktop.RequireRelease("0.16.0"); throw new Exception("Empty release was downloadable"); }
+        catch (InvalidOperationException) { check(true, "An empty release has no download action"); }
+        handler.Status = HttpStatusCode.ServiceUnavailable;
+        check(await desktop.CheckAsync(true, default) is { Status: "failed", UnavailableVersion: null, Available: null },
+            "Failed checks clear the previous unavailable version");
+        handler.Status = HttpStatusCode.OK;
+        handler.Releases = [installed, Release("v0.16.0", "TermLume-0.16.0-win-x64-Setup.exe.sha256")];
+        check(await desktop.CheckAsync(true, default) is { Status: "missing", UnavailableVersion: "0.16.0", Available: null },
+            "Uploading only the checksum cannot make a release downloadable");
+        handler.Releases = [installed, Release("v0.16.0", "TermLume-0.16.0-win-x64-Setup.exe")];
+        check(await desktop.CheckAsync(true, default) is { Status: "available", UnavailableVersion: null, Available.Version: "0.16.0" },
+            "A manual recheck immediately offers the installer once it has been uploaded");
         handler.Status = HttpStatusCode.ServiceUnavailable;
         clock.AdvanceDays(1);
         var count = handler.Count;

@@ -1,0 +1,143 @@
+name: Windows release
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  checks:
+    if: github.repository == 'JasonZcl/TermLume' && github.ref_type == 'tag'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a matching tag on main with release notes
+        run: |
+          . ./tools/WindowsRelease.ps1
+          $project = [xml](Get-Content -Raw TermLume.Windows/TermLume.Windows.csproj)
+          $version = [string]$project.Project.PropertyGroup.Version
+          Get-TermLumeRelease $env:GITHUB_REF_NAME $version
+          if (-not (Get-Content -Raw -LiteralPath "docs/releases/$version.md").Trim()) { throw 'Missing release notes.' }
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE) { throw 'Only commits already merged into main can be released.' }
+          ./tools/Test-WindowsRelease.ps1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Desktop regression tests
+        run: |
+          python -m pip install paramiko==4.0.0
+          if ($LASTEXITCODE) { throw 'Could not install SSH fixture dependency.' }
+          $env:TERMLUME_TEST_PYTHON = (Get-Command python).Source
+          dotnet run --project tests/TermLume.AuthenticationTests -c Release -r win-x64
+          if ($LASTEXITCODE) { throw 'Desktop and updater regressions failed.' }
+          node --test tests/*.test.cjs desktop/tests/*.test.cjs
+
+  sign:
+    needs: checks
+    environment: windows-release
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      SIGNER_PIN: ${{ vars.WINDOWS_SIGNER_SHA256 }}
+    outputs:
+      signer: ${{ steps.identity.outputs.pin }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Install verified Inno Setup 6.7.4
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
+          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $setup
+          if ((Get-FileHash $setup).Hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c' -or
+              (Get-AuthenticodeSignature $setup).Status -ne 'Valid') { throw 'Inno Setup verification failed.' }
+          $dir = Join-Path $env:RUNNER_TEMP 'Inno'
+          $options = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /SP- /NOICONS /DIR="' + $dir + '"'
+          $install = Start-Process -FilePath $setup -ArgumentList $options -WindowStyle Hidden -PassThru -Wait
+          if ($install.ExitCode -ne 0 -or -not (Test-Path "$dir\ISCC.exe")) { throw 'Inno Setup installation failed.' }
+      - name: Import the environment certificate on this disposable runner
+        id: identity
+        env:
+          PFX_DATA: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
+        run: |
+          . ./tools/WindowsRelease.ps1
+          if ($env:SIGNER_PIN -notmatch '\A[0-9A-Fa-f]{64}\z' -or -not $env:PFX_DATA -or -not $env:PFX_PASSWORD) {
+            throw 'Configure the windows-release environment. Unsigned releases are forbidden.'
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP ("signer-" + [guid]::NewGuid().ToString('N') + '.pfx')
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_DATA))
+            $password = ConvertTo-SecureString $env:PFX_PASSWORD -AsPlainText -Force
+            Import-PfxCertificate -FilePath $pfx -Password $password -CertStoreLocation Cert:\CurrentUser\My | Out-Null
+            $cert = Get-TermLumeSigningIdentity $env:SIGNER_PIN
+            "pin=$(Get-TermLumeSignerHash $cert)" >> $env:GITHUB_OUTPUT
+          } finally {
+            if (Test-Path -LiteralPath $pfx) { Remove-Item -LiteralPath $pfx -Force }
+          }
+      - name: Build, timestamp and validate
+        run: |
+          $iscc = Join-Path $env:RUNNER_TEMP 'Inno\ISCC.exe'
+          $build = Join-Path $env:RUNNER_TEMP 'TermLumeBuild'
+          try {
+            ./tools/Build-Installer.ps1 -SignerSha256 $env:SIGNER_PIN -ReleaseTag $env:GITHUB_REF_NAME -IsccPath $iscc -BuildDirectory $build
+          } finally {
+            . ./tools/WindowsRelease.ps1
+            $cert = Get-TermLumeSigningIdentity $env:SIGNER_PIN
+            Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey -Force
+          }
+          ./tools/Test-Installer.ps1 -BuildDirectory $build -IsccPath $iscc
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-windows
+          path: |
+            artifacts/TermLume-*-win-x64-Setup.exe
+            artifacts/TermLume-*-win-x64-Setup.exe.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: sign
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-windows
+          path: signed-windows
+      - name: Check signatures again and publish only after verifying both uploads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNER_PIN: ${{ needs.sign.outputs.signer }}
+        run: ./tools/Publish-WindowsRelease.ps1 -Directory ./signed-windows -SignerSha256 $env:SIGNER_PIN

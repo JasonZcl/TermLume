@@ -31,6 +31,58 @@ test('English messages preserve the numbered values used by native and web dialo
   }
 });
 
+test('About distinguishes a published release without an installer from an up-to-date client', async () => {
+  const context = await translations();
+  context.document.addEventListener = () => {};
+  context.escapeHtml = String;
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../TermLume.Windows/Web/updates.js'), 'utf8'), context);
+  const card = state => {
+    context.snapshot = state;
+    return vm.runInContext('updateState = snapshot; desktopUpdateSettings()', context);
+  };
+  const missing = { status: 'missing', unavailableVersion: '0.16.0', available: null };
+  assert.match(card(missing), /TermLume 0\.16\.0 已发布，暂未提供适用于此设备的安装包。/);
+  assert.doesNotMatch(card(missing), /当前已是最新版本|data-update="(?:open|skip)"/);
+  context.setUiLanguage('en');
+  assert.match(card(missing), /TermLume 0\.16\.0 has been released, but there’s no installer for this device yet\./);
+  assert.match(card({ status: 'current' }), /You’re up to date\./);
+  assert.match(card({ status: 'available', available: { version: '0.16.0', asset: 'TermLume-0.16.0-win-x64-Setup.exe' } }),
+    /data-update="open"/);
+});
+
+test('About exposes only allowed delivery actions, with localized progress and retry', async () => {
+  const context = await translations();
+  context.document.addEventListener = () => {};
+  context.escapeHtml = text => String(text).replaceAll('<', '&lt;');
+  context.$ = () => null;
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../TermLume.Windows/Web/updates.js'), 'utf8'), context);
+  const render = delivery => {
+    context.snapshot = { status: 'available', channel: 'preview', delivery,
+      available: { version: '0.18.0-rc.1', asset: 'TermLume-0.18.0-rc.1-win-x64-Setup.exe', notes: '<img onerror=alert(1)>' } };
+    return vm.runInContext('updateState = snapshot; desktopUpdateSettings()', context);
+  };
+  for (const delivery of ['browser', 'unsigned', 'checksum']) {
+    const card = render(delivery);
+    assert.match(card, /data-update="open"/);
+    assert.doesNotMatch(card, /data-update="(?:download|install)"|<img/);
+  }
+  assert.match(render('failed'), /重试下载/);
+  assert.match(render('ready'), /data-update="install"/);
+  assert.doesNotMatch(render('invalid'), /data-update="install"/);
+  context.setUiLanguage('en');
+  assert.match(render('invalid'), /Installation is blocked/);
+  assert.match(render('download'), /Download update/);
+  assert.match(render('download'), /value="preview" selected>Preview/);
+  vm.runInContext("updateProgress = { version: '0.18.0-rc.1', percent: 0 }; updateBusy = true;", context);
+  context.showUpdateProgress({ version: 'unrelated-version', received: 3, total: 4 });
+  assert.match(render('download'), /Downloading 0%/);
+  context.showUpdateProgress({ version: '0.18.0-rc.1', received: 3, total: 4 });
+  assert.match(render('download'), /Downloading 75%/);
+  assert.match(render('download'), /data-update="cancel">Cancel download/);
+  context.showUpdateProgress({ version: '0.18.0-rc.1', received: 4, total: 4 });
+  assert.match(render('download'), /Verifying the installer and publisher signature/);
+});
+
 test('form validation uses the application language and keeps the numeric limits intact', async () => {
   const { validationHint, setUiLanguage } = await translations();
   for (const [state, field, key, value] of [

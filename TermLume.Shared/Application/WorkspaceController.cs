@@ -62,12 +62,17 @@ public sealed partial class WorkspaceController
     {
         string? id = null;
         string? operation = null;
+        var tracksWork = false;
         long? requestGeneration = null;
         try
         {
             id = request.GetProperty("id").GetString();
             if (string.IsNullOrEmpty(id) || id.Length > 100) throw new InvalidDataException("请求标识无效。");
             operation = request.GetProperty("op").GetString();
+            if (installingUpdate && operation is not ("status" or "shutdown"))
+                throw new InvalidOperationException("应用正在退出。");
+            tracksWork = operation is not ("updates" or "status" or "shutdown");
+            if (tracksWork) activeRequests++;
             if (deletingAccount && operation is not ("shutdown" or "status"))
                 throw new InvalidOperationException("正在注销 TermLume 账号，请稍候。");
             if (shuttingDown && operation != "shutdown") throw new OperationCanceledException("应用正在退出。");
@@ -101,6 +106,7 @@ public sealed partial class WorkspaceController
                 "monitor" => await MonitorAsync(payload, generation),
                 "forwarding" => await HandleForwardingAsync(payload, generation),
                 "updates" => await HandleUpdatesAsync(payload, generation),
+                "diagnostics" => await HandleDiagnosticsAsync(payload, generation),
                 "workspaceAdmin" => await AdministerWorkspaceAsync(payload, generation),
                 "selectWorkspace" => await SelectWorkspaceAsync(payload, generation, selected => requestGeneration = selected),
                 "retryPendingChanges" => await RefreshWorkspaceAsync(generation),
@@ -150,7 +156,11 @@ public sealed partial class WorkspaceController
                 retryable = failure?.Retryable ?? false, connectionError = failure?.Code,
                 errorCode = staleWorkspace || exception is WorkspaceContextChangedException ? "workspace_changed" : exception is AccountRequiredException or WorkspaceAccessException ? "authentication_required" : exception is WorkspaceConflictException ? "workspace_conflict" : exception is WorkspacePermissionException ? "workspace_forbidden" : null });
         }
-        finally { NotifyValidationChange(); }
+        finally
+        {
+            if (tracksWork) activeRequests--;
+            NotifyValidationChange();
+        }
     }
 
     private ConnectionSettings ConfigureConnections(JsonElement payload)

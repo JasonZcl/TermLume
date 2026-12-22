@@ -142,7 +142,8 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
       }
       if (operation === 'trustHost') return true;
       if (operation === 'pickFolder') return root;
-      if (operation === 'exportLogs') return exportPath;
+      if (operation === 'exportLogs' || operation === 'exportDiagnostics') return exportPath;
+      if (operation === 'openFeedback') return true;
       throw new Error('Unexpected native operation');
     }, () => {});
     backend = startInteractive();
@@ -153,6 +154,8 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
     };
     const denied = await backend.request({ id: 'before-login', op: 'workspace', payload: {} });
     assert.equal(denied.ok, false); assert.equal(denied.errorCode, 'authentication_required');
+    const noDiagnostics = await backend.request({ id: 'before-preview', op: 'diagnostics', payload: { action: 'preview' } });
+    assert.equal(noDiagnostics.errorCode, 'authentication_required');
     await call('authLogin');
     const workspace = await call('workspace');
     assert.equal(workspace.hosts.length, 0);
@@ -313,6 +316,50 @@ test('stdio bridge preserves SSH, SFTP, credentials, trust, logs and saved data'
     const logs = await call('logs');
     const entries = logs.entries;
     assert.ok(entries.length);
+    await t.test('diagnostics export only the reviewed allowlist and never send the report to the browser', async () => {
+      const initialPath = exportPath;
+      const diagnostic = (action, extras = {}) => call('diagnostics', { action, ...extras });
+      const old = await diagnostic('preview');
+      const { previewId, json } = await diagnostic('preview');
+      const report = JSON.parse(json);
+      assert.deepEqual(Object.keys(report).sort(), ['schema', 'application', 'version', 'platform', 'systemVersion',
+        'architecture', 'dotnetVersion', 'sshNetVersion', 'language', 'sync', 'updates'].sort());
+      assert.deepEqual(Object.keys(report.updates).sort(), ['channel', 'delivery', 'status']);
+      assert.equal(report.application, 'TermLume');
+      assert.equal(report.updates.channel, 'stable');
+      assert.doesNotMatch(json, /127\.0\.0\.1|test-only|synthetic|echo|loopback|private|secret|[\\/]|\.txt|\.json|@[a-z]/i);
+      assert.ok(!json.includes(host.id) && !json.includes(previewId) && !json.includes(root));
+      const deny = async payload => {
+        const response = await backend.request({ id: crypto.randomUUID(), op: 'diagnostics', payload });
+        assert.equal(response.ok, false);
+        assert.ok(!JSON.stringify(response).includes(root));
+      };
+      const before = prompts.length;
+      await deny({ action: 'export', previewId: old.previewId });
+      await deny({ action: 'export', previewId, path: initialPath, json: 'forged' });
+      await deny({ action: 'feedback', url: 'https://example.invalid' });
+      assert.equal(prompts.length, before);
+      const save = { action: 'export', previewId };
+      exportPath = null;
+      assert.equal(await diagnostic('export', { previewId }), false);
+      exportPath = path.join(dataDirectory, 'extra.json');
+      await deny(save);
+      assert.ok(!fs.existsSync(exportPath));
+      exportPath = path.join(root, 'report.txt');
+      await deny(save);
+      assert.ok(!fs.existsSync(exportPath));
+      exportPath = path.join(root, 'report.json');
+      assert.equal(await diagnostic('export', { previewId }), true);
+      assert.equal(fs.readFileSync(exportPath, 'utf8'), json);
+      fs.writeFileSync(exportPath, 'keep');
+      await deny(save);
+      assert.equal(fs.readFileSync(exportPath, 'utf8'), 'keep');
+      const browserCalls = prompts.length;
+      assert.equal(await diagnostic('feedback'), true);
+      assert.equal(prompts.length, browserCalls + 1);
+      assert.deepEqual(prompts.at(-1), { operation: 'openFeedback', payload: null });
+      exportPath = initialPath;
+    });
     assert.equal(await call('exportLogs', { ids: entries.map(entry => entry.id) }), true);
     assert.ok(fs.existsSync(exportPath));
     const scopedDirectory = (await call('workspaceSync')).dataDirectory;

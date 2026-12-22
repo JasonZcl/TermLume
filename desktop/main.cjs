@@ -171,6 +171,7 @@ async function hostRequest(operation, payload = {}) {
   switch (operation) {
     case 'openBrowser': await shell.openExternal(authorizationUrl(payload.url)); return true;
     case 'openRelease': await shell.openExternal(releaseUrl(payload.tag)); return true;
+    case 'openFeedback': await shell.openExternal('https://github.com/JasonZcl/TermLume/issues/new'); return true;
     case 'copy': return timedClipboard.copy(payload.text, payload.clearAfter);
     case 'paste': return clipboard.readText();
     case 'pickKey': return enqueuePrompt(async () => {
@@ -186,7 +187,7 @@ async function hostRequest(operation, payload = {}) {
       const result = await dialog.showOpenDialog(mainWindow, { title: payload.title, properties: ['openFile'], filters: [{ name: 'TermLume JSON', extensions: ['json'] }] });
       return result.canceled ? null : result.filePaths[0];
     });
-    case 'exportWorkspace': case 'exportLogs': return enqueuePrompt(async () => {
+    case 'exportWorkspace': case 'exportLogs': case 'exportDiagnostics': return enqueuePrompt(async () => {
       const result = await dialog.showSaveDialog(mainWindow, { title: payload.title, defaultPath: payload.name, filters: [{ name: 'JSON', extensions: ['json'] }] });
       return result.canceled ? null : result.filePath;
     });

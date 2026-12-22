@@ -100,7 +100,7 @@ npm --prefix desktop run test:desktop
 
 认证测试使用随机回环端口和临时 RSA 密钥，不读取 IAM 的真实用户或数据库。覆盖登录前访问限制、回调、签名与声明、授权拒绝、刷新轮换、撤销、取消、端口占用和并发换号。桥接和 Electron 测试在本机完成 PKCE 和签名校验，桥接测试还会结束后端进程，再用同一临时目录启动，验证登录和工作区恢复。
 
-SSH / SFTP 测试需要 README 所述的隔离 Paramiko 环境。`test:iam-outage` 约需 75 秒，使用本机 SSH、SFTP 服务和模拟 IAM，验证后台校验失败、保留已有连接、拦截新请求和自动恢复。
+SSH / SFTP 测试需要[开发指南](development.md#安全回归测试)中的隔离 Paramiko 环境。`test:iam-outage` 约需 75 秒，使用本机 SSH、SFTP 服务和模拟 IAM，验证后台校验失败、保留已有连接、拦截新请求和自动恢复。
 
 macOS 上将认证测试的 RID 改为 `osx-arm64` 或 `osx-x64`。Windows 上通过测试不代替 macOS 钥匙串、系统浏览器与回环网络的真机验收。
 

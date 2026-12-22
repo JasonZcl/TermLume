@@ -5,12 +5,13 @@ using System.Text.Json.Serialization;
 
 namespace TermLume.Shared.Services;
 
-public sealed record DesktopRelease(string Tag, string Version, string Asset, string Notes);
+public sealed record DesktopRelease(string Tag, string Version, string Asset, string Notes, long Size, bool HasChecksum);
 public sealed record UpdateStatus(bool Automatic, string? SkippedVersion, int RetryAfterSeconds,
-    string Status, DesktopRelease? Available, bool Checked);
+    string Status, DesktopRelease? Available, bool Checked, string? UnavailableVersion,
+    string Channel, string Delivery, string CurrentVersion);
 
 // 只读取公开版本信息。使用独立的 HTTP 客户端，绝不把 IAM 请求头、Cookie 或工作区数据带到 GitHub。
-public sealed class DesktopUpdates(string directory, Version currentVersion, string platform, HttpClient client, TimeProvider clock)
+public sealed partial class DesktopUpdates(string directory, Version currentVersion, string platform, HttpClient client, TimeProvider clock)
 {
     private const string Feed = "https://api.github.com/repos/JasonZcl/TermLume/releases?per_page=100";
     private static readonly HttpClient PublicClient = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
@@ -27,15 +28,26 @@ public sealed class DesktopUpdates(string directory, Version currentVersion, str
             (_, true, Architecture.Arm64) => "macOS-arm64",
             (_, true, Architecture.X64) => "macOS-x64",
             _ => ""
-        }, PublicClient, TimeProvider.System) { }
+        }, PublicClient, TimeProvider.System)
+    {
+        // 只有构建时写入且三段数字一致的预发布标记可以覆盖程序集版本。
+        if (UpdateVersion.ParseTag(UpdatePackageTrust.Metadata("TermLumeReleaseTag")) is { } tag && tag.Core == current.Core)
+            current = tag;
+        if (Packages.Enabled) _ = Task.Run(() => Packages.RemoveInstalledPackages(current));
+    }
 
-    private sealed record Preferences(bool Automatic = true, DateTimeOffset? AttemptedAt = null, string? SkippedVersion = null);
+    private readonly UpdateVersion current = new(currentVersion);
+    internal UpdatePackageDownloader Packages { get; init; } = new(directory, client);
+    private string Channel => Options.Channel == "preview" ? "preview" : "stable";
+
+    private sealed record Preferences(bool Automatic = true, DateTimeOffset? AttemptedAt = null, string? SkippedVersion = null, string Channel = "stable");
     private sealed record Asset(string? Name, string? State, long Size);
     private sealed record Release([property: JsonPropertyName("tag_name")] string? Tag, bool? Draft, bool? Prerelease,
         string? Body, Asset?[]? Assets);
     private readonly string file = Path.Combine(directory, "desktop-updates.json");
     private Preferences? preferences;
     private DesktopRelease? available;
+    private string? unavailableVersion;
     private string status = "idle";
     private bool checking;
 
@@ -66,12 +78,25 @@ public sealed class DesktopUpdates(string directory, Version currentVersion, str
     {
         var elapsed = clock.GetUtcNow() - Options.AttemptedAt;
         var delay = elapsed is { TotalDays: >= 0 and < 1 } age ? Math.Ceiling((TimeSpan.FromDays(1) - age).TotalSeconds) : 0;
-        return new(Options.Automatic, Options.SkippedVersion, (int)delay, status, available, inspected);
+        return new(Options.Automatic, Options.SkippedVersion, (int)delay, status, available, inspected, unavailableVersion, Channel, Delivery, current.ToString());
     }
 
     public UpdateStatus SetAutomatic(bool enabled)
     {
         Save(Options with { Automatic = enabled });
+        return Snapshot();
+    }
+
+    public UpdateStatus SetChannel(string channel)
+    {
+        if (channel is not ("stable" or "preview") || checking || download is not null)
+            throw new InvalidOperationException("请重新检查更新。");
+        if (channel == Channel) return Snapshot();
+        Save(Options with { Channel = channel, SkippedVersion = null, AttemptedAt = null });
+        available = null;
+        unavailableVersion = null;
+        status = "idle";
+        ResetDownload();
         return Snapshot();
     }
 
@@ -86,7 +111,7 @@ public sealed class DesktopUpdates(string directory, Version currentVersion, str
 
     public async Task<UpdateStatus> CheckAsync(bool manual, CancellationToken token)
     {
-        if (checking) return Snapshot() with { RetryAfterSeconds = 10 };
+        if (checking || download is not null) return Snapshot() with { RetryAfterSeconds = 10 };
         if (!manual && (!Options.Automatic || Snapshot().RetryAfterSeconds > 0)) return Snapshot();
         token.ThrowIfCancellationRequested();
         var previousAttempt = Options.AttemptedAt;
@@ -103,9 +128,13 @@ public sealed class DesktopUpdates(string directory, Version currentVersion, str
             var releases = JsonSerializer.Deserialize<Release?[]>(await response.Content.ReadAsByteArrayAsync(token), WorkspaceStore.JsonOptions)
                 ?? throw new JsonException();
             token.ThrowIfCancellationRequested();
-            var newest = SelectRelease(releases);
-            available = newest is not null && Version.Parse(newest.Version) > currentVersion ? newest : null;
-            status = available is not null ? "available" : newest is null ? "missing" : "current";
+            var (latest, installable) = SelectRelease(releases);
+            var next = installable is not null && UpdateVersion.ParseTag(installable.Version)!.CompareTo(current) > 0 ? installable : null;
+            if (next != available) ResetDownload();
+            available = next;
+            unavailableVersion = available is null && latest is not null && latest.CompareTo(current) > 0 ? latest.ToString() : null;
+            status = available is not null ? "available" :
+                unavailableVersion is not null || installable is null ? "missing" : "current";
         }
         catch (Exception error) when (token.IsCancellationRequested && error is OperationCanceledException or HttpRequestException or IOException)
         {
@@ -116,31 +145,31 @@ public sealed class DesktopUpdates(string directory, Version currentVersion, str
         catch (Exception error) when (!token.IsCancellationRequested &&
             error is HttpRequestException or IOException or JsonException or OperationCanceledException)
         {
+            ResetDownload();
             status = "failed";
             available = null;
+            unavailableVersion = null;
         }
         finally { checking = false; }
         return Snapshot(inspected: true);
     }
 
-    // 仅接收 vX.Y.Z / X.Y.Z，按数字比较。使用与构建脚本完全一致的文件名，不读取远端给出的链接。
-    public static bool IsReleaseTag(string? tag)
-    {
-        if (tag is not { Length: >= 5 and <= 33 }) return false;
-        var number = tag.StartsWith('v') ? tag[1..] : tag;
-        return Version.TryParse(number, out var parsed) && parsed.Build >= 0 && parsed.Revision < 0 && parsed.ToString(3) == number;
-    }
+    public static bool IsReleaseTag(string? tag) => UpdateVersion.ParseTag(tag) is { IsPreview: false };
+    public static bool IsUpdateTag(string? tag) => UpdateVersion.ParseTag(tag) is not null;
 
-    private DesktopRelease? SelectRelease(Release?[] releases)
+    private (UpdateVersion? Latest, DesktopRelease? Installable) SelectRelease(Release?[] releases)
     {
+        UpdateVersion? latest = null;
         DesktopRelease? chosen = null;
-        Version? best = null;
+        UpdateVersion? best = null;
         foreach (var item in releases)
         {
-            if (item is not { Draft: false, Prerelease: false, Assets: { } assets, Tag: { } tag } || !IsReleaseTag(tag)) continue;
-            var number = tag.TrimStart('v');
-            var version = Version.Parse(number);
-            if (best is not null && version <= best) continue;
+            if (item is not { Draft: false, Tag: { } tag } || UpdateVersion.ParseTag(tag) is not { } version ||
+                item.Prerelease != version.IsPreview || (version.IsPreview && Channel != "preview")) continue;
+            // 发布和上传附件并不同步，不能凭旧安装包断定客户端已是最新版。
+            if (version.CompareTo(latest) > 0) latest = version;
+            if (item.Assets is not { } assets || version.CompareTo(best) <= 0) continue;
+            var number = version.ToString();
             var prefix = $"TermLume-{number}-{platform}";
             string[] names = platform switch
             {
@@ -148,13 +177,15 @@ public sealed class DesktopUpdates(string directory, Version currentVersion, str
                 "macOS-x64" or "macOS-arm64" => [prefix + ".dmg", prefix + ".zip"],
                 _ => []
             };
-            var asset = names.FirstOrDefault(name => assets.Any(file => file is { State: "uploaded", Size: > 0 } && file.Name == name));
-            if (asset is null) continue;
+            var installer = names.Select(name => assets.FirstOrDefault(file =>
+                file is { State: "uploaded", Size: > 0 } && file.Name == name)).FirstOrDefault(file => file is not null);
+            if (installer?.Name is not { } asset) continue;
+            var checksum = assets.Any(file => file is { State: "uploaded", Size: > 0 and <= 1024 } && file.Name == asset + ".sha256");
             var notes = item.Body?.Trim() ?? "";
             if (notes.Length > 2000) notes = notes[..(char.IsHighSurrogate(notes[1999]) ? 1999 : 2000)] + "…";
-            chosen = new(tag, number, asset, notes);
+            chosen = new(tag, number, asset, notes, installer.Size, checksum);
             best = version;
         }
-        return chosen;
+        return (latest, chosen);
     }
 }

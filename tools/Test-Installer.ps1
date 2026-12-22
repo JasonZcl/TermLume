@@ -53,7 +53,9 @@ function Assert-SyntheticData {
 }
 
 function Build-QaInstaller([string]$QaVersion) {
-    & $IsccPath '/Q' "/DAppVersion=$QaVersion" "/DPublishDir=$payload" "/DWebViewBootstrapper=$bootstrapper" "/DOutputDir=$root" '/DQaMode=1' "/DQaRoot=$root" "/DQaAppId=$appId" (Join-Path $PSScriptRoot 'installer\TermLume.iss')
+    & (Join-Path $PSScriptRoot 'installer\Write-UpdateFiles.ps1') -PublishDirectory $payload
+    $numericVersion = $QaVersion.Split('-')[0]
+    & $IsccPath '/Q' "/DAppVersion=$numericVersion" "/DReleaseVersion=$QaVersion" "/DPublishDir=$payload" "/DWebViewBootstrapper=$bootstrapper" "/DOutputDir=$root" '/DQaMode=1' "/DQaRoot=$root" "/DQaAppId=$appId" (Join-Path $PSScriptRoot 'installer\TermLume.iss')
     if ($LASTEXITCODE -ne 0) { throw 'Isolated installer compilation failed.' }
     return Join-Path $root "TermLume-QA-$QaVersion.exe"
 }
@@ -73,8 +75,8 @@ function Invoke-QaProcess([string]$Executable, [string]$Arguments, [bool]$Expect
     }
 }
 
-function Install-Qa([string]$Setup, [string]$Name, [bool]$ExpectSuccess = $true, [string]$Target = $appDirectory) {
-    Invoke-QaProcess $Setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /NOICONS /LANG=english /DIR=`"$Target`" /LOG=`"$root\$Name.log`"" $ExpectSuccess
+function Install-Qa([string]$Setup, [string]$Name, [bool]$ExpectSuccess = $true, [string]$Target = $appDirectory, [string]$Options = '') {
+    Invoke-QaProcess $Setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /NOICONS /LANG=english /DIR=`"$Target`" /LOG=`"$root\$Name.log`" $Options" $ExpectSuccess
 }
 
 function Get-QaUninstaller {
@@ -96,6 +98,9 @@ function Uninstall-Qa([string]$Name, [bool]$DeleteData = $false, [bool]$ExpectSu
 $setup = Build-QaInstaller $version
 Remove-Item -LiteralPath (Join-Path $payload 'obsolete-program-file.txt')
 $upgrade = Build-QaInstaller $nextVersion
+[System.IO.File]::WriteAllText((Join-Path $payload 'payload-marker.txt'), 'Release candidate file')
+$candidate = Build-QaInstaller "$nextVersion-rc.1"
+Assert-Condition ((Get-Item -LiteralPath $candidate).VersionInfo.ProductVersion.TrimEnd(' ') -ceq "$nextVersion-rc.1") 'Setup metadata identifies the complete prerelease version'
 Write-SyntheticData
 Install-Qa $setup 'first-install'
 Assert-Condition (Test-Path -LiteralPath (Join-Path $appDirectory 'TermLume.exe')) 'Application files install into the isolated folder'
@@ -106,11 +111,34 @@ Assert-SyntheticData
 Install-Qa $setup 'reinstall'
 Assert-SyntheticData
 Assert-Condition ((Get-Content -LiteralPath (Join-Path $root 'reinstall.log') -Raw) -match 'Previous TermLume version uninstalled; personal data retained') 'Same-version reinstall automatically uninstalls the previous program without deleting data'
+Install-Qa $candidate 'in-app-redirect-blocked' $false (Join-Path $root 'WrongFolder') '/TERMLUMEUPDATE=1'
+Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $root 'WrongFolder\TermLume.exe'))) 'An in-app upgrade cannot be redirected to another location'
+$null = New-Item -Path (Join-Path $dataDirectory 'updates') -ItemType Directory -Force
+$pending = Join-Path $dataDirectory 'updates\installation.pending'
+[System.IO.File]::WriteAllText($pending, '')
+$lock = [System.IO.File]::Open((Join-Path $appDirectory 'TermLume.exe'), [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+try {
+    Install-Qa $candidate 'in-app-cancelled' $false $appDirectory '/TERMLUMEUPDATE=1'
+}
+finally { $lock.Dispose() }
+$rollback = Get-Content -LiteralPath (Join-Path $root 'in-app-cancelled.log') -Raw
+Assert-Condition ($rollback -match '(?s)Dest filename: .*payload-marker.txt.*Successfully installed the file' -and $rollback -match 'In-app update rolled back' -and $rollback -match 'QA would restart installed app') 'Interrupted in-app upgrade restores the app before restarting it'
+Assert-Condition ((Get-Content -LiteralPath (Join-Path $appDirectory 'payload-marker.txt') -Raw) -ceq 'Installer-owned program file') 'An overwritten application file is restored byte-for-byte'
+Assert-Condition (((Get-ItemProperty -LiteralPath $registryPath).DisplayVersion -eq $version) -and (Test-Path -LiteralPath $pending)) 'An interrupted update retains its original registration and retry notification'
+Assert-SyntheticData
+Install-Qa $candidate 'in-app-retry' $true $appDirectory '/TERMLUMEUPDATE=1'
+$retried = Get-Content -LiteralPath (Join-Path $root 'in-app-retry.log') -Raw
+Assert-Condition ($retried -match 'In-app update committed' -and $retried -match 'QA would restart installed app' -and $retried -notmatch 'Automatically uninstalling previous') 'A retry upgrades in place and requests restart without uninstalling first'
+Assert-Condition (((Get-ItemProperty -LiteralPath $registryPath).DisplayVersion -eq "$nextVersion-rc.1") -and (-not (Test-Path -LiteralPath $pending))) 'A completed update registers the full prerelease and clears the pending marker'
+Assert-Condition ((Get-Content -LiteralPath (Join-Path $appDirectory 'payload-marker.txt') -Raw) -ceq 'Release candidate file') 'An in-app update replaces the old application payload'
+Assert-SyntheticData
 Install-Qa $upgrade 'upgrade'
 Assert-SyntheticData
 Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $appDirectory 'obsolete-program-file.txt'))) 'Automatic upgrade removes obsolete installer-owned program files'
 Assert-Condition ((Get-Content -LiteralPath (Join-Path $root 'upgrade.log') -Raw) -match 'Previous TermLume version uninstalled; personal data retained') 'Upgrade waits for successful automatic removal of the previous version'
 Assert-Condition ((Get-ItemProperty -LiteralPath $registryPath).DisplayVersion -eq $nextVersion) 'Upgrade reuses the product identity and updates the version'
+Install-Qa $candidate 'prerelease-downgrade-blocked' $false
+Assert-Condition ((Get-ItemProperty -LiteralPath $registryPath).DisplayVersion -eq $nextVersion) 'A release candidate cannot overwrite the same stable release'
 Install-Qa $setup 'downgrade-blocked' $false
 Assert-Condition ((Get-Content -LiteralPath (Join-Path $root 'downgrade-blocked.log') -Raw) -match 'A newer version') 'Older installer is rejected without overwriting data'
 Install-Qa $setup 'downgrade-relocation-blocked' $false (Join-Path $root 'OlderVersionFolder')

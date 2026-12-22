@@ -19,7 +19,7 @@ function failureReply(request, error) {
 }
 
 const authenticationOperations = ['authStatus', 'authLogin', 'authCancel', 'authLogout'];
-const allowedOperations = new Set(['workspace', 'workspaceSync', 'importLegacyWorkspace', 'workspaceAdmin', 'selectWorkspace', 'retryPendingChanges', 'discardPendingChanges', 'exportWorkspace', 'importWorkspace', 'adoptTrustReference', 'knownHosts', 'logs', 'clearLogs', 'exportLogs', 'window', 'saveGroup', 'saveHost', 'deleteHost', 'favorite', 'saveSnippet', 'deleteSnippet', 'preferences', 'connectionSettings', 'connectionRoute', 'terminalLayout', 'monitor', 'agentKeys', 'localSecurity', 'sshCredentials', 'sftpPause', 'sftpCheckpoints', 'sftpForgetCheckpoint', 'sftpResume', 'sftpDiscard', 'sftpPlaces', 'profileSync', 'forwardTemplates', 'workspaceConflicts', 'sftpEditor', 'forwarding', 'updates', 'forgetKey', 'pickKey', 'connect', 'disconnect', 'input', 'resize', 'ack', 'copy', 'paste', 'sftpConnect', 'sftpDefaultLocal', 'sftpPickLocal', 'sftpLocalList', 'sftpCancel', 'sftpDisconnect', 'sftpList', 'sftpTransfer', 'sftpMutate']);
+const allowedOperations = new Set(['workspace', 'workspaceSync', 'importLegacyWorkspace', 'workspaceAdmin', 'selectWorkspace', 'retryPendingChanges', 'discardPendingChanges', 'exportWorkspace', 'importWorkspace', 'adoptTrustReference', 'knownHosts', 'logs', 'clearLogs', 'exportLogs', 'window', 'saveGroup', 'saveHost', 'deleteHost', 'favorite', 'saveSnippet', 'deleteSnippet', 'preferences', 'connectionSettings', 'connectionRoute', 'terminalLayout', 'monitor', 'agentKeys', 'localSecurity', 'sshCredentials', 'sftpPause', 'sftpCheckpoints', 'sftpForgetCheckpoint', 'sftpResume', 'sftpDiscard', 'sftpPlaces', 'profileSync', 'forwardTemplates', 'workspaceConflicts', 'sftpEditor', 'forwarding', 'updates', 'diagnostics', 'forgetKey', 'pickKey', 'connect', 'disconnect', 'input', 'resize', 'ack', 'copy', 'paste', 'sftpConnect', 'sftpDefaultLocal', 'sftpPickLocal', 'sftpLocalList', 'sftpCancel', 'sftpDisconnect', 'sftpList', 'sftpTransfer', 'sftpMutate']);
 
 function trustedFrame(event, contents, url = pageUrl) {
   return Boolean(contents && !contents.isDestroyed() && event.sender === contents && event.senderFrame === contents.mainFrame && event.senderFrame.url === url);
@@ -33,7 +33,7 @@ function authorizationUrl(raw) {
 }
 
 function releaseUrl(tag) {
-  if (typeof tag !== 'string' || !/^v?(?:0|[1-9]\d{0,9})(?:\.(?:0|[1-9]\d{0,9})){2}$/.test(tag))
+  if (typeof tag !== 'string' || !/^v?(?:0|[1-9]\d{0,9})(?:\.(?:0|[1-9]\d{0,9})){2}(?:-(?:rc|beta)\.[1-9]\d{0,8})?$/.test(tag))
     throw new Error('Invalid release tag');
   return 'https://github.com/JasonZcl/TermLume/releases/tag/' + tag;
 }

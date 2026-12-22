@@ -99,7 +99,7 @@ public partial class MainWindow : Window
 
     private async void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
-        if (args.Source != AppOrigin + "/index.html" || shuttingDown || controller is null) return;
+        if (args.Source != AppOrigin + "/index.html" || shuttingDown || pendingInstall is not null || controller is null) return;
         string? requestId = null;
         try
         {
@@ -172,6 +172,12 @@ public partial class MainWindow : Window
         try
         {
             var status = controller?.Status;
+            if (pendingInstall is not null && (WindowLocked || controller?.HasOpenWorkspace != true ||
+                status is not { Ssh: 0, Sftp: 0, Transfers: 0 }))
+            {
+                CancelUpdate();
+                return;
+            }
             if (status is not null && (status.Ssh > 0 || status.Sftp > 0 || status.Transfers > 0) &&
                 new ExitDialog(this, status.Ssh, status.Sftp, status.Transfers).ShowDialog() != true) return;
             shuttingDown = true;
@@ -179,9 +185,11 @@ public partial class MainWindow : Window
             {
                 try { if (controller is not null) await controller.ShutdownAsync(); }
                 finally { Browser.Dispose(); }
+                if (pendingInstall is not null) ((App)Application.Current).InstallOnExit = pendingInstall;
             }
             catch (Exception)
             {
+                CancelUpdate();
                 new NoticeDialog(this, "TermLume", Localization.Text("关闭工作区时发生错误。请检查远端任务和文件传输状态。")).ShowDialog();
             }
             finally

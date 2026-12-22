@@ -20,8 +20,8 @@ function bindLocalSecurity() {
     disable: ['关闭本机加密？', '此工作区的本机数据将恢复为明文。关闭后旧密钥将被删除，旧的加密文件副本将无法使用。']
   };
   function draw(state) {
-    const delay = state.seconds ?? 0;
-    const options = [0, 15, 30, 60, 120].map(n => `<option value="${n}" ${delay === n ? 'selected' : ''}>${n ? t('{0} 秒', n) : t('关闭')}</option>`).join('');
+    const placeholder = state.seconds == null ? ui`<option value="" disabled selected>未设置</option>` : '';
+    const options = placeholder + [0, 15, 30, 60, 120].map(n => `<option value="${n}" ${state.seconds === n ? 'selected' : ''}>${n ? t('{0} 秒', n) : t('关闭')}</option>`).join('');
     const buttons = state.encrypted
       ? ui`<button type="button" class="secondary-button" data-encrypt="rotate">更换密钥</button>
         <button type="button" class="subtle-button" data-encrypt="disable">关闭加密</button>`
@@ -33,17 +33,17 @@ function bindLocalSecurity() {
         `<select id="clear-clipboard-after">${options}</select>`, 'clear-clipboard-after');
     if (state.seconds == null) toast('剪贴板设置无效，请重新设置。', true);
     area.querySelector('select').addEventListener('change', event =>
-      update({ action: 'clipboard', seconds: Number(event.target.value) }, state));
+      update({ action: 'clipboard', seconds: Number(event.target.value) }));
     for (const button of area.querySelectorAll('[data-encrypt]')) {
       button.addEventListener('click', async () => {
         const action = button.dataset.encrypt;
         const [title, body] = prompts[action];
-        if (await confirmAction(t(title), t(body)) && current()) await update({ action, confirmed: true }, state);
+        if (await confirmAction(t(title), t(body)) && current()) await update({ action, confirmed: true });
       });
     }
   }
 
-  async function update(payload, before) {
+  async function update(payload) {
     if (!current()) return;
     for (const input of area.querySelectorAll('button,select')) input.disabled = true;
     try {
@@ -54,8 +54,12 @@ function bindLocalSecurity() {
       }
     } catch (error) {
       if (!current()) return;
-      if (before) { draw(before); toast(error.message, true); }
-      else area.textContent = error.message;
+      if (payload.action === 'status') area.textContent = error.message;
+      else {
+        // Some files may already have changed before a failed conversion. Never claim the old state.
+        toast(error.message, true);
+        await update({ action: 'status' });
+      }
     }
   }
   void update({ action: 'status' });

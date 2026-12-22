@@ -7,5 +7,10 @@
 .update-release p { margin: 12px 0 0; font-size: 12px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }
 .update-actions { margin-top: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .update-actions button { font-size: 12px; }
+.update-release .update-hint { color: var(--muted); }
+.update-progress { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 16px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.update-progress progress { flex: 1; min-width: 100px; height: 8px; accent-color: var(--accent); }
+#update-channel { min-width: 110px; max-width: 100%; }
+.update-progress button { font-size: 12px; }
 #desktop-update-notice { position: fixed; right: 20px; top: 65px; z-index: 9; padding: 18px; max-width: calc(100vw - 40px); border: 1px solid var(--accent-border); border-radius: 14px; background: #2a293d; box-shadow: 0 16px 48px #0c0b1555; font-size: 13px; }
 .authentication-required #desktop-update-notice { display: none; }

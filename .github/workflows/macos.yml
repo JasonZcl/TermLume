@@ -2,6 +2,11 @@ name: macOS desktop
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Optional version tag matching desktop/package.json (vX.Y.Z, vX.Y.Z-beta.N or vX.Y.Z-rc.N)
+        required: false
+        type: string
   pull_request:
     paths:
       - 'TermLume.Windows/**'
@@ -61,12 +66,16 @@ jobs:
       - name: Isolated native desktop smoke test
         run: npm --prefix desktop run test:desktop
       - name: Build macOS installers
-        run: npm --prefix desktop run dist:mac:${{ matrix.architecture }}
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+        run: node desktop/scripts/package-mac.cjs "${{ matrix.architecture }}" "$RELEASE_TAG"
       - uses: actions/upload-artifact@v4
         with:
           name: TermLume-macOS-${{ matrix.architecture }}
           path: |
             artifacts/*.dmg
             artifacts/*.zip
+            artifacts/*.dmg.sha256
+            artifacts/*.zip.sha256
           if-no-files-found: error
           retention-days: 14

@@ -1,5 +1,8 @@
 #ifndef AppVersion
-  #define AppVersion "0.16.0"
+  #define AppVersion "0.17.0"
+#endif
+#ifndef ReleaseVersion
+  #define ReleaseVersion AppVersion
 #endif
 #ifndef PublishDir
   #error PublishDir is required
@@ -20,19 +23,23 @@
   #define ProductId QaAppId
   #define ProductName "TermLume Installer QA"
   #define ProductMutex "Local\TermLume.InstallerQA"
-  #define SetupName "TermLume-QA-" + AppVersion
+  #define SetupName "TermLume-QA-" + ReleaseVersion
 #else
   #define ProductId "{C85D02AE-4D4E-4EAB-89D3-4FCF1E1BC2B3}"
   #define ProductName "TermLume"
   #define ProductMutex "Local\TermLume.Workspace"
-  #define SetupName "TermLume-" + AppVersion + "-win-x64-Setup"
+  #define SetupName "TermLume-" + ReleaseVersion + "-win-x64-Setup"
 #endif
 
 [Setup]
 ; 固定产品标识用于识别升级；程序目录与个人数据目录不能随版本号混在一起。
 AppId={{#ProductId}
 AppName={#ProductName}
-AppVersion={#AppVersion}
+AppVersion={#ReleaseVersion}
+#ifdef SignToolName
+SignTool={#SignToolName}
+SignedUninstaller=yes
+#endif
 AppPublisher=TermLume
 #ifdef QaMode
 DefaultDirName={#QaRoot}\App
@@ -49,7 +56,7 @@ MinVersion=10.0.19041
 WizardStyle=modern
 SetupIconFile=..\..\TermLume.Windows\Assets\TermLume.ico
 UninstallDisplayIcon={app}\TermLume.exe
-UninstallDisplayName={#ProductName} {#AppVersion}
+UninstallDisplayName={#ProductName} {#ReleaseVersion}
 UninstallFilesDir={app}
 UninstallLogging=yes
 UsePreviousAppDir=yes
@@ -65,6 +72,9 @@ SolidCompression=yes
 AllowNoIcons=yes
 ChangesAssociations=no
 VersionInfoVersion={#AppVersion}.0
+VersionInfoProductName={#ProductName}
+VersionInfoProductVersion={#AppVersion}.0
+VersionInfoProductTextVersion={#ReleaseVersion}
 
 [Languages]
 Name: "chinesesimplified"; MessagesFile: "Languages\ChineseSimplified.isl"
@@ -74,7 +84,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "{#PublishDir}\*"; DestDir: "{app}"; Excludes: "*.pdb,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PublishDir}\update-files.txt"; Flags: dontcopy
+Source: "{#PublishDir}\*"; DestDir: "{app}"; Excludes: "*.pdb,*.xml,update-files.txt"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#WebViewBootstrapper}"; Flags: dontcopy
 
 #ifndef QaMode
@@ -147,6 +158,8 @@ const
 
 var
   RemovePersonalData: Boolean;
+  Updating, RestartAllowed, Committed: Boolean;
+  ReplacedFiles: TStringList;
 
 function NativeGetFileAttributes(FileName: String): LongWord;
   external 'GetFileAttributesW@kernel32.dll stdcall';
@@ -290,6 +303,32 @@ begin
     (not PathHasReparsePoint(Uninstaller)) and FileExists(Uninstaller);
 end;
 
+// 同一数字版本内按 beta.N、rc.N、正式版的顺序升级。拒绝损坏的旧版登记。
+function ParseRelease(Value: String; var Number: Int64; var Stage, Sequence: Integer): Boolean;
+var
+  Suffix: String;
+  Dash: Integer;
+begin
+  Stage := 2;
+  Sequence := 0;
+  Dash := Pos('-', Value);
+  if Dash > 0 then begin
+    Result := False;
+    Suffix := Copy(Value, Dash + 1, Length(Value));
+    Value := Copy(Value, 1, Dash - 1);
+    if Pos('beta.', Suffix) = 1 then begin
+      Stage := 0;
+      Delete(Suffix, 1, 5);
+    end else if Pos('rc.', Suffix) = 1 then begin
+      Stage := 1;
+      Delete(Suffix, 1, 3);
+    end else Exit;
+    Sequence := StrToIntDef(Suffix, 0);
+    if (Sequence < 1) or (IntToStr(Sequence) <> Suffix) then Exit;
+  end;
+  Result := StrToVersion(Value, Number);
+end;
+
 function UninstallPreviousVersion(Folder, Uninstaller: String): String;
 var
   ExitCode: Integer;
@@ -310,15 +349,96 @@ begin
     Log('Previous TermLume version uninstalled; personal data retained.');
 end;
 
+// 应用内更新保持原卸载记录。每次覆盖前仅备份本次发布中同名的旧程序文件，
+// 取消或出错时在 Setup 的回滚后恢复，禁止把用户数据或整个程序目录递归搬走。
+function BackupName(Index: Integer): String;
+begin
+  Result := ExpandConstant('{tmp}\previous-') + IntToStr(Index) + '.bak';
+end;
+
+function BackupFile(Name: String): Boolean;
+begin
+  Result := False;
+  if not ContainsPath(ExpandConstant('{app}'), Name) or PathHasReparsePoint(Name) then Exit;
+  if FileExists(Name) then begin
+    if not CopyFile(Name, BackupName(ReplacedFiles.Count), True) then Exit;
+    ReplacedFiles.Add(Name);
+  end;
+  Result := True;
+end;
+
+function BackupPreviousFiles(Uninstaller: String): Boolean;
+var
+  Names: TArrayOfString;
+  Index: Integer;
+  Base: String;
+begin
+  Result := False;
+  ExtractTemporaryFile('update-files.txt');
+  if not LoadStringsFromFile(ExpandConstant('{tmp}\update-files.txt'), Names) or
+    (GetArrayLength(Names) = 0) then Exit;
+  ReplacedFiles := TStringList.Create;
+  if not BackupFile(Uninstaller) or not BackupFile(ChangeFileExt(Uninstaller, '.dat')) then Exit;
+  Base := AddBackslash(ExpandConstant('{app}'));
+  for Index := 0 to GetArrayLength(Names) - 1 do begin
+    if not BackupFile(Base + Names[Index]) then Exit;
+  end;
+  Result := True;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if Updating and (CurStep = ssPostInstall) then Committed := True;
+end;
+
+procedure DeinitializeSetup;
+var
+  Index, ExitCode: Integer;
+  Target, Marker: String;
+  Restored: Boolean;
+begin
+  if not Updating or not RestartAllowed then Exit;
+  Restored := True;
+  if not Committed then begin
+    for Index := ReplacedFiles.Count - 1 downto 0 do begin
+      Target := ReplacedFiles[Index];
+      if PathHasReparsePoint(Target) then Restored := False
+      else if not CopyFile(BackupName(Index), Target, False) then begin
+        // 正在使用的文件可能既未被安装器覆盖，也无法重新写入。
+        if not FileExists(Target) or
+          (GetSHA256OfFile(Target) <> GetSHA256OfFile(BackupName(Index))) then Restored := False;
+      end;
+    end;
+    if Restored then Log('In-app update rolled back.')
+    else Log('In-app rollback incomplete. Manual repair required.');
+  end else begin
+    Marker := AddBackslash(DataDirectory) + 'updates\installation.pending';
+    if not PathHasReparsePoint(Marker) then DeleteFile(Marker);
+    Log('In-app update committed.');
+  end;
+  ReplacedFiles.Free;
+  Target := ExpandConstant('{app}\TermLume.exe');
+  if Restored and FileExists(Target) and not PathHasReparsePoint(Target) and
+    not CheckForMutexes('{#ProductMutex}') then begin
+#ifdef QaMode
+    Log('QA would restart installed app.');
+#else
+    if not Exec(Target, '/TERMLUMERESTART', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, ExitCode) then
+      Log('Unable to restart TermLume.');
+#endif
+  end;
+end;
+
 // 写入程序文件前检查安装边界、降级风险及 WebView2，失败则中止本次安装。
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   InstalledVersion, PreviousFolder, PreviousUninstaller: String;
   CurrentVersion, PreviousVersion: Int64;
-  ExitCode: Integer;
+  ExitCode, Stage, Sequence, PreviousStage, PreviousSequence, Compared: Integer;
   HasPreviousInstallation: Boolean;
 begin
   Result := '';
+  Updating := ExpandConstant('{param:TERMLUMEUPDATE|0}') = '1';
   if ContainsPath(DataDirectory, ExpandConstant('{app}')) or
     ContainsPath(ExpandConstant('{app}'), DataDirectory) or
     PathHasReparsePoint(ExpandConstant('{app}')) then begin
@@ -335,7 +455,7 @@ begin
       Result := CustomMessage('PreviousInstallInvalid');
       Exit;
     end;
-    if not StrToVersion(InstalledVersion, PreviousVersion) then begin
+    if not ParseRelease(InstalledVersion, PreviousVersion, PreviousStage, PreviousSequence) then begin
       Result := CustomMessage('PreviousInstallInvalid');
       Exit;
     end;
@@ -343,10 +463,24 @@ begin
   else InstalledVersion := GetPreviousData('Version', '');
   if InstalledVersion = '' then
     GetVersionNumbersString(ExpandConstant('{app}\TermLume.exe'), InstalledVersion);
-  if StrToVersion('{#AppVersion}', CurrentVersion) and
-    StrToVersion(InstalledVersion, PreviousVersion) and
-    (ComparePackedVersion(PreviousVersion, CurrentVersion) > 0) then begin
-    Result := FmtMessage(CustomMessage('DowngradeBlocked'), [InstalledVersion]);
+  if not ParseRelease('{#ReleaseVersion}', CurrentVersion, Stage, Sequence) then begin
+    Result := CustomMessage('PreviousInstallInvalid');
+    Exit;
+  end;
+  if ParseRelease(InstalledVersion, PreviousVersion, PreviousStage, PreviousSequence) then begin
+    Compared := ComparePackedVersion(PreviousVersion, CurrentVersion);
+    if Compared = 0 then Compared := PreviousStage - Stage;
+    if Compared = 0 then Compared := PreviousSequence - Sequence;
+    if (Compared > 0) or (Updating and (Compared = 0)) then begin
+      Result := FmtMessage(CustomMessage('DowngradeBlocked'), [InstalledVersion]);
+      Exit;
+    end;
+  end;
+  if Updating and (not HasPreviousInstallation or not WizardSilent or
+    (CompareText(PreviousFolder, NormalizedPath(ExpandConstant('{app}'))) <> 0) or
+    not FileExists(ExpandConstant('{app}\TermLume.exe')) or
+    not FileExists(ChangeFileExt(PreviousUninstaller, '.dat'))) then begin
+    Result := CustomMessage('PreviousInstallInvalid');
     Exit;
   end;
   if not HasWebViewRuntime then begin
@@ -360,13 +494,19 @@ begin
       Exit;
     end;
   end;
-  if HasPreviousInstallation then
+  if Updating then begin
+    if not BackupPreviousFiles(PreviousUninstaller) then begin
+      Result := CustomMessage('PreviousInstallInvalid');
+      Exit;
+    end;
+    RestartAllowed := True;
+  end else if HasPreviousInstallation then
     Result := UninstallPreviousVersion(PreviousFolder, PreviousUninstaller);
 end;
 
 procedure RegisterPreviousData(PreviousDataKey: Integer);
 begin
-  SetPreviousData(PreviousDataKey, 'Version', '{#AppVersion}');
+  SetPreviousData(PreviousDataKey, 'Version', '{#ReleaseVersion}');
 end;
 
 // 静默卸载默认保留数据，仅显式参数允许清理；交互卸载另有默认保留和二次确认。

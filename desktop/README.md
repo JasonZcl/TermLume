@@ -16,9 +16,36 @@ npm run dist:mac:arm64
 # Intel: npm run dist:mac:x64
 ```
 
-`scripts/build-backend.cjs` 发布带本地安全修订 SSH.NET 的自包含后端，按运行时分目录存放，避免把 Windows DLL / 本机原生运行时混入 macOS 包。`scripts/package-mac.cjs` 只允许在 macOS 执行，创建临时构建目录，将最终 DMG / ZIP 复制到 `../artifacts/` 并输出 SHA-256。构建产物、`backend/`、`node_modules/` 都不提交 Git。应用图标由既有图形生成 `../TermLume.Windows/Assets/TermLume-mac.png`，打包时转换为 ICNS。
+`scripts/build-backend.cjs` 发布带本地安全修订 SSH.NET 的自包含后端，按运行时分目录存放，避免把 Windows DLL / 本机原生运行时混入 macOS 包。`scripts/package-mac.cjs` 只允许在 macOS 执行，创建临时构建目录，将最终 DMG、ZIP 和两份同名的 `.sha256` 校验文件复制到 `../artifacts/`。构建产物、`backend/`、`node_modules/` 都不提交 Git。应用图标由既有图形生成 `../TermLume.Windows/Assets/TermLume-mac.png`，打包时转换为 ICNS。
 
-GitHub **Actions → macOS desktop** 可手动触发两种架构的构建；相关 Pull Request 也会验证。安装包作为 Actions 附件保留 14 天，不自动创建 Release。正式发布前须人工验收，上传 DMG / ZIP 与校验值到 Release；已有 Windows EXE 不会因为源码改造而自动具备 macOS 能力。
+### 构建稳定版、Beta 和 RC
+
+不传标签时，打包使用 `desktop/package.json` 的三段版本号。预发布时在 `desktop` 目录给命令追加完整标签。下例同时构建两个架构，选择一个目标版本执行即可。
+
+```bash
+# Beta 第 1 版
+npm run dist:mac:arm64 -- v0.17.0-beta.1
+npm run dist:mac:x64 -- v0.17.0-beta.1
+
+# RC 第 1 版
+npm run dist:mac:arm64 -- v0.17.0-rc.1
+npm run dist:mac:x64 -- v0.17.0-rc.1
+```
+
+标签格式与 Windows 一致。使用 `vX.Y.Z`、`vX.Y.Z-beta.N` 或 `vX.Y.Z-rc.N`。其中 `X.Y.Z` 必须与 Electron、TermLume.Shared 和 TermLume.DesktopBackend 的版本一致，`N` 为 1 到 9 位正整数，不能带前导零。
+
+构建会同时设置 Electron 元数据和 .NET 后端的 `TermLumeReleaseTag`，核对应用包版本与文件名后再复制。不要将稳定版安装包改名当作测试版发布，否则已安装的应用无法正确判断同号 RC 或稳定版更新。以 Apple Silicon 的 RC 第 1 版为例，可以在仓库的 `artifacts` 目录校验文件。
+
+```bash
+shasum -a 256 -c TermLume-0.17.0-rc.1-macOS-arm64.dmg.sha256
+shasum -a 256 -c TermLume-0.17.0-rc.1-macOS-arm64.zip.sha256
+```
+
+### 通过 GitHub Actions 构建
+
+1. 打开 **Actions → macOS desktop → Run workflow**，选中代码所在分支。构建稳定版时留空 `release_tag`，测试版填入完整标签，例如 `v0.17.0-rc.1`。若通过标签触发手动运行并留空该字段，工作流会沿用所选 Git 标签。
+2. 等待两个架构的任务通过。下载各自的 Actions 附件并解压，检查 DMG、ZIP 和校验文件。附件保留 14 天，工作流不会自动发布到 GitHub Releases。
+3. 按下方说明完成签名、公证与真机验收，再将解压得到的文件附到**同一标签**的 Release。Beta 和 RC 要勾选 **Set as a pre-release**，稳定版保持未勾选。不要把整个 Actions 附件压缩包当作客户端安装包。
 
 ## 隔离验证
 
@@ -61,6 +88,6 @@ Windows 上可执行上述隔离测试，并交叉发布 `osx-arm64` / `osx-x64`
 3. 在每种架构上验证 `codesign --verify --deep --strict TermLume.app`、`spctl --assess --type execute --verbose TermLume.app` 和公证票据，随后使用带下载隔离标记的 DMG 在干净 Mac 安装验收。
 4. 退出旧版本、升级并核对主机 / 分组 / 指纹 / 快捷键 / 日志保留；测试中文与英文、密码与加密私钥、指纹变化拦截、磁盘 / 外接卷浏览、Finder 上传、双栏下载 / 取消、缩放和退出确认。
 
-Electron 使用 45.6.2，electron-builder 使用 26.18.1。构建依赖通过 override 固定 `tar` 8.1.5、`minimatch` 11.0.12、`@electron/asar` 4.3.4 和 `@electron/universal` 3.0.6。Windows Squirrel 构建依赖仍间接使用 `glob` 7.2.3，`npm audit` 将这一个中危公告及相关依赖链计为 8 项。TermLume 的目标为 macOS DMG / ZIP，Windows 安装包使用 Inno Setup。[glob 公告](https://github.com/isaacs/node-glob/security/advisories/GHSA-c6wh-w8c3-cv3g)
+Electron 与 electron-builder 的版本、依赖覆盖项和完整依赖树可分别在 `package.json`、`package-lock.json` 核对。每次发布前在 `desktop` 目录运行 `npm ci` 和 `npm audit`，根据当次审计结果处理依赖风险。Windows 安装包使用 Inno Setup。
 
-「设置 → 关于」支持自动或手动检查 GitHub 正式版。更新检查按运行架构选择 DMG 或 ZIP，点击下载会打开系统浏览器。安装和发布均需手动完成，见[发布说明](../docs/production.md#只发布桌面客户端)。连接设置只保存在本机，重连时仍需确认凭据。系统钥匙串用于 Aegis-IAM 刷新凭据，不保存 SSH 密码。
+「设置 → 关于」支持自动或手动检查 GitHub 正式版，也可选择测试版渠道接收 Beta 和 RC。更新检查按运行架构选择 DMG 或 ZIP，点击下载会打开系统浏览器。安装和发布均需手动完成，见[发布说明](../docs/production.md#发布桌面客户端)。连接超时、保活间隔和 SFTP 操作超时可手动同步，自动重连开关保留在本机。钥匙串中的 IAM 刷新凭据和用户选择保存的 SSH 凭据均不参与工作区同步。

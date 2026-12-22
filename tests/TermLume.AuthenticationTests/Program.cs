@@ -37,6 +37,7 @@ ForwardingTests.Run(Check);
 WindowLockTests.Run(Path.Combine(root, "window-lock"), Check);
 MessageTests.Run(Path.Combine(root, "messages"), Check);
 await UpdateTests.RunAsync(Path.Combine(root, "updates"), Check);
+await UpdateDeliveryTests.RunAsync(Path.Combine(root, "delivery"), Check);
 using var fixture = Process.Start(new ProcessStartInfo("node")
 {
     ArgumentList = { Path.Combine(AppContext.BaseDirectory, "oidc-fixture.cjs") }, UseShellExecute = false,
@@ -86,7 +87,7 @@ try
         await controller.HandleAsync(JsonSerializer.SerializeToElement(new { id, op = operation, payload = payload ?? new { } }, WorkspaceStore.JsonOptions)).WaitAsync(TimeSpan.FromSeconds(25));
         return host.Messages.Last(message => message.GetProperty("type").GetString() == "reply" && message.GetProperty("id").GetString() == id);
     }
-    foreach (var operation in new[] { "workspace", "saveHost", "saveGroup", "connect", "sftpDefaultLocal", "sftpDropUpload", "logs", "exportLogs", "preferences", "connectionSettings", "connectionRoute", "terminalLayout", "monitor", "agentKeys", "localSecurity", "sshCredentials", "sftpPause", "sftpCheckpoints", "sftpForgetCheckpoint", "sftpResume", "sftpDiscard", "sftpPlaces", "profileSync", "forwardTemplates", "workspaceConflicts", "sftpEditor", "forwarding", "updates", "copy", "paste", "pickKey" })
+    foreach (var operation in new[] { "workspace", "saveHost", "saveGroup", "connect", "sftpDefaultLocal", "sftpDropUpload", "logs", "exportLogs", "preferences", "connectionSettings", "connectionRoute", "terminalLayout", "monitor", "agentKeys", "localSecurity", "sshCredentials", "sftpPause", "sftpCheckpoints", "sftpForgetCheckpoint", "sftpResume", "sftpDiscard", "sftpPlaces", "profileSync", "forwardTemplates", "workspaceConflicts", "sftpEditor", "forwarding", "updates", "diagnostics", "copy", "paste", "pickKey" })
     {
         var denied = await Call(operation);
         Check(!denied.GetProperty("ok").GetBoolean() && denied.GetProperty("errorCode").GetString() == "authentication_required", "Backend denies unauthenticated " + operation);
@@ -119,6 +120,9 @@ try
     host.PendingCredential = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
     var connection = Call("connect", new { hostId, sessionId = Guid.NewGuid().ToString("N") });
     await host.CredentialRequested.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    var blockedUpdate = await Call("updates", new { action = "install", version = "0.18.0" });
+    Check(!blockedUpdate.GetProperty("ok").GetBoolean() && blockedUpdate.GetProperty("error").GetString()!.Contains("SSH"),
+        "An outstanding SSH credential prompt blocks update handoff before an SSH session exists");
     Check((await Call("authLogout")).GetProperty("result").GetProperty("revocationSucceeded").GetBoolean(), "Logout revokes application grant");
     host.PendingCredential.SetResult("synthetic-secret");
     Check((await connection).GetProperty("errorCode").GetString() == "authentication_required" && controller.Status.Ssh == 0, "Logout prevents a pending credential prompt from creating a connection");

@@ -94,7 +94,9 @@ public partial class MainWindow
 
     private void ShowLock(bool configure)
     {
-        if (shuttingDown || lockView is { Configuring: false }) return;
+        // 系统锁屏、会话断开及休眠会开始新的验证。即使已显示应用锁，也要清掉
+        // 之前输入的密码并让旧视图的 Windows Hello 回调失效。
+        if (shuttingDown || (configure && lockView is not null)) return;
         if (!configure && lockPolicy is null)
         {
             if (lockView is not null) DismissLock(lockView, null);
@@ -134,6 +136,15 @@ public partial class MainWindow
             retryAfter = Environment.TickCount64 + 30_000;
             failedUnlocks = 0;
         }
+        return false;
+    }
+
+    internal bool CanChangeLock(WindowLockView view)
+    {
+        if (shuttingDown || !view.Configuring || !ReferenceEquals(view, lockView)) return false;
+        // 配置期间，IAM 可能撤销授权。写入或移除本机锁时再次确认工作区仍可用。
+        if (controller?.HasOpenWorkspace == true) return true;
+        ShowLock(false);
         return false;
     }
 

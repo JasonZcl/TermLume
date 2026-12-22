@@ -51,7 +51,7 @@ internal static class LocalDataProtection
         catch (JsonException ex) { throw new IOException(Failure, ex); }
     }
 
-    private static byte[] Decode(string path, State state)
+    private static byte[] Decode(string path, State state, out int slot)
     {
         RequireRegular(path);
         using var file = File.OpenRead(path);
@@ -60,8 +60,9 @@ internal static class LocalDataProtection
         file.ReadExactly(bytes);
         var encrypted = bytes.AsSpan().StartsWith(Magic);
         if (encrypted && (bytes.Length < Header || bytes[5] is not (1 or 2))) throw new IOException(Failure);
-        var slot = encrypted ? bytes[5] : 0;
+        slot = encrypted ? bytes[5] : 0;
         if (slot != state.Slot && slot != state.Previous) throw new IOException(Failure);
+        if (!encrypted && bytes.Length > Limit) throw new IOException(Failure);
         if (!encrypted) return bytes;
         var directory = Path.GetDirectoryName(path)!;
         var key = ReadKey(directory, slot);
@@ -82,24 +83,39 @@ internal static class LocalDataProtection
         lock (Gate)
         {
             var state = ReadState(Path.GetDirectoryName(path)!);
-            return new MemoryStream(Decode(path, state), writable: false);
+            return new MemoryStream(Decode(path, state, out _), writable: false);
         }
+    }
+
+    private static void RejectSealedFile(string path)
+    {
+        using var input = File.OpenRead(path);
+        Span<byte> prefix = stackalloc byte[Magic.Length];
+        if (input.ReadAtLeast(prefix, prefix.Length, throwOnEndOfStream: false) == prefix.Length &&
+            prefix.SequenceEqual(Magic)) throw new IOException(Failure);
+    }
+
+    private static void CheckPlaintextDirectory(string directory)
+    {
+        foreach (var path in Existing(directory)) RejectSealedFile(path);
     }
 
     internal static void Write(string path, byte[] clear)
     {
         lock (Gate)
         {
-            var state = ReadState(Path.GetDirectoryName(path)!);
+            var directory = Path.GetDirectoryName(path)!;
+            var state = ReadState(directory);
             if (state.Previous.HasValue) throw new IOException(Failure);
-            // Never replace a sealed file with plaintext when its marker has gone missing.
-            if (state.Slot == 0 && File.Exists(path))
+            if (state.Slot == 0)
             {
-                RequireRegular(path);
-                using var input = File.OpenRead(path);
-                Span<byte> prefix = stackalloc byte[Magic.Length];
-                if (input.ReadAtLeast(prefix, prefix.Length, throwOnEndOfStream: false) == prefix.Length &&
-                    prefix.SequenceEqual(Magic)) throw new IOException(Failure);
+                // A missing marker must not let a new config file land in plaintext beside sealed files.
+                if (File.Exists(path))
+                {
+                    RequireRegular(path);
+                    RejectSealedFile(path);
+                }
+                else CheckPlaintextDirectory(directory);
             }
             WriteFile(path, clear, state.Slot);
         }
@@ -140,13 +156,33 @@ internal static class LocalDataProtection
         finally { File.Delete(temp); }
     }
 
+    // Ordinary startup must not depend on the availability of every optional settings file.
+    internal static void Resume(string directory)
+    {
+        lock (Gate)
+        {
+            var state = ReadState(directory);
+            if (state.Previous.HasValue) Finish(directory, state);
+        }
+    }
+
     internal static bool Configure(string directory, string action = "status")
     {
         lock (Gate)
         {
             var state = ReadState(directory);
-            if (state.Previous.HasValue) state = Finish(directory, state);
-            if (action == "status") return state.Slot != 0;
+            if (state.Previous is int previous)
+            {
+                var pending = state.Slot == 0 ? "disable" : previous == 0 ? "enable" : "rotate";
+                state = Finish(directory, state);
+                if (action == pending) return state.Slot != 0;
+            }
+            if (action == "status")
+            {
+                if (state.Slot == 0) CheckPlaintextDirectory(directory);
+                else CryptographicOperations.ZeroMemory(ReadKey(directory, state.Slot));
+                return state.Slot != 0;
+            }
             var slot = action switch
             {
                 "enable" when state.Slot == 0 => 1,
@@ -155,7 +191,7 @@ internal static class LocalDataProtection
                 _ => throw new InvalidDataException("操作参数无效。")
             };
             foreach (var path in Existing(directory))
-                CryptographicOperations.ZeroMemory(Decode(path, state));
+                CryptographicOperations.ZeroMemory(Decode(path, state, out _));
             if (slot != 0)
             {
                 var key = RandomNumberGenerator.GetBytes(32);
@@ -184,11 +220,13 @@ internal static class LocalDataProtection
         var next = new State(change.Slot);
         foreach (var path in Existing(directory))
         {
-            var clear = Decode(path, change);
+            var clear = Decode(path, change, out var slot);
             try
             {
+                // A restart may find files already verified and converted before the interruption.
+                if (slot == next.Slot) continue;
                 WriteFile(path, clear, next.Slot);
-                var check = Decode(path, next);
+                var check = Decode(path, next, out _);
                 try { if (!check.AsSpan().SequenceEqual(clear)) throw new IOException(Failure); }
                 finally { CryptographicOperations.ZeroMemory(check); }
             }

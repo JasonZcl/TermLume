@@ -107,6 +107,38 @@ class BackupTests(unittest.TestCase):
         self.assertFalse(list(self.directory.glob(".partial-*")))
         self.assertEqual(self.run_command("status"), 1)
 
+    def test_damaged_retained_or_expired_copy_blocks_entire_rotation(self):
+        with patch.object(backup, "docker", self.fake):
+            self.assertEqual(self.make(), 0)
+        latest = backup.latest(self.directory)
+        for day in (1, 2):
+            old = self.directory / f"termlume-2020010{day}T000000Z-eeeeeeeeeeee"
+            old.mkdir(mode=0o700)
+            data = backup.verify(latest)
+            data.update(createdAt=f"2020-01-0{day}T00:00:00+00:00", backupId=old.name)
+            (old / backup.DUMP).write_bytes((latest / backup.DUMP).read_bytes())
+            (old / backup.MANIFEST).write_text(json.dumps(data), encoding="utf8")
+            for path in old.iterdir():
+                path.chmod(0o600)
+        folders = backup.archives(self.directory)
+        for folder in (latest, folders[-1]):
+            path = folder / backup.DUMP
+            original = path.read_bytes()
+            path.write_bytes(b"PGDMPcorrupt")
+            with self.assertRaises(backup.BackupError):
+                backup.prune(self.directory, 1)
+            self.assertTrue(all((item / backup.DUMP).exists() for item in folders))
+            path.write_bytes(original)
+
+    def test_upgrade_requires_a_successful_drill_and_never_rotates(self):
+        with patch.object(backup, "docker", self.fake), patch.object(backup, "prune") as prune, \
+                patch.object(backup, "drill", side_effect=backup.BackupError("restore failed")) as drill:
+            result = self.run_command("upgrade", "--container", "fixture", "--password-file", str(self.password))
+            self.assertEqual(result, 1)
+            self.assertTrue((self.directory / backup.FAILED).exists())
+            drill.assert_called_once_with(backup.latest(self.directory))
+            prune.assert_not_called()
+
     def test_mismatched_identity_never_executes_or_removes_container(self):
         with patch.object(backup, "docker", side_effect=["a" * 64, "some-other-container bridge"]) as docker:
             with self.assertRaises(backup.BackupError):
@@ -177,6 +209,11 @@ class BackupTests(unittest.TestCase):
 
             with patch.object(backup, "scratch", check_restored):
                 self.assertEqual(self.run_command("drill"), 0, self.log.getvalue())
+                self.directory = self.directory.parent / "upgrade"
+                self.assertEqual(self.run_command("upgrade", "--container", fixture, "--local-admin"), 0,
+                                 self.log.getvalue())
+                self.assertIn("SHA256 OK", self.log.getvalue())
+                self.assertIn("restore, migrations, tables, role and cleanup OK", self.log.getvalue())
 
 
 if __name__ == "__main__":

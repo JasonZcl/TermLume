@@ -26,7 +26,7 @@ public sealed class WorkspaceStore
     public Workspace Load()
     {
         Directory.CreateDirectory(directory);
-        LocalDataProtection.Configure(directory);
+        LocalDataProtection.Resume(directory);
         if (!File.Exists(filePath)) return new Workspace { Preferences = PreferenceSettings.Normalize(new Preferences()) };
         using var input = LocalDataProtection.OpenRead(filePath);
         var workspace = JsonSerializer.Deserialize<Workspace>(input, JsonOptions)
