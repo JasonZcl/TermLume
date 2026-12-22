@@ -1,10 +1,10 @@
 # TermLume macOS 桌面入口
 
-Windows 正式入口仍为 `TermLume.Windows/TermLume.Windows.csproj`，原有安装器和用户目录不变。此目录提供 macOS 桌面壳，复用 `../TermLume.Windows/Web`，通过标准输入 / 输出 JSON Lines 与 `TermLume.DesktopBackend` 通信；仅在账号登录期间开启 IPv4 回环回调，不从渲染页直接访问 Node.js 或 SSH 库。使用前必须配置 Aegis-IAM 公共客户端，详见 [登录对接](../docs/aegis-iam.md)。业务数据通过独立 `TermLume.Api` 保存到 PostgreSQL，启动桌面前需先启动本地业务服务，详见 [PostgreSQL 工作区](../docs/postgresql.md)。
+此目录提供 macOS 桌面入口，复用 `../TermLume.Windows/Web`，通过 JSON Lines 与 `TermLume.DesktopBackend` 通信。渲染页不直接访问 Node.js 或 SSH 库。Windows 使用 `TermLume.Windows/TermLume.Windows.csproj` 和独立安装器。
 
 ## 开发与构建
 
-当前发布配置使用正式 IAM `https://iam.leisora.icu` 与 API `https://termlume.leisora.icu`；服务器上线及本机测试覆盖方法见 [正式部署](../docs/production.md)。从 Finder 启动的已打包应用读取随包 JSON。
+随包配置连接 `https://iam.leisora.icu` 和 `https://termlume.leisora.icu`，从 Finder 启动时读取随包 JSON。使用预配置的服务无需启动本地 API。只有本地联调或自部署时，才需按 [IAM 对接](../docs/aegis-iam.md)、[本地工作区](../docs/postgresql.md)或[正式部署](../docs/production.md)配置服务。
 
 开发与打包需要 macOS 15+、Node.js 24、.NET 11 SDK 和 Xcode Command Line Tools。安装包自带 .NET 11.0.1 运行时。Apple Silicon 和 Intel 分别构建。
 
@@ -24,12 +24,12 @@ npm run dist:mac:arm64
 
 ```bash
 # Beta 第 1 版
-npm run dist:mac:arm64 -- v0.18.0-beta.1
-npm run dist:mac:x64 -- v0.18.0-beta.1
+npm run dist:mac:arm64 -- v1.0.0-beta.1
+npm run dist:mac:x64 -- v1.0.0-beta.1
 
 # RC 第 1 版
-npm run dist:mac:arm64 -- v0.18.0-rc.1
-npm run dist:mac:x64 -- v0.18.0-rc.1
+npm run dist:mac:arm64 -- v1.0.0-rc.1
+npm run dist:mac:x64 -- v1.0.0-rc.1
 ```
 
 标签格式与 Windows 一致。使用 `vX.Y.Z`、`vX.Y.Z-beta.N` 或 `vX.Y.Z-rc.N`。其中 `X.Y.Z` 必须与 Electron、TermLume.Shared 和 TermLume.DesktopBackend 的版本一致，`N` 为 1 到 9 位正整数，不能带前导零。
@@ -37,13 +37,13 @@ npm run dist:mac:x64 -- v0.18.0-rc.1
 构建会同时设置 Electron 元数据和 .NET 后端的 `TermLumeReleaseTag`，核对应用包版本与文件名后再复制。不要将稳定版安装包改名当作测试版发布，否则已安装的应用无法正确判断同号 RC 或稳定版更新。以 Apple Silicon 的 RC 第 1 版为例，可以在仓库的 `artifacts` 目录校验文件。
 
 ```bash
-shasum -a 256 -c TermLume-0.18.0-rc.1-macOS-arm64.dmg.sha256
-shasum -a 256 -c TermLume-0.18.0-rc.1-macOS-arm64.zip.sha256
+shasum -a 256 -c TermLume-1.0.0-rc.1-macOS-arm64.dmg.sha256
+shasum -a 256 -c TermLume-1.0.0-rc.1-macOS-arm64.zip.sha256
 ```
 
 ### 通过 GitHub Actions 构建
 
-1. 打开 **Actions → macOS desktop → Run workflow**，选中代码所在分支。构建稳定版时留空 `release_tag`，测试版填入完整标签，例如 `v0.18.0-rc.1`。若通过标签触发手动运行并留空该字段，工作流会沿用所选 Git 标签。
+1. 打开 **Actions → macOS desktop → Run workflow**，选中代码所在分支。构建稳定版时留空 `release_tag`，测试版填入完整标签，例如 `v1.0.0-rc.1`。若通过标签触发手动运行并留空该字段，工作流会沿用所选 Git 标签。
 2. 等待两个架构的任务通过。下载各自的 Actions 附件并解压，检查 DMG、ZIP 和校验文件。附件保留 14 天，工作流不会自动发布到 GitHub Releases。
 3. 按下方说明完成签名、公证与真机验收，再将解压得到的文件附到**同一标签**的 Release。Beta 和 RC 要勾选 **Set as a pre-release**，稳定版保持未勾选。不要把整个 Actions 附件压缩包当作客户端安装包。
 
@@ -90,4 +90,4 @@ Windows 上可执行上述隔离测试，并交叉发布 `osx-arm64` / `osx-x64`
 
 Electron 与 electron-builder 的版本、依赖覆盖项和完整依赖树可分别在 `package.json`、`package-lock.json` 核对。每次发布前在 `desktop` 目录运行 `npm ci` 和 `npm audit`，根据当次审计结果处理依赖风险。Windows 安装包使用 Inno Setup。
 
-「设置 → 关于」支持自动或手动检查 GitHub 正式版，也可选择测试版渠道接收 Beta 和 RC。更新检查按运行架构选择 DMG 或 ZIP，点击下载会打开系统浏览器。安装和发布均需手动完成，见[发布说明](../docs/production.md#发布桌面客户端)。连接超时、保活间隔和 SFTP 操作超时可手动同步，自动重连开关保留在本机。钥匙串中的 IAM 刷新凭据和用户选择保存的 SSH 凭据均不参与工作区同步。
+「设置 → 关于」支持自动或手动检查 GitHub 正式版，也可选择测试版渠道接收 Beta 和 RC。更新检查按运行架构选择 DMG 或 ZIP，点击下载会打开系统浏览器。安装和发布均需手动完成，见[发布说明](../docs/release-automation.md#手动发布)。连接超时、保活间隔和 SFTP 操作超时可手动同步，自动重连开关保留在本机。钥匙串中的 IAM 刷新凭据和用户选择保存的 SSH 凭据均不参与工作区同步。

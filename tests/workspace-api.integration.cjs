@@ -32,7 +32,9 @@ async function listen(server) {
 }
 async function close(server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 
-test('PostgreSQL workspace: real persistence, JWT authorization, isolation and concurrency', { timeout: 90000 }, async t => {
+// Allow the full suite (including several API restarts and docker exec calls)
+// to finish on Docker Desktop while keeping each HTTP and SQL deadline short.
+test('PostgreSQL workspace: real persistence, JWT authorization, isolation and concurrency', { timeout: 240000 }, async t => {
   const runtime = JSON.parse(fs.readFileSync(process.env.TERMLUME_TEST_API_SETTINGS || path.join(local, 'api-settings.local.json'), 'utf8'));
   const executable = process.env.TERMLUME_TEST_API_EXECUTABLE || path.join(local, 'api', process.platform === 'win32' ? 'TermLume.Api.exe' : 'TermLume.Api');
   if (!dockerImage) assert.ok(fs.existsSync(executable), 'Run tools/Start-WorkspaceApi.ps1 before the integration test');
@@ -94,13 +96,21 @@ test('PostgreSQL workspace: real persistence, JWT authorization, isolation and c
     } else child.kill();
     if (child.exitCode === null && child.signalCode === null) await new Promise(resolve => child.once('exit', resolve));
   }
+  async function restartApi() {
+    await stopApi();
+    // A timed-out subtest can finish awaiting stopApi after cleanup has begun.
+    t.signal.throwIfAborted();
+    child = startApi();
+    await healthy();
+  }
   async function healthy() {
-    for (let i = 0; ; i++) {
+    const deadline = performance.now() + 30000;
+    while (performance.now() < deadline) {
       if (child.exitCode !== null || child.signalCode !== null) throw new Error('API process exited during startup');
       try { if ((await request(null, '/healthz')).status === 200) return; } catch { }
-      if (i >= (dockerImage ? 300 : 100)) throw new Error('API did not become healthy');
-      await delay(50);
+      await delay(100);
     }
+    throw new Error('API did not become healthy within 30 seconds');
   }
   async function request(token, route = '/v1/workspace', method = 'GET', body, extraHeaders = {}) {
     const response = await fetch(apiUrl + route, { method, redirect: 'manual', signal: AbortSignal.timeout(10000),
@@ -701,7 +711,7 @@ test('PostgreSQL workspace: real persistence, JWT authorization, isolation and c
       assert.ok(audit.data.entries.every(row => row.action !== 'retention.expired'));
       const users = accounts.map(account => literal(account.user)).join(',');
       assert.equal(sql(`SELECT count(*) FROM termlume.device_activity WHERE user_id IN(${users})`), '4', 'Read filtering must work before physical cleanup');
-      await stopApi(); child = startApi(); await healthy();
+      await restartApi();
       // 后台清理不依赖账号再次登录或上传，启动后只轮询数据库。
       for (let i = 0; ; i++) {
         if (sql(`SELECT count(*) FROM termlume.device_activity WHERE user_id IN(${users})`) === '2') break;
@@ -716,7 +726,7 @@ test('PostgreSQL workspace: real persistence, JWT authorization, isolation and c
     });
     await t.test('restarting the API preserves all committed workspace data', async () => {
       const expected = structuredClone(snapshot);
-      await stopApi(); child = startApi(); await healthy();
+      await restartApi();
       snapshot = (await request(alpha)).data;
       assert.deepEqual(snapshot, expected);
     });

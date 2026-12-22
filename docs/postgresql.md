@@ -1,4 +1,4 @@
-# PostgreSQL 工作区（服务端 0.11.0 / 桌面端 0.18.0）
+# PostgreSQL 工作区（服务端 0.11.0 / 桌面端 1.0.0）
 
 桌面程序通过基于 ABP Framework 10.7.1 的 `TermLume.Api` 访问 PostgreSQL，必须先通过 Aegis-IAM 登录。安装包只携带 API 地址和公共客户端配置；数据库密码只在服务端保存。所有账号和工作区共用一套 API 及 `termlume` 业务库。
 
@@ -14,7 +14,8 @@
 | 可选个人设置 | `personal_settings` 按账号、工作区隔离，保存用户主动上传的超时、保活、路线、认证偏好、端口转发模板和远端 SFTP 收藏 |
 | 主机、分组、片段 | 工作区内可读，主机和命令片段可分别授权编辑，连接时各自提供凭据 |
 | 收藏、最近 SSH 连接 | 按账号、工作区和主机隔离，成员之间不共享 |
-| 偏好 | 通用偏好随账号同步；快捷键、字体与侧栏分别保存 Windows / macOS 配置 |
+| 偏好 | 通用偏好随账号同步。快捷键、字体和侧栏折叠状态按 Windows 与 macOS 分开保存 |
+| 本机界面 | 主题留在本机。侧栏宽度、主机标签、卡片或列表视图、排序及引导状态按本机账号和工作区保存，不写入 PostgreSQL |
 | 配置历史 | 最近 50 个资产版本，可预览和恢复；恢复生成新版本，不回退个人偏好和本机信任 |
 | 设备 | 安装实例随机标识、名称、平台、版本和访问时间；与 OAuth 授权绑定，可撤销。记录登录事件及本机已确认的提醒 |
 | 注销与旧授权 | `device_grants` 暂存确认票据的摘要和有效期。注销后 `erased_grants` 保留已绑定授权的摘要，拒绝旧授权重建个人数据 |
@@ -168,7 +169,7 @@ Invoke-RestMethod http://127.0.0.1:18741/healthz
 docker compose -f docker/compose.development.yml ps
 ```
 
-镜像为 `termlume-workspace-api:0.11.0`。健康响应包含 `status: ok`、`version: 0.11.0` 和 `framework: ABP`；当前 0.18.0 桌面包可直接连接。需要分步执行时：
+镜像为 `termlume-workspace-api:0.11.0`。健康响应包含 `status: ok`、`version: 0.11.0` 和 `framework: ABP`；当前 1.0.0 桌面包可直接连接。需要分步执行时：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Start-WorkspaceApi.ps1 -PrepareOnly
@@ -186,25 +187,14 @@ Invoke-RestMethod http://127.0.0.1:18741/healthz
 
 ## 验证
 
+在 Windows 仓库根目录用 PowerShell 7.2 或以上版本运行。需要 .NET 11 SDK、Node.js 和可运行 `postgres:17.12-alpine` 的 Docker。带 `-VerifyBackup` 时还需要 Python 3，命令名为 `python`。脚本创建一次性 PostgreSQL 容器、临时账号和随机回环端口，无需提供现有业务库的连接信息。
+
 ```powershell
-dotnet build TermLume.sln
-dotnet run --project tests/TermLume.AuthenticationTests
-dotnet run --project tests/TermLume.SecurityTests
-# Windows + PowerShell 7.2 以上，使用临时 PostgreSQL 容器验证全新安装和从 0.10.0 升级
+# 全新安装，验证迁移、API 和设备联调
 pwsh -NoProfile -File tools/Test-WorkspaceUpgrade.ps1
-pwsh -NoProfile -File tools/Test-WorkspaceUpgrade.ps1 -Upgrade
-# 可选，以下三行需要另行准备专用测试数据库和对应的本地配置
-# 使用刚构建的实际 Docker 镜像运行 API 集成测试
-$env:TERMLUME_TEST_DOCKER_IMAGE = 'termlume-workspace-api:0.11.0'
-node --test tests/workspace-api.integration.cjs
-Remove-Item Env:TERMLUME_TEST_DOCKER_IMAGE
-node --test tests/*.test.cjs
-cd desktop
-npm test
-npm run test:backend
-npm run test:desktop
+
+# 从含迁移 001 至 006 和旧片段的 API 0.10.0 测试库升级，再验证备份与恢复
+pwsh -NoProfile -File tools/Test-WorkspaceUpgrade.ps1 -Upgrade -VerifyBackup
 ```
 
-SSH 测试需可导入 Paramiko 的 Python，通过 `TERMLUME_TEST_PYTHON` 指定。PostgreSQL 集成测试默认读取 `.local/api-settings.local.json` 和 `.local/api/TermLume.Api.exe`，以临时签名颁发方、随机 API 端口和可清理账号验证真实数据库，测试结束只清理该临时 issuer 的数据。隔离库可通过 `TERMLUME_TEST_API_SETTINGS`、`TERMLUME_TEST_API_EXECUTABLE`、`TERMLUME_TEST_DATABASE` 指定。
-
-`Test-WorkspaceUpgrade.ps1` 使用一次性 PostgreSQL 17.12 容器、随机回环端口和测试账号，运行 API 集成及设备联调检查。`-Upgrade` 会先创建包含迁移 001 至 006 和旧片段的 0.10.0 测试库，再重复运行迁移并核对数据。最新构建、依赖扫描、修复与回归结果见 [提交前安全检查](security-review-2026-11-20.md)，此前记录见 [2026-11-19 检查](security-review-2026-11-19.md)。macOS 共用实现与界面，本次未在 macOS 机器构建或验收安装包。
+第二条命令会重复运行迁移，核对升级到 008 后的旧数据，在临时环境中检查备份状态并执行恢复演练。实际结果见[工作区、数据库与备份验收记录](acceptance-1.0.md#工作区数据库与备份)。其余测试见[开发指南](development.md#安全回归测试)，生产环境的备份与演练见[运维步骤](database-backup.md)。

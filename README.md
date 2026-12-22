@@ -1,44 +1,35 @@
 # TermLume
 
-TermLume 是面向个人和团队的 SSH / SFTP 桌面客户端。你可以同时连接多台主机、分屏操作终端、传输文件，并在不同电脑间同步主机和命令片段。SSH 和 SFTP 从本机发起，连接凭据留在本机。
+TermLume 是一款面向个人和团队的 SSH / SFTP 桌面客户端。你可以在同一窗口里连接多台主机、分屏排查问题、传输文件，并在不同设备间同步主机和命令片段。
 
-[下载正式版](https://github.com/JasonZcl/TermLume/releases/latest) · [用户手册](docs/user-guide.md) · [版本变更](CHANGELOG.md) · [自部署](docs/production.md) · [安全与隐私](docs/privacy.md)
+[下载最新正式版](https://github.com/JasonZcl/TermLume/releases/latest) · [用户手册](docs/user-guide.md) · [常见问题](docs/faq.md) · [更新记录](CHANGELOG.md) · [隐私说明](docs/privacy.md) · [在线文档](https://github.com/JasonZcl/TermLume#readme)
 
-## 开始使用
+## 第一次连接
 
-1. 在 GitHub Releases 的 **Assets** 中下载相应平台的安装包和校验文件。Windows 选择 `TermLume-<版本>-win-x64-Setup.exe`。macOS 的可用架构和签名状态见[平台说明](desktop/README.md)。
-2. 安装后点击「使用浏览器登录」，用 Aegis-IAM 账号授权。再次启动时客户端会尝试在线恢复登录。换账号时选择「使用其他账号登录」。
-3. 点击「新建主机」，填写地址、端口、用户名和认证方式。首次连接时，通过独立渠道核对服务器指纹，确认一致后再信任。
+1. **安装客户端**　Windows 10（系统内部版本 19041 起）或 Windows 11 的 x64 电脑，在发布页下载 `win-x64-Setup.exe` 和同名 `.sha256` 文件。[核对文件](docs/user-guide.md#校验安装包)后运行安装包。macOS 用户请先看[平台说明](docs/user-guide.md#macos-版本)。
+2. **登录工作区**　选择「使用浏览器登录」，用 Aegis-IAM 账号完成授权。使用预配置的服务时，无需在自己电脑上安装 Docker 或数据库。
+3. **连接服务器**　选择「新建主机」，填写地址、SSH 端口和用户名。首次连接前向管理员核对主机指纹。登录工作区和登录远端主机使用各自的凭据。
 
-升级前请保存远端工作并结束传输。Windows 直接运行新安装包即可保留本机数据。安装、校验与卸载详见[安装与升级](docs/user-guide.md#安装与升级)。
+SSH 和 SFTP 从本机发起。SSH 密码、私钥和验证码不会上传到工作区服务。请勿把秘密写进会同步的备注和命令片段。
 
-## 常用功能
+## 常用操作
 
-| 任务 | 使用入口 |
+| 想做什么 | 在哪里操作 |
 | --- | --- |
-| 查找主机 | 在[卡片或列表](docs/user-guide.md#查找与整理主机)中用本机标签、分组、连接状态等组合筛选，命令面板也支持标签搜索 |
-| 调整界面 | 在[外观](docs/user-guide.md#外观与快捷键)中选择深色、浅色或跟随系统，拖动侧栏边缘调整宽度 |
-| 管理多台服务器 | [终端工作台](docs/user-guide.md#终端工作台)支持标签、分屏、搜索、命令面板和多会话发送确认 |
-| 连接内网主机 | 在[连接方式](docs/user-guide.md#使用跳板机代理和端口转发)选择单跳 SSH 或免认证代理，按需开启本地端口转发 |
-| 管理文件 | [SFTP 双栏](docs/user-guide.md#sftp-文件管理)提供文件夹传输、校验、普通文件暂停与续传、远端文本编辑和权限管理 |
-| 跨设备使用 | 主机和片段随账号同步。连接路线、转发模板和远端收藏需要[选择并确认应用](docs/releases/0.15.0.md) |
-| 团队协作 | [成员与权限](docs/postgresql.md#工作区与权限)支持按主机或片段分配编辑权限，另有历史对比和主机回收站 |
-| 保护本机数据 | 「设置 → 数据与安全」可开启[本机加密、剪贴板清理和 Windows 应用锁](docs/releases/0.16.0.md)，也可核对设备登录 |
-| 软件更新与反馈 | 「设置 → 关于」可选择[更新渠道](docs/releases/0.17.0.md)、预览[诊断报告](docs/diagnostics.md)并反馈问题。签名版 Windows 支持应用内安装 |
+| 快速找到一台主机 | [主机列表](docs/user-guide.md#查找与整理主机)支持按分组、本机标签、连接状态等组合筛选 |
+| 同时操作多台服务器 | [终端工作台](docs/user-guide.md#终端工作台)支持分屏、搜索、命令面板和多会话发送前确认 |
+| 访问内网服务 | [连接设置](docs/user-guide.md#使用跳板机代理和端口转发)支持单跳 SSH、免认证代理和本地端口转发 |
+| 管理远端文件 | [SFTP 双栏](docs/user-guide.md#sftp-文件管理)支持目录传输、普通文件续传、远端文本编辑和权限管理 |
+| 在另一台电脑上工作 | [工作区](docs/user-guide.md#登录和工作区)同步主机与片段。连接路线、转发模板及远端收藏需[手动同步和应用](docs/privacy.md#手动同步的个人数据) |
+| 保护本机数据 | 在「设置 → 数据与安全」中配置[本机加密、剪贴板清理和 Windows 应用锁](docs/privacy.md#可选的本机保护) |
+| 调整界面或排查问题 | 查看[主题与快捷键](docs/user-guide.md#外观与快捷键)，或在「设置 → 关于」预览[诊断报告](docs/diagnostics.md) |
 
-请勿将密码、私钥或令牌写进会同步的命令片段和备注。新设备请重新选择私钥并核对服务器指纹。开启本机加密前请先同步，避免因遗失本机密钥而丢失离线修改。
+## 版本与部署
 
-## 服务端和版本
+本仓库的桌面源码版本为 **[1.0.0](docs/releases/1.0.0.md)**。可下载版本以 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 的实际附件为准。当前 Windows 构建未签名，需[手动升级](docs/user-guide.md#检查更新和恢复连接)。
 
-| 组件 | 版本和职责 |
-| --- | --- |
-| 桌面客户端 | 当前源码 [`0.18.0`](docs/releases/0.18.0.md)。Windows 使用 WPF / WebView2，macOS 使用 Electron，二者共用 .NET 11 核心 |
-| TermLume.Api | `0.11.0`，负责工作区同步、权限和审计。已执行迁移 `001–008` 的实例无需为本次桌面更新重新迁移 |
-| PostgreSQL | 独立的 `termlume` 业务库，可以与 IAM 共用数据库实例 |
-| Aegis-IAM | 独立的身份认证服务，负责登录、授权、刷新及撤销 |
+自部署时，Aegis-IAM 负责登录授权，TermLume.Api 负责工作区同步、权限和审计。PostgreSQL 中的 `termlume` 业务库可与 IAM 共用数据库实例。[核对服务器](docs/production.md#已经部署过怎样核对服务器版本)后，若 API 已是 0.11.0、依赖已更新且迁移已到 008，**本次只需更新桌面端**。
 
-下载版本以 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 中已经发布的附件为准。自部署时先按[生产指南](docs/production.md)核对 API 版本和迁移记录。桌面程序通过 IAM 与工作区服务完成登录和同步，检查更新及反馈时还需访问 GitHub。数据库连接配置留在服务端。
-
-- **管理员**　[首次部署](docs/production.md#首次部署) · [升级已有服务](docs/production.md#升级) · [数据库备份与恢复演练](docs/database-backup.md) · [排障](docs/production.md#排障) · [Windows 签名与发布](docs/release-automation.md)
-- **开发者**　[构建、测试与打包](docs/development.md) · [代码架构](docs/architecture.md) · [IAM 对接](docs/aegis-iam.md) · [数据库与接口](docs/postgresql.md)
-- **参与项目**　[贡献指南](CONTRIBUTING.md) · [安全说明与报告渠道](SECURITY.md) · [版本规划](docs/roadmap.md)
+- **管理员**　[首次部署](docs/production.md#首次部署) · [升级服务](docs/production.md#升级) · [备份与恢复](docs/database-backup.md) · [排障](docs/production.md#排障)
+- **开发者**　[构建与测试](docs/development.md) · [架构](docs/architecture.md) · [IAM 对接](docs/aegis-iam.md) · [数据库与接口](docs/postgresql.md) · [参与贡献](CONTRIBUTING.md)
+- **维护者**　[发布客户端](docs/release-automation.md) · [1.0 验收记录](docs/acceptance-1.0.md) · [版本与功能索引](docs/roadmap.md) · [报告安全问题](SECURITY.md#报告漏洞)

@@ -1,6 +1,6 @@
 # 诊断报告与问题反馈
 
-从桌面端 0.17.0 起，登录后打开 **设置 → 关于 → 诊断与反馈**。可以直接反馈问题，也可以先查看并保存一份诊断报告。
+登录后打开「设置 → 关于 → 诊断与反馈」（Settings → About → Diagnostics and feedback）。可以直接反馈问题，也可以先查看并保存一份诊断报告。
 
 ## 保存一份诊断报告
 
@@ -20,7 +20,7 @@
 | `sync` | 工作区同步状态。已连接为 `connected`，离线为 `offline`，未配置同步为 `disabled` |
 | `updates.channel` | 稳定版为 `stable`，测试版为 `preview` |
 | `updates.status` | 最近一次更新检查的状态。未检查为 `idle`，出现可用更新为 `available`，已是最新为 `current`，缺少适用安装包为 `missing`，检查失败为 `failed` |
-| `updates.delivery` | 安装包获取或校验状态。仅在有可用更新时参考。出现 `invalid` 请重新检查版本和下载，避免运行未通过校验的文件 |
+| `updates.delivery` | 有更新时，`browser` 代表通过浏览器下载，`unsigned` 表示当前客户端未启用签名安装。出现 `invalid` 时请停止安装，重新核对版本和文件来源 |
 
 某些状态暂时不可用时会显示 `unknown`。报告不会额外连接主机、查询 GitHub 或主动测试服务可用性。
 

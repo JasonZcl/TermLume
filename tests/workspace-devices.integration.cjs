@@ -13,7 +13,7 @@ const { Backend } = require('../desktop/backend.cjs');
 const { createOidcFixture } = require('./oidc-fixture.cjs');
 
 test('two desktop profiles share an actual API and PostgreSQL through migration, merge, recovery and private settings',
-  { timeout: 60000 }, async () => {
+  { timeout: 120000 }, async () => {
     const env = process.env;
     assert.match(env.TERMLUME_TEST_POSTGRES_CONTAINER || '', /^termlume-api-test-[0-9a-f]{32}$/);
     const directory = path.dirname(env.TERMLUME_TEST_API_SETTINGS);
@@ -28,17 +28,22 @@ test('two desktop profiles share an actual API and PostgreSQL through migration,
       const config = path.join(directory, 'local-devices.json');
       fs.writeFileSync(config, JSON.stringify({ ...settings, Urls: apiUrl,
         Aegis: { Issuer: issuer.issuer, ClientId: 'termlume-desktop' } }), { flag: 'wx', mode: 0o600 });
-      api = spawn(env.TERMLUME_TEST_API_EXECUTABLE, ['--settings', config],
-        { cwd: path.dirname(env.TERMLUME_TEST_API_EXECUTABLE), windowsHide: true, stdio: 'ignore' });
-      for (let attempt = 0; attempt < 100; attempt++) {
-        if ((await fetch(apiUrl + '/healthz').catch(() => null))?.ok) break;
-        assert.ok(api.exitCode === null && attempt < 99, 'local API failed to start');
-        await delay(100);
+      async function startApi() {
+        api = spawn(env.TERMLUME_TEST_API_EXECUTABLE, ['--settings', config],
+          { cwd: path.dirname(env.TERMLUME_TEST_API_EXECUTABLE), windowsHide: true, stdio: 'ignore' });
+        const deadline = performance.now() + 30000;
+        while (performance.now() < deadline) {
+          assert.ok(api.exitCode === null && api.signalCode === null, 'local API exited during startup');
+          if ((await fetch(apiUrl + '/healthz', { signal: AbortSignal.timeout(10000) }).catch(() => null))?.ok) return;
+          await delay(100);
+        }
+        throw new Error('local API did not become healthy within 30 seconds');
       }
+      await startApi();
       async function desktop(id) {
         Object.assign(env, { TERMLUME_IAM_ISSUER: issuer.issuer, TERMLUME_IAM_CLIENT_ID: 'termlume-desktop',
           TERMLUME_IAM_REDIRECT_URI: await issuer.callbackUri(), TERMLUME_WORKSPACE_API_URL: apiUrl });
-        const backend = new Backend(path.resolve('desktop/backend/win-x64/TermLume.DesktopBackend.exe'),
+        const backend = new Backend(path.join(directory, 'desktop', 'TermLume.DesktopBackend.exe'),
           path.join(directory, id), () => {}, async (op, payload) => {
             assert.equal(op, 'openBrowser');
             assert.equal(new URL(payload.url).origin, issuer.issuer);
@@ -74,13 +79,29 @@ test('two desktop profiles share an actual API and PostgreSQL through migration,
       assert.equal(applied.keepAliveSeconds, 51);
       assert.equal(applied.autoReconnect, false);
 
-      // Device B edits the revision read before A's write, then rebases its own change.
+      // B edits a stale revision with the actual test API offline. Replaying the
+      // local draft after a restart must expose the conflict, not overwrite A.
       const host = (await a('saveHost', { name: 'Disposable', address: 'fixture.test', group: 'QA' })).hosts[0];
-      await b('saveSnippet', { name: 'Disk', group: 'Checks', command: 'df {{var:path}}' });
+      const stopped = once(api, 'exit');
+      api.kill();
+      await stopped;
+      const draft = await b('saveSnippet', { name: 'Disk', group: 'Checks', command: 'df {{var:path}}' });
+      assert.equal(draft.snippets[0].name, 'Disk');
+      const offline = await b('workspaceSync');
+      assert.equal(offline.connected, false);
+      assert.equal(offline.pending, 1);
+      assert.equal(offline.conflict, false);
+      await startApi();
+      await b('retryPendingChanges');
+      const conflict = await b('workspaceSync');
+      assert.equal(conflict.connected, true);
+      assert.equal(conflict.conflict, true);
+      assert.equal(conflict.pending, 1);
       const review = await b('workspaceConflicts', { action: 'preview' });
       assert.equal(review.remote.hosts[0].id, host.id);
       const merged = await b('workspaceConflicts', { action: 'apply', ticket: review.ticket, keep: [review.targets[0].key] });
       assert.equal(merged.hosts.length, 1);
+      assert.equal((await b('workspaceSync')).pending, 0);
       assert.equal((await a('workspace')).snippets[0].group, 'Checks');
 
       const { dataDirectory: protectedPath, revision: before } = await a('workspaceSync');

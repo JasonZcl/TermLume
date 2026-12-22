@@ -104,8 +104,8 @@ SSH / SFTP 测试需要[开发指南](development.md#安全回归测试)中的�
 
 macOS 上将认证测试的 RID 改为 `osx-arm64` 或 `osx-x64`。Windows 上通过测试不代替 macOS 钥匙串、系统浏览器与回环网络的真机验收。
 
-2026-11-18 已使用公共客户端 `termlume-desktop`，通过共享认证核心连接本地 Docker 环境 `http://localhost:18080`，完成真实授权码 + S256 PKCE、签名 ID Token、UserInfo、系统凭据保存、关闭后恢复、刷新轮换和退出撤销验证；协议联调通过 HTTP 自动化模拟浏览器导航。认证回归 139 项、SSH / SFTP 安全回归 78 项通过；桌面桥接验证了结束进程后重新启动可自动恢复，Electron 隐藏窗口验证了登录门禁、登录回调、账号页、退出和中英文显示。安装器逻辑此前已通过 53 项隔离检查。MFA 账号、系统浏览器完整交互、拒绝授权和管理员远程撤销仍需在实际桌面流程中验收。
+1.0.0 的测试范围和待确认项见[验收记录](acceptance-1.0.md)。模拟 IAM 用于回归测试。上线前还需使用实际 IAM 和系统浏览器验证授权回调、MFA、拒绝授权、关闭后恢复和管理员远程撤销。
 
 客户端协议处理使用 [Duende OIDC Client](https://docs.duendesoftware.com/identitymodel-oidcclient/manual/)，签名验证使用 [Microsoft IdentityModel](https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet)。服务端协议约定对应上一级项目的 `docs/authentication.md`。
 
-接入后的检查结果、已修复问题和剩余依赖风险见 [2026-11-18 安全检查记录](security-review-2026-11-18.md)。
+2026-11-18 曾使用公共客户端 `termlume-desktop` 对接本机 Docker IAM，通过自动化导航验证授权码与 S256 PKCE、ID Token 签名、UserInfo、会话恢复、刷新轮换和退出撤销。当时的检查范围与修复见[首次接入记录](security-review-2026-11-18.md)。

@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$IsccPath = "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
-    [Parameter(Mandatory = $true)][string]$BuildDirectory
+    [Parameter(Mandatory = $true)][string]$BuildDirectory,
+    [switch]$UpgradeFrom012
 )
 
 $ErrorActionPreference = 'Stop'
@@ -50,6 +51,22 @@ function Assert-SyntheticData {
     Assert-Condition ((Get-Content -LiteralPath (Join-Path $dataDirectory 'workspace.json') -Raw) -ceq '{"marker":"Do not overwrite","preferences":{"language":"en"}}') 'Workspace is byte-for-byte unchanged'
     Assert-Condition ((Get-Content -LiteralPath (Join-Path $dataDirectory 'activity-log.json') -Raw) -ceq '[{"marker":"Preserved log"}]') 'Activity log is byte-for-byte unchanged'
     Assert-Condition ((Get-Content -LiteralPath (Join-Path $dataDirectory 'WebView2\Cache\marker') -Raw) -ceq 'Preserved browser cache') 'WebView2 cache is preserved'
+}
+
+# 固定 v0.12.0 源码和 QA 脚本，历史安装包本身会注册真实产品，不能直接在开发机执行。
+function Build-LegacyQaInstaller {
+    $commit = 'c0344736b9354d8b2c313d1722a1f4f0031624b5'
+    $archive = Join-Path $root 'legacy.zip'
+    $legacy = Join-Path $root 'legacy'
+    & git -C $repository -c core.autocrlf=false archive --format=zip "--output=$archive" $commit -- tools/installer/TermLume.iss tools/installer/Languages/ChineseSimplified.isl TermLume.Windows/Assets/TermLume.ico
+    if ($LASTEXITCODE -ne 0) { throw 'UpgradeFrom012 requires the v0.12.0 commit in local Git history.' }
+    Expand-Archive -LiteralPath $archive -DestinationPath $legacy
+    $source = Join-Path $legacy 'tools\installer\TermLume.iss'
+    $blob = & git -C $repository hash-object --no-filters -- $source
+    if ($LASTEXITCODE -ne 0 -or $blob -cne '4c616b82252d741873d13535d63d6bd585c83181') { throw 'Unexpected legacy installer source.' }
+    & $IsccPath '/Q' "/DPublishDir=$payload" "/DWebViewBootstrapper=$bootstrapper" "/DOutputDir=$root" '/DQaMode=1' "/DQaRoot=$root" "/DQaAppId=$appId" $source
+    if ($LASTEXITCODE -ne 0) { throw 'Isolated legacy installer compilation failed.' }
+    return Join-Path $root 'TermLume-QA-0.12.0.exe'
 }
 
 function Build-QaInstaller([string]$QaVersion) {
@@ -101,11 +118,28 @@ $upgrade = Build-QaInstaller $nextVersion
 [System.IO.File]::WriteAllText((Join-Path $payload 'payload-marker.txt'), 'Release candidate file')
 $candidate = Build-QaInstaller "$nextVersion-rc.1"
 Assert-Condition ((Get-Item -LiteralPath $candidate).VersionInfo.ProductVersion.TrimEnd(' ') -ceq "$nextVersion-rc.1") 'Setup metadata identifies the complete prerelease version'
+$registryPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\${appId}_is1"
+if ($UpgradeFrom012) {
+    $legacySetup = Build-LegacyQaInstaller
+    Install-Qa $legacySetup 'legacy-012'
+    Assert-Condition ((Get-ItemProperty -LiteralPath $registryPath).DisplayVersion -eq '0.12.0') 'Historical 0.12.0 installer registers the isolated QA product'
+    Write-SyntheticData
+    $scope = Join-Path $dataDirectory 'accounts\synthetic\workspaces\upgrade'
+    New-Item -ItemType Directory -Path $scope -Force | Out-Null
+    $file = Join-Path $scope 'workspace.json'
+    Copy-Item -LiteralPath (Join-Path $repository 'tests\fixtures\workspace-0.12.0.json') -Destination $file
+    $original = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+    Install-Qa $setup 'upgrade-from-012'
+    Assert-Condition ((Get-ItemProperty -LiteralPath $registryPath).DisplayVersion -eq $version) "Direct 0.12.0 to $version upgrade preserves the QA product ID"
+    Assert-Condition ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ceq $original) 'Legacy nested workspace with hosts, snippets, fingerprints and preferences survives the direct upgrade'
+    Assert-SyntheticData
+    Uninstall-Qa 'remove-after-upgrade' -KeepData $true
+    Assert-Condition (-not (Test-Path -LiteralPath $registryPath)) 'Historical upgrade leaves no installer registration after uninstall'
+}
 Write-SyntheticData
 Install-Qa $setup 'first-install'
 Assert-Condition (Test-Path -LiteralPath (Join-Path $appDirectory 'TermLume.exe')) 'Application files install into the isolated folder'
 Assert-Condition (Test-Path -LiteralPath (Join-Path $appDirectory 'unins000.exe')) 'Uninstaller is present in the installed software folder'
-$registryPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\${appId}_is1"
 Assert-Condition (Test-Path -LiteralPath $registryPath) 'Only the unique QA product is registered for this user'
 Assert-SyntheticData
 Install-Qa $setup 'reinstall'

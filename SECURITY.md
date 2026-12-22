@@ -1,6 +1,6 @@
 # 安全说明
 
-桌面端 0.18.0 和 ABP 工作区 API 0.11.0 的变更见[变更记录](CHANGELOG.md)。此前的审查范围及验证结果见 [2026-11-20 记录](docs/security-review-2026-11-20.md)和 [2026-11-19 记录](docs/security-review-2026-11-19.md)。
+桌面端 1.0.0 和 ABP 工作区 API 0.11.0 的变更见[变更记录](CHANGELOG.md)。本次测试覆盖范围和待确认项见[验收记录](docs/acceptance-1.0.md)。
 
 当前源码将自包含 .NET 和容器中的 ASP.NET Core 运行时固定为 11.0.1。审计范围包括 NuGet 业务包、共享运行时和容器操作系统。更新运行时基线后，重新构建镜像及安装包。补丁依据见 [.NET 2026 年 12 月安全更新](https://devblogs.microsoft.com/dotnet/dotnet-and-dotnet-framework-december-2026-servicing-updates/)。
 
@@ -68,6 +68,12 @@
 服务端同步活动日志和操作审计保留 7 天，按数据库接收 / 生成时间计算。API 启动时及每小时清理，查询立即排除过期记录；固定清理函数不能指定其他截止时间，运行角色仍无审计表的任意修改和删除权限。备份文件及容器运行输出使用独立的运维保留策略。
 
 生产源码包按白名单收集 API 必需文件，排除桌面工程、测试及本地配置。API 的通用 appsettings 仅维护日志级别，正式 IAM 与数据库连接由服务器挂载文件提供；桌面 JSON 由桌面宿主单独打包。
+
+## 历史安全检查
+
+[2026-11-18](docs/security-review-2026-11-18.md) · [2026-11-19](docs/security-review-2026-11-19.md) · [2026-11-20](docs/security-review-2026-11-20.md)
+
+这些记录仅反映当时的代码、依赖和测试环境。
 
 ## 报告漏洞
 

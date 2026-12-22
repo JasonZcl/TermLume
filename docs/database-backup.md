@@ -7,13 +7,13 @@
 | 只需要为这次升级备份 | [单次升级备份](#单次升级备份)，无需安装定时器 |
 | 第一次开启自动备份 | 按第 1 至 4 步完成首次备份和恢复演练 |
 | 每天检查备份 | 第 5 步，可接入自己的监控 |
-| 升级前另存一份，或验证旧备份 | 第 6 步 |
+| 验证已有升级备份或日常备份 | [选择备份目录并演练](#6-升级前备份和定期演练) |
 
 默认每天服务器时间 **03:15** 执行一次，保留最近 **7 份**。同一天的手工备份也占一份。脚本只备份 TermLume 业务数据库。本机 SSH 凭据、Aegis-IAM 库、PostgreSQL 全局角色与密码、服务器配置和证书需分别备份。
 
 ## 单次升级备份
 
-以下命令使用与本文配套的 `tools/database_backup.py`。如果只升级桌面补丁，API 已是 `0.11.0` 且数据库已执行 `008`，无需为此次更新停止服务或执行迁移。
+以下命令使用与本文配套的 `tools/database_backup.py`。如果仅更新桌面端，API 已是 `0.11.0` 且数据库已执行 `008`，无需为此次更新停止服务或执行迁移。
 
 | 类型 | 默认目录 | 清理方式 |
 | --- | --- | --- |
@@ -21,12 +21,17 @@
 | `backup` 的日常备份 | `/var/backups/termlume/` | 每次备份成功后轮换，默认保留最近 7 份。轮换前检查全部相关备份，若损坏则暂停清理并报错 |
 | 恢复演练实例 | 临时 Docker 容器及匿名卷 | 只清理由本次演练创建、身份核验通过的容器和卷，保留原始备份 |
 
-在解压目录先执行 `python3 tools/database_backup.py upgrade --help`。旧脚本没有此命令，需要更新脚本。已有专用备份账号和 `/etc/termlume/backup.password` 时用第一条。此前通过本地套接字备份、尚未建立专用账号的管理员用第二条。两条命令只选一条。
+在解压目录先执行 `python3 tools/database_backup.py upgrade --help`。如果提示 `invalid choice`，先按[部署包检查](production.md#3-把部署包放到服务器)更新脚本，无需停服。**根据登录方式只执行下面一条命令。**
+
+已有专用备份账号和 `/etc/termlume/backup.password` 时执行以下命令。
 
 ~~~bash
-# 使用专用备份账号
 sudo /usr/bin/python3 tools/database_backup.py upgrade --container postgres
-# 或使用容器内已有的 postgres 管理员
+~~~
+
+尚未建立专用账号，且可通过本地套接字使用容器内的 `postgres` 管理员时执行以下命令。
+
+~~~bash
 sudo /usr/bin/python3 tools/database_backup.py upgrade --container postgres --local-admin
 ~~~
 
@@ -144,13 +149,23 @@ sudo docker exec -it postgres psql -X -U postgres -d termlume \
 
 ## 6. 升级前备份和定期演练
 
-本版[正式部署升级流程](production.md#升级)将停写备份存入 `/var/backups/termlume-upgrade/`。早期版本若使用了 `/var/backups/termlume-upgrade-0110.*`，请保留原目录，按实际路径查询。下方命令默认查日常备份。查看升级备份时改为列出实际的升级目录，并在 `drill` 前添加 `--directory "/var/backups/实际升级目录名"`。每份目录包含 `termlume.dump` 和 `termlume.dump.json`。如需演练某个历史版本，先列出目录，再把实际目录名填入下方命令。
+先按备份来源选择下面一组命令。`drill` 默认演练所选目录下最新的一份备份，不生成新备份，也不覆盖生产库。每份备份目录应同时包含 `termlume.dump` 和 `termlume.dump.json`。
+
+**升级前的备份**　在解压后的 API 发布目录执行。无需安装定时器。[升级命令](production.md#升级)不自动轮换这批备份。早期版本如果使用了 `/var/backups/termlume-upgrade-0110.*`，请把下面两处路径改成实际目录。
+
+~~~bash
+sudo ls -1 /var/backups/termlume-upgrade/
+sudo /usr/bin/python3 tools/database_backup.py --directory /var/backups/termlume-upgrade drill
+~~~
+
+**日常定时备份**　已按本文安装备份脚本和定时器时执行。默认保留最近 7 份成功备份。
 
 ~~~bash
 sudo ls -1 /var/backups/termlume/
-sudo /usr/bin/python3 /usr/local/libexec/termlume/database_backup.py drill \
-  --backup-id termlume-20261221T031500Z-0123456789ab
+sudo /usr/bin/python3 /usr/local/libexec/termlume/database_backup.py drill
 ~~~
+
+要演练较早的一份，在对应命令的 `drill` 后加 `--backup-id 目录名`。将“目录名”替换为上面列出的实际 `termlume-` 开头的子目录名，不含父路径。
 
 建议定期在低峰时段执行演练，升级 PostgreSQL 或清理旧镜像前确认保留了对应镜像。备份包含主机信息等敏感数据，`pg_dump` 自定义格式没有加密。将整份目录和所需镜像通过受控渠道加密保存在异机，独立保管密钥和可信校验值。同机的 7 份备份无法覆盖整机或磁盘丢失。
 

@@ -1,12 +1,12 @@
 # TermLume 正式部署指南
 
-这份指南以**同一台 CentOS 服务器已运行 Aegis-IAM、PostgreSQL 和 Nginx**为例。本次配套版本为 **工作区 API 0.11.0、数据库迁移 008、桌面端 0.18.0**。若现有 API 已为 0.11.0 且迁移已到 008，本次只更新桌面端即可。
+这份指南以**同一台 CentOS 服务器已运行 Aegis-IAM、PostgreSQL 和 Nginx**为例。本次配套版本为 **工作区 API 0.11.0、数据库迁移 008、桌面端 1.0.0**。已有环境请先[核对服务端版本、依赖和迁移](#已经部署过怎样核对服务器版本)。
 
 | 你现在的情况 | 从这里开始 |
 | --- | --- |
-| API 已是 0.11.0 且有 001 至 008 | 仅升级桌面补丁时直接[验收](#验收)，跳过建库、停机和迁移 |
+| API 已是 0.11.0，依赖已更新且有 001 至 008 | 仅更新桌面端时直接[验收](#验收)，跳过建库、停机和迁移 |
 | 第一次部署 TermLume | [首次部署](#首次部署) |
-| 已有 API 0.10.0 / 006 或 0.9.0 / 005 | [升级](#升级) |
+| 已有 API 0.10.0 / 006、0.9.0 / 005，或需更新服务端依赖 | [升级](#升级) |
 | 服务器上已经返回 `status=ok`，桌面端打不开 | [验收](#验收) |
 
 标为**服务器**的命令在 SSH 终端的 Bash 中执行。标为**你的电脑**的命令在本机执行。
@@ -35,7 +35,7 @@
 
 ### 3. 把部署包放到服务器
 
-**你的电脑**在完整仓库根目录运行下方命令。已有现成的部署包和校验文件时，直接上传即可。
+**你的电脑**在完整仓库根目录运行下方命令。若已持有与本指南同一提交生成的部署包和校验文件，可直接上传。部分旧包的文件名也含 `0.11.0`，但备份脚本缺少 `upgrade` 命令。重新生成前先另存要保留的同名旧包和校验文件。
 
 ```powershell
 python tools/build_production_bundle.py
@@ -50,10 +50,20 @@ cd "$release_base" &&
 sha256sum -c TermLume-0.11.0-api-production.tar.gz.sha256 &&
 mkdir "$release_dir" &&
 tar -xzf TermLume-0.11.0-api-production.tar.gz -C "$release_dir" &&
-cd "$release_dir"
+cd "$release_dir" &&
+pwd
 ```
 
-校验成功会显示 `OK`。若 `mkdir` 提示已存在，先核对目录内容，需要重新解压时请换新目录，不要覆盖正在使用的版本。重新 SSH 登录时先进入解压目录。用 Git 部署时，从要发布的版本的仓库根目录继续。
+校验成功会显示 `OK`。记下 `pwd` 显示的解压目录，重新 SSH 登录时先回到这里。若 `mkdir` 提示已存在，先核对目录内容。需要重新解压时修改上面的 `release_dir`，不要覆盖正在使用的目录。用 Git 部署时，从对应版本的仓库根目录继续。
+
+**检查升级工具。** 在解压目录执行以下只读命令，确认能看到 `--local-admin` 选项。若提示 `invalid choice`，先核对当前目录。
+
+- 准备升级 API 时，请按本节开头重新生成部署包，在新目录解压并检查，通过后再继续。
+- 只需[单次升级备份](database-backup.md#单次升级备份)时，可单独上传与本文配套的 `tools/database_backup.py` 到新目录，保留 `tools/` 结构。在新目录检查并运行备份即可，无需停服、重建镜像或迁移数据库。
+
+```bash
+python3 tools/database_backup.py upgrade --help
+```
 
 ### 4. 在现有 PostgreSQL 中创建 TermLume 数据库
 
@@ -186,31 +196,17 @@ curl.exe -fsS -m 10 https://termlume.leisora.icu/healthz
 
 ### 最后在桌面端登录
 
-首次使用 Windows 桌面端时，在你的电脑运行 `artifacts/TermLume-0.18.0-win-x64-Setup.exe` 安装。打开 TermLume，点击 **使用浏览器登录**，完成 IAM 授权。进入工作区后保存一条测试配置，退出程序并重开，确认可以恢复登录且能看到该配置。团队工作区另用管理员和只读成员验证权限。
+首次使用 Windows 桌面端时，在你的电脑运行 `artifacts/TermLume-1.0.0-win-x64-Setup.exe` 安装。打开 TermLume，点击 **使用浏览器登录**，完成 IAM 授权。进入工作区后保存一条测试配置，退出程序并重开，确认可以恢复登录且能看到该配置。团队工作区另用管理员和只读成员验证权限。
 
 ## 发布桌面客户端
 
-**先核对工作区 API 为 0.11.0，迁移记录包含 007 和 008。** 仍在使用 API 0.9.0 或 0.10.0 时，请先[升级服务端](#升级)。完成服务器验收后，分发安装包和同名的 `.sha256` 文件。0.9.x 用户需手动安装一次。
+桌面版 1.0.0 需要工作区 API 0.11.0，迁移记录应包含 001 至 008。已满足条件时直接[验收](#验收)。仍在运行 API 0.9.0 或 0.10.0 时先[升级服务端](#升级)。
 
-从 0.17.0 起，请优先使用[签名与自动发布流程](release-automation.md)。它会先验证 Windows 安装包和校验文件，再公开发布。已启用工作流时请勿同时手工创建同标签的 Release。未配置签名证书的开发包只能手动安装，不应作为签名正式包分发。
-
-手动发布时，请在 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 创建版本，选择与安装包对应的代码提交，发布说明见完整仓库的 `docs/releases/0.18.0.md`。
-
-如果没有配置 Windows 签名证书，使用手工发布流程前，先在 GitHub 的 Actions 中停用 `Windows release` 工作流，避免创建版本标签时触发签名任务。保留客户端的签名校验，在发布说明中明确标注未签名并提示手动安装。
-
-1. 准备与客户端版本一致的标签，例如 `v0.18.0`。填写简短的发布说明，客户端按纯文本显示。
-2. 附上 `TermLume-0.18.0-win-x64-Setup.exe` 和同名的 `.exe.sha256` 文件。发布 macOS 版本时，按实际架构附上 `TermLume-0.18.0-macOS-arm64.dmg` 或 `TermLume-0.18.0-macOS-x64.dmg`，也支持同名 ZIP。每次发布都要同步替换标签和文件名里的版本号。
-3. 确认附件上传完成后再公开发布。打开发布页的 **Assets**，核对安装包和校验文件的名称与大小。GitHub 自动生成的两份 Source code 源码压缩包不算安装包。
-
-**发布后漏传安装包怎么办？** 打开原 Release，点击铅笔图标，补传与该标签版本一致的安装包和校验文件，等上传完成后点击 **Update release**。无需删除或重新创建标签。不要把不同版本的文件改名上传。
-
-旧版客户端可能把缺包的正式版显示成“当前已是最新版本”。从 0.16.1 起，如果存在更高的正式版，但没有任何适合本机的新安装包，「关于」会显示已发布的版本号和缺包提示。草稿和预发布版仍会被忽略。
-
-客户端直接查询 GitHub，不需要在 Nginx、工作区 API 或 PostgreSQL 中新增更新服务。可在「设置 → 关于 → 检查更新」验证。
+客户端直接查询 GitHub Releases，无需为更新功能修改 Nginx、API 或 PostgreSQL。当前未签名的 Windows 版本需手动发布 `.exe` 和配套的 `.exe.sha256`，用户通过浏览器下载安装。完整步骤见源码仓库的 [桌面客户端发布指南](https://github.com/JasonZcl/TermLume/blob/main/docs/release-automation.md)。服务器部署包仅包含服务端资料。
 
 ## 已经部署过，怎样核对服务器版本
 
-桌面端 0.18.0 的团队分权、设备登录提醒和个人数据删除需要工作区 API 0.11.0 和数据库迁移 008。`/healthz` 返回的版本号不能说明服务器已装齐此前的依赖补丁和数据库迁移。
+桌面端 1.0.0 的团队分权、设备登录提醒和个人数据删除需要工作区 API 0.11.0 和数据库迁移 008。`/healthz` 返回的版本号不能说明服务器已装齐此前的依赖补丁和数据库迁移。
 
 要核对现有实例，在**服务器**执行以下只读命令。示例沿用第 4 步的 PostgreSQL 容器名和管理员账号。若启用了数据库密码验证，按提示输入，密码不要写在命令里。
 
@@ -235,14 +231,14 @@ sudo docker exec -it postgres psql -X -U postgres -d termlume \
 | --- | --- |
 | API 0.10.0，最后一条为 `006_workspace_tools.sql` | 仅应用 007、008 |
 | API 0.9.0，最后一条为 `005_transfer_owner_guard.sql` | 依次应用 006、007、008。006 增加回收站、个人设置及片段分组，旧片段默认为空分组。此前删除的主机不会补进回收站 |
-| API 0.11.0，已有 001 至 008 | 无缺失迁移时不重复执行。按[验收](#验收)核对即可 |
+| API 0.11.0，已有 001 至 008 | 已执行的迁移不会重跑。若依赖也已更新，直接[验收](#验收) |
 
 ### 第一步　确认目标库并构建新镜像
 
-按上节查看迁移清单。只执行首次部署的 **第 3 步** 上传、校验并解压新包。保留旧发布目录与原镜像。下面命令从部署包根目录执行。SSH 重连后先回来核对当前状态，无需重新定义临时函数。示例使用 `postgres` 容器，发布目录按实际位置调整。
+按上节查看迁移清单。只执行首次部署的 **第 3 步** 上传、校验并解压新包。保留旧发布目录与原镜像。下面命令均从第 3 步确认的新部署包根目录执行。SSH 重连后请先用 `cd` 回到该目录，再核对当前状态，无需重新定义临时函数。示例使用 `postgres` 容器。
 
 ```bash
-cd /jason/codes/TermLume/termlume-release-0.11.0 &&
+test -s docker/compose.production.yml &&
 test -s TermLume.Api/Migrations/007_split_editor_roles.sql &&
 test -s TermLume.Api/Migrations/008_account_security.sql &&
 sudo grep -E '^TERMLUME_(SETTINGS_DIR|DATABASE_NETWORK|API_PORT)=' /etc/termlume/compose.env &&
@@ -271,7 +267,7 @@ PY
 两行的地址和端口应指向同一实例，例如 `aegis-postgres 5432`。如果 `TERMLUME_SETTINGS_DIR` 不同于 `/etc/termlume`，请按实际目录调整上面的只读检查和下面的配置备份命令。确认后备份配置并构建镜像。此时旧 API 继续运行。
 
 ```bash
-cd /jason/codes/TermLume/termlume-release-0.11.0 &&
+test -s docker/compose.production.yml &&
 config_copy=$(sudo mktemp -d /root/termlume-before-0110.XXXXXXXX) &&
 sudo cp -a /etc/termlume "$config_copy/" &&
 echo "Configuration backup: $config_copy" &&
@@ -291,14 +287,14 @@ sudo docker run --rm --pull never --network none --entrypoint sh termlume-worksp
 sudo /usr/bin/python3 tools/database_backup.py upgrade --help
 ```
 
-本版工具提供 `upgrade` 子命令。若显示 `invalid choice`，说明解压目录中仍是旧脚本，请先从与本文对应的仓库版本更新 `tools/database_backup.py`。无需为更新脚本重新部署 API。
+如果出现 `invalid choice`，请先回到[第 3 步](#3-把部署包放到服务器)核对脚本。**新旧部署包并存时，确保下方命令在新包目录执行。**
 
 下面按已有 `postgres` 容器、可通过本地套接字使用 `postgres` 管理员的环境举例。只导出 `termlume` 库，保持 PostgreSQL、IAM 和 Nginx 运行。**已有专用备份账号时**，从下面的两条备份命令中去掉 `--local-admin`，使用 `/etc/termlume/backup.password`。不要为了跑备份修改数据库认证规则。
 
 先在旧服务运行时验证备份与隔离恢复。备份使用 `/var/backups/termlume-upgrade/`，不会触发日常轮换。
 
 ```bash
-cd /jason/codes/TermLume/termlume-release-0.11.0 &&
+test -s docker/compose.production.yml &&
 sudo /usr/bin/python3 tools/database_backup.py upgrade --container postgres --local-admin
 ```
 
@@ -307,7 +303,7 @@ sudo /usr/bin/python3 tools/database_backup.py upgrade --container postgres --lo
 然后仅停止工作区 API，再做最终备份。第二次也需要看到以上三项成功提示，并将停写后的备份加密另存。
 
 ```bash
-cd /jason/codes/TermLume/termlume-release-0.11.0 &&
+test -s docker/compose.production.yml &&
 sudo docker compose -p termlume-production --env-file /etc/termlume/compose.env \
   -f docker/compose.production.yml stop workspace-api &&
 sudo /usr/bin/python3 tools/database_backup.py upgrade --container postgres --local-admin
@@ -325,7 +321,7 @@ sudo docker compose -p termlume-production --env-file /etc/termlume/compose.env 
 ### 第三步　增量迁移并启动 API
 
 ```bash
-cd /jason/codes/TermLume/termlume-release-0.11.0 &&
+test -s docker/compose.production.yml &&
 sudo docker compose -p termlume-production --env-file /etc/termlume/compose.env \
   -f docker/compose.production.yml --profile migration run --rm migrate &&
 sudo docker compose -p termlume-production --env-file /etc/termlume/compose.env \
@@ -347,7 +343,7 @@ sudo docker exec -it postgres psql -X -U postgres -d termlume \
 
 ### 第四步　验收后发布桌面版
 
-1. 用桌面版 0.18.0 登录，检查已有主机、片段、收藏和个人设置。用测试团队验证主机编辑者不能改片段、片段编辑者不能恢复已删除主机，二者都不能整版恢复或导入配置。
+1. 用桌面版 1.0.0 登录，检查已有主机、片段、收藏和个人设置。用测试团队验证主机编辑者不能改片段、片段编辑者不能恢复已删除主机，二者都不能整版恢复或导入配置。
 2. 从另一台设备登录测试账号，检查原设备能看到提醒。注销会永久删除 TermLume 个人工作区，不要拿正式账号做删除测试。删除边界及备份保留见[备份指南](database-backup.md)。
 3. 再执行第二步中的单次备份命令验证新库的恢复能力。已启用自动备份的实例可按[备份指南](database-backup.md)检查定时器。验收成功后再[发布桌面客户端](#发布桌面客户端)。
 
@@ -412,7 +408,7 @@ API 报无法读取配置时，检查 `/etc/termlume` 由 root 持有、权限 `
 ### 自定义端口或重打包桌面端
 
 - 默认回环端口 `18741` 已被占用时，首次初始化加上 `--api-port` 和空闲端口，并在 Nginx 上游和本机健康检查中使用同一个端口。已部署的实例同步修改 `/etc/termlume/compose.env` 的 `TERMLUME_API_PORT` 与 Nginx 上游，再启动 API 并重载 Nginx。
-- 使用自有域名时，更新 IAM 的 issuer、TermLume 初始化命令和 Nginx 站点，并在完整仓库的 `aegis-iam.json`、`workspace-api.json` 填写对应的正式 HTTPS 地址。Windows 用 `powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Build-Installer.ps1` 生成 `artifacts/TermLume-0.18.0-win-x64-Setup.exe`，macOS 按完整仓库的 `desktop/README.md` 分架构构建。
+- 使用自有域名时，更新 IAM 的 issuer、TermLume 初始化命令和 Nginx 站点，并在完整仓库的 `aegis-iam.json`、`workspace-api.json` 填写对应的正式 HTTPS 地址。Windows 用 `powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/Build-Installer.ps1` 生成 `artifacts/TermLume-1.0.0-win-x64-Setup.exe`，macOS 按完整仓库的 `desktop/README.md` 分架构构建。
 
 ### 文件和运维命令
 

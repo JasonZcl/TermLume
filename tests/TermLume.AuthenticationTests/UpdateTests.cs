@@ -104,6 +104,19 @@ internal static class UpdateTests
             check((await Create().CheckAsync(false, default)).Checked,
                 "An update request cancelled by a workspace switch can retry in the next workspace");
         }
+        // 旧稳定版只应收到正式渠道的完整安装包，升级后不能回退到 0.x 或同版本 RC。
+        const string firstStable = "TermLume-1.0.0-win-x64-Setup.exe";
+        handler.Releases = [
+            Release("v1.0.0-rc.1", "TermLume-1.0.0-rc.1-win-x64-Setup.exe", prerelease: true),
+            Release("v1.0.0", firstStable),
+            Release("v0.18.0", "TermLume-0.18.0-win-x64-Setup.exe")
+        ];
+        check(await Create(version: "0.18.0").CheckAsync(true, default) is
+              { Status: "available", Available: { Version: "1.0.0", Asset: firstStable } },
+              "0.18.0 can discover the stable 1.0.0 Windows installer");
+        check(await Create(version: "1.0.0").CheckAsync(true, default) is
+              { Status: "current", Available: null },
+              "1.0.0 never offers the previous major version or an earlier preview");
         handler.Releases = [];
         check((await updates.CheckAsync(true, default)).Status == "missing", "An empty release feed does not claim the app is current");
         File.WriteAllText(Path.Combine(root, "desktop-updates.json"), "not JSON");

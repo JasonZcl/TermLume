@@ -1,0 +1,47 @@
+{
+  "groups": [
+    "QA",
+    "Empty group"
+  ],
+  "hosts": [
+    {
+      "id": "9f236acefe894db5a9921c8331f39117",
+      "name": "\u65e7\u7248\u6d4b\u8bd5\u673a",
+      "address": "legacy.example.test",
+      "port": 2202,
+      "username": "fixture",
+      "group": "QA",
+      "color": "mint",
+      "authType": "key",
+      "privateKeyPath": "synthetic/key",
+      "note": "legacy",
+      "favorite": true,
+      "lastConnectedAt": "2026-01-02T03:04:05+00:00"
+    }
+  ],
+  "snippets": [
+    {
+      "id": "71b949bdf7734414a3789dec53befae2",
+      "name": "Status",
+      "command": "uptime"
+    }
+  ],
+  "knownHosts": {
+    "legacy.example.test:2202:ssh-ed25519": "SHA256:synthetic"
+  },
+  "knownHostDetails": {},
+  "preferences": {
+    "language": "en",
+    "fontSize": 17,
+    "terminalTheme": "nord",
+    "fontFamily": "consolas",
+    "lineHeight": 1.2,
+    "scrollback": 10000,
+    "cursorStyle": "block",
+    "cursorBlink": true,
+    "accent": "mint",
+    "density": "compact",
+    "sidebarCollapsed": true,
+    "shortcuts": {}
+  }
+}

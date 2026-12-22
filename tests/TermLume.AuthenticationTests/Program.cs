@@ -28,6 +28,7 @@ string RedirectUri()
 var root = Path.Combine(Path.GetTempPath(), "TermLume-auth-tests-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 await AuthenticationBoundaryTests.RunAsync(Path.Combine(root, "boundaries"), Check);
+WorkspaceUpgradeTests.Run(Path.Combine(root, "upgrade-012"), Check);
 await WorkspaceSynchronizationTests.RunAsync(Path.Combine(root, "workspace-sync"), Check);
 await CollaborationTests.RunAsync(Path.Combine(root, "workspace-sync"), Check);
 ConnectionTests.Run(root, Check);

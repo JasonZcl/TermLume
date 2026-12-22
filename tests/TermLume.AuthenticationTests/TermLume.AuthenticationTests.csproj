@@ -10,6 +10,7 @@
   <ItemGroup>
     <Compile Include="../LocalTestWorkspaceSynchronization.cs" Link="LocalTestWorkspaceSynchronization.cs" />
     <ProjectReference Include="../../TermLume.Shared/TermLume.Shared.csproj" />
+    <None Include="../fixtures/workspace-0.12.0.json" Link="workspace-0.12.0.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../oidc-fixture.cjs" Link="oidc-fixture.cjs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../TermLume.Windows/Web/locales/en.json" Link="Web/locales/en.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

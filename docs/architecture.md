@@ -20,6 +20,10 @@ TermLume.Shared → HTTPS / 本机 HTTP → TermLume.Api → PostgreSQL
 - **Windows 入口**：`TermLume.Windows` 是 WPF / WebView2 应用，负责窗口、系统剪贴板、文件选择和原生对话框。
 - **macOS 入口**由 `desktop` 负责 Electron 窗口与系统能力。`TermLume.DesktopBackend` 负责启动核心、JSON Lines 通信和工作区线程调度。账号登录回调、跳板机通道和用户开启的本地转发按需使用 IPv4 回环端口。
 
+## 界面偏好
+
+`theme.js` 使用本机 `localStorage` 保存界面主题。`WorkspaceController.Display.cs` 按账号和工作区将侧栏宽度、主机标签、列表视图、排序与引导状态保存到本机 `workspace-display.json`。侧栏折叠状态随平台偏好同步，终端配色与界面主题独立设置。
+
 ## 连接方式与转发
 
 `WorkspaceController.Routes.cs` 在当前账号和工作区目录读取 `connection-routes.json`。它将界面提交的目标、跳板或代理与本地记录及当前主机配置逐项核对。配置独立于同步队列和导出数据，SSH 与 SFTP 共用校验逻辑。
@@ -28,7 +32,7 @@ TermLume.Shared → HTTPS / 本机 HTTP → TermLume.Api → PostgreSQL
 
 ## 终端工具
 
-- `terminal-tabs.js` 负责标签、成对分屏和剪贴板确认。每个标签保有独立的 xterm 和会话，分屏只控制显示和焦点。`WorkspaceController.TerminalLayout.cs` 校验工作区与主机引用，并在当前本机工作区原子替换布局文件。恢复时仅创建断开状态的标签。
+- `terminal-tabs.js` 负责标签、成对分屏和剪贴板确认。各标签的终端实例和会话相互独立，恢复的标签首次显示时才初始化终端，分屏控制显示和焦点。`WorkspaceController.TerminalLayout.cs` 校验工作区与主机引用，并在当前本机工作区原子替换布局文件。恢复时仅创建断开状态的标签。
 - `terminal-search.js` 在本地 Worker 匹配滚动缓冲的逻辑行，再映射到 xterm 的单元格坐标。`terminal-actions.js` 管理命令面板与批量发送，每次投递前检查账号、工作区、会话及生产标记。
 - `monitor.js` 通过 `WorkspaceController.Monitor.cs` 请求或取消单次采样。`SshSession.Monitor.cs` 在现有 SSH 连接的独立 exec 通道执行固定命令，检查输出后仅返回统计值。
 
@@ -85,7 +89,7 @@ TermLume.Shared → HTTPS / 本机 HTTP → TermLume.Api → PostgreSQL
 - Windows：`%LOCALAPPDATA%/TermLume/`。
 - macOS：`~/Library/Application Support/TermLume/`。
 
-程序目录和版本号不参与用户数据定位。根目录旧文件保留；PostgreSQL 工作区使用 `accounts/<账号与服务标识>/` 保存每个账号的本机缓存、私钥路径、信任和日志，旧数据通过明确确认导入，不自动归属第一个登录账号。Web 资源继续由 Windows 工程复制、Electron 打包脚本收集；后端同时携带原生翻译所需的本地词典。`artifacts/` 只放最终安装包，保持 Git 忽略，正式安装包通过 GitHub Releases 发布。
+程序目录和版本号不参与用户数据定位。根目录旧文件保留；PostgreSQL 工作区使用 `accounts/<账号与服务标识>/` 保存每个账号的本机缓存、私钥路径、信任和日志，旧数据通过明确确认导入，不自动归属第一个登录账号。Web 资源继续由 Windows 工程复制、Electron 打包脚本收集；后端同时携带原生翻译所需的本地词典。`artifacts/` 存放本机生成的安装包、部署包和校验文件，由 Git 忽略。桌面安装包通过 GitHub Releases 发布。
 
 ## 开发与验证
 
@@ -144,4 +148,4 @@ Windows 由 `MainWindow.Lock.cs` 监听空闲、会话和电源事件，原生 `
 - `DesktopUpdates` 在设备上保存渠道、检查时间和跳过的版本。`UpdateVersion` 按三段版本号比较，同一版本按 Beta、RC、正式版依次排序。只有已发布的有效安装包可以进入下载或跳转流程。
 - `UpdatePackageDownloader` 仅接受固定仓库的校验文件和 Windows 安装包。`UpdatePackageTrust` 用 Windows 验签结果中的叶证书指纹与构建时写入的指纹比对。原生端接手安装前保持文件只读锁，并确认本机应用登记和工作区状态。
 - `WorkspaceController.Diagnostics` 只从预定义字段生成报告。前端预览后提交一次性标识，原生对话框由用户指定保存位置。详见[诊断与反馈](diagnostics.md)。
-- 发布过程使用 GitHub Release 草稿，验证签名和附件后再公开，详见[Windows 发布指南](release-automation.md)。工作区 API 不承担安装包分发或接收诊断报告。
+- 未配置发布者指纹时，Windows 客户端通过浏览器下载并由用户手动安装。签名发布工作流使用 GitHub Release 草稿，验证签名和附件后再公开。两种发布方式见[桌面客户端发布指南](release-automation.md)。工作区 API 不承担安装包分发或接收诊断报告。

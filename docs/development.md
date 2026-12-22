@@ -15,7 +15,7 @@ dotnet run --project TermLume.Windows
 发布框架依赖版。目标设备需要 .NET 11 Desktop Runtime（11.0.1 或更新补丁）和 WebView2 Runtime。
 
 ```powershell
-dotnet publish TermLume.Windows/TermLume.Windows.csproj -c Release -r win-x64 --self-contained false -o "$env:TEMP/TermLume-framework-dependent-v0.18.0"
+dotnet publish TermLume.Windows/TermLume.Windows.csproj -c Release -r win-x64 --self-contained false -o "$env:TEMP/TermLume-framework-dependent-v1.0.0"
 ```
 
 ## 构建 Windows 安装包
@@ -28,7 +28,7 @@ dotnet publish TermLume.Windows/TermLume.Windows.csproj -c Release -r win-x64 --
 
 安装包统一按 `TermLume-<版本>-win-x64-Setup.exe` 命名，直接输出到 `artifacts/` 根目录，并在同目录生成 `.sha256` 校验文件。发布目录中的 `aegis-iam.json` 会与仓库配置逐字节核对。
 
-脚本在系统临时目录生成自包含 win-x64 发布文件，校验 WebView2 引导程序的 Microsoft 签名，并核对内置 .NET / WPF 运行时是否与 11.0.1 基线一致。`artifacts` 存放 EXE 安装包和 SHA-256 校验文件。默认本地构建未签名，Windows SmartScreen 可能提示发布者未知。正式签名和发布验收请按[发布指南](release-automation.md)执行。分发时请同时提供 SHA-256 校验值。更新自包含运行时需要重新打包。
+脚本在系统临时目录生成自包含 win-x64 发布文件，校验 WebView2 引导程序的 Microsoft 签名，并核对内置 .NET / WPF 运行时是否与 11.0.1 基线一致。更新自包含运行时需要重新打包。默认构建未签名，Windows SmartScreen 可能提示发布者未知。
 
 安装器源码为 `tools/installer/TermLume.iss`；简体中文语言文件来自 Inno Setup 官方源码仓库的 `Files/Languages/ChineseSimplified.isl`，保留原维护者信息。安装及 WebView2 分发逻辑参考 Inno Setup 官方帮助与 Microsoft WebView2 Distribution 文档。隔离验证脚本为 `tools/Test-Installer.ps1`，只在构建临时目录下使用独立的安装标识、安装目录和模拟数据，不安装或卸载真实用户版本：
 
@@ -73,13 +73,17 @@ node --test tests/*.test.cjs desktop/tests/*.test.cjs
 
 覆盖目标选择、命令预览转义、单行无回车填入、多行确认执行、取消不发送、断线和会话替换保护，以及控制字符拒绝。
 
+### 1.0.0 专项验收
+
+[实测范围和复测命令](acceptance-1.0.md)涵盖 SSH 并发与保活、SFTP 大文件续传、跨版本安装、双设备离线冲突和数据库恢复。常规本地回归无需等待 2 小时。请在独立、能持续运行的机器上安排长测。
+
 ### 安装包的 Git 管理
 
 源码仓库不包含安装包。`.gitignore` 忽略整个 `artifacts/` 目录，包括 EXE 文件；该目录只作为开发者本地构建的输出位置，不上传到 Git。
 
 安装包统一作为 [GitHub Releases](https://github.com/JasonZcl/TermLume/releases) 附件发布，与源码版本管理分开；不要使用 `git add -f` 强行提交。发布目录、QA 文件及运行时缓存位于临时构建目录，不应提交。安装包内不得包含 `workspace.json`、`activity-log.json`、私钥或其他个人数据。
 
-准备对应三段版本的 `docs/releases/<版本>.md`，将发布说明与代码一起合并后再按[Windows 发布流程](release-automation.md)创建标签。由工作流验证并上传最终签名的 EXE 和同名校验文件。签名或重新打包会改变 SHA256，不能沿用未签名构建的摘要。
+发布前将 `docs/releases/<版本>.md` 与对应代码一起合并。当前 1.0.0 采用[手动发布](release-automation.md#手动发布)。具备代码签名证书时可选择 [Windows 签名发布](release-automation.md#windows-签名发布)。重新构建或签名后须使用新安装包对应的校验文件。
 
 ## macOS 开发与打包
 

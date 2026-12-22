@@ -2,13 +2,9 @@
 
 ## 组件与环境
 
-共享业务逻辑位于 `TermLume.Shared`，WPF 和 Electron 入口通过平台接口使用它。工作区后端位于 `TermLume.Api`，使用 ABP Framework；桌面版本与 API 版本独立维护，更新时同时核对健康接口、能力接口、镜像标签和发布说明。
-
-Windows 本地开发需要 .NET 11 SDK、Node.js 24、Docker Desktop，以及同级 Aegis-IAM 项目的 Docker 测试环境。服务器配置由工具生成到 `.local/`，默认只使用 `termlume` 业务库。具体步骤见 [PostgreSQL 工作区](docs/postgresql.md) 和 [代码架构](docs/architecture.md)。
-
-发布配置默认连接正式 HTTPS 域名，本机开发通过环境变量覆盖。Linux 正式环境采用独立配置目录和 Compose，见 [正式部署](docs/production.md)。生产准备工具回归可运行 `python -m unittest discover -s tests -p test_production.py -v`；设置 `TERMLUME_PRODUCTION_DOCKER_TEST=1` 后增加隔离 PostgreSQL 和生产 Compose 验证，使用自己的临时容器与网络。
-
-正式服务器包由 `python tools/build_production_bundle.py` 按白名单生成；生产 Compose 为 `docker/compose.production.yml`，本机开发为 `docker/compose.development.yml`。桌面地址配置仅由 WPF / Electron 后端宿主复制，共享库和 API 不复制这两份文件。初始化必须显式传入 `--issuer`。
+- 开发 Windows 桌面端请按[开发指南](docs/development.md)准备 .NET 11 SDK 和 WebView2。前端及 Electron 测试使用 Node.js 24，macOS 构建见[桌面端说明](desktop/README.md)。
+- 共享业务逻辑位于 `TermLume.Shared`，平台入口与工作区 API 的分工见[代码架构](docs/architecture.md)。桌面端和 API 独立维护版本号。
+- 桌面默认配置指向正式 HTTPS 服务。联调前按[本地工作区配置](docs/postgresql.md)切换测试地址。只有运行本地服务或数据库集成测试才需要 Docker。生产配置及部署包见[正式部署](docs/production.md)。
 
 ## 修改代码
 
@@ -21,16 +17,15 @@ Windows 本地开发需要 .NET 11 SDK、Node.js 24、Docker Desktop，以及同
 
 ## 验证
 
-```powershell
-dotnet build TermLume.sln -c Release
-dotnet run --project tests/TermLume.AuthenticationTests -c Release
-node --test tests/*.test.cjs
-npm --prefix desktop ci
-npm --prefix desktop test
-npm --prefix desktop run test:backend
-```
+先运行与本次改动对应的检查。涉及账号、权限或数据迁移时，使用隔离的身份和临时数据库。
 
-SSH / SFTP 测试的隔离 Python 环境按[开发指南](docs/development.md#安全回归测试)配置后运行 `dotnet run --project tests/TermLume.SecurityTests -c Release`。涉及 API、数据库或权限的变更，先在 Windows 的 PowerShell 7.2 以上运行 `./tools/Test-WorkspaceUpgrade.ps1 -Upgrade`。使用临时数据库验证完升级后，按[服务端验证步骤](docs/postgresql.md#验证)核对生产构建。测试使用隔离临时目录和可清理的测试身份；不要在常规测试中创建长期保留的业务库。
+| 修改范围 | 检查入口 |
+| --- | --- |
+| 共享核心、桌面入口 | `dotnet build TermLume.sln -c Release`，随后按[安全回归测试](docs/development.md#安全回归测试)运行对应套件 |
+| 前端交互与桌面桥接 | `node --test tests/*.test.cjs desktop/tests/*.test.cjs`。涉及桌面后端时按[隔离验证](desktop/README.md#隔离验证)复测 |
+| API、数据库和权限 | 按[工作区验证](docs/postgresql.md#验证)测试空库、已有版本升级及恢复 |
+| 安装器、SSH 并发与大文件传输 | 见[专项验收](docs/acceptance-1.0.md#如何复测) |
+| 生产配置和部署脚本 | `python -m unittest discover -s tests -p 'test_*.py' -v`。完整 Docker 验证需显式启用对应测试 |
 
 ## 桌面端打包
 
@@ -42,4 +37,6 @@ SSH / SFTP 测试的隔离 Python 环境按[开发指南](docs/development.md#�
 
 提交源码、公开配置样例、版本锁文件、SQL 迁移，以及 `vendor/packages` 中固定来源的 SSH.NET 包和补丁脚本。`.local/`、安装包、编译产物、数据库备份、实际环境文件、日志、私钥和密码配置保留在本地。
 
-提交前检查 `git status --short`、`git diff --stat` 和 `git diff --check`，同时查看未跟踪文件。`.gitignore` 不会移除已经跟踪的文件，因此发现真实凭据时还需核查 Git 历史并处理泄露的凭据。建议的本次提交描述见 [提交说明](docs/commit-message.md)。
+提交前检查 `git status --short`、`git diff --stat` 和 `git diff --check`，同时查看未跟踪文件。`.gitignore` 不会移除已经跟踪的文件，因此发现真实凭据时还需核查 Git 历史并处理泄露的凭据。
+
+提交标题建议用 `类型: 具体改动` 概括本次工作。涉及升级时，在提交正文中列出影响范围和验证结果，面向用户的内容放入[更新记录](CHANGELOG.md)和对应版本的[发布说明](docs/release-automation.md)。
